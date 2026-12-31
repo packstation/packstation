@@ -35,7 +35,7 @@ The gate between the worker and Central is not shown.
 | Release | A job in Central copies the file from quarantine to the release store | `RELEASED` | [copy.go](../internal/release/copy.go) |
 | Download | Users in the audience get the file from the release store. There is no way to download from quarantine. | `RELEASED` | [download.go](../internal/release/download.go) |
 
-For the other states, for example after a failed scan, see [States](files.md#states).
+For the other states, for example after a failed scan, see [States](my-parcels.md#states).
 
 ## Start order
 
@@ -57,7 +57,7 @@ On your computer, `make dev` does steps 1 to 4 and adds test users. It starts no
 | Scanner | Packstation, or your own | Scans the files. The default is ClamAV in [scanner-clamav](https://github.com/packstation/scanner-clamav). You can add [your own scanner](custom-scanners.md), a small HTTP service in any language. | Nothing. For ClamAV, a second container, `signatures`, downloads new signatures from the internet. | Temporary files while it scans. ClamAV also keeps its signatures, in a volume that both containers share. |
 | Database | Infrastructure | PostgreSQL. Stores everything except the files: submissions, jobs, results, releases, users, roles, policy and audit events. It is also the job queue. | Nothing | Its data directory. See [Backup](backup.md). |
 | Storage | Infrastructure | Stores the bytes of the files in two separate stores, `quarantine` and `release`. Each is a directory or an S3 bucket. | Nothing | One object per file, under a random key without the filename |
-| Identity provider or LDAP directory | Infrastructure, optional | Signs users in and provides their groups. Without one, use [local users](sign-in.md#local-users). | Nothing | Your users and groups |
+| Identity provider or LDAP directory | Infrastructure, optional | Signs users in and provides their groups. Without one, use [local users](local-users.md). | Nothing | Your users and groups |
 
 You provide and back up the infrastructure. The Compose files and `podman kube play` also start PostgreSQL, and use volumes as storage. The Helm charts don't install a database for production.
 

@@ -51,43 +51,17 @@ Over a Unix socket, Packstation takes the address of the client from the last en
 Without TLS, Packstation serves plain HTTP, so tokens and files are sent unencrypted. In production, use one of these options:
 
 - **TLS in Packstation:** set both files.
-- **TLS in a reverse proxy:** add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client. See [Use your own reverse proxy](compose.md#use-your-own-reverse-proxy). If the proxy supports it, turn on the key exchange `X25519MLKEM768`.
+- **TLS in a reverse proxy:** add the proxy to `trustedProxies`. Otherwise audit events contain the IP address of the proxy instead of the client. See [Use your own reverse proxy](reverse-proxy.md#use-your-own-reverse-proxy). If the proxy supports it, turn on the key exchange `X25519MLKEM768`.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
 | `tls.certFile` | `PACKSTATION_TLS_CERT_FILE` | | PEM file with the certificate, followed by the intermediate certificates |
 | `tls.keyFile` | `PACKSTATION_TLS_KEY_FILE` | | PEM file with the private key |
-| `tls.hstsMaxAge` | `PACKSTATION_TLS_HSTS_MAX_AGE` | | How long browsers only use HTTPS for your host name, for example `24h`. See [HSTS](#hsts). |
+| `tls.hstsMaxAge` | `PACKSTATION_TLS_HSTS_MAX_AGE` | | How long browsers only use HTTPS for your host name, for example `24h`. See [HSTS](reverse-proxy.md#hsts). |
 
 Packstation does not request certificates. Use certbot or your internal CA. A renewed certificate is used within 10 seconds, without a restart. If the new files cannot be used, Packstation logs an error and keeps the old certificate.
 
 TLS 1.2 and 1.3 are supported.
-
-### HSTS
-
-With `tls.hstsMaxAge`, Packstation sends the header `Strict-Transport-Security`. Browsers then open your host name only over HTTPS. It is off by default, and also works with TLS in a reverse proxy.
-
-1. **Start with a day.** Set `tls.hstsMaxAge` to `24h`, and restart Packstation.
-2. **Increase it to a year** with `8760h` if everything works for a few days.
-
-- **It applies to the host name on all ports.** If another service on the same host name only has HTTP, browsers can't open it anymore.
-- **Users can't skip a certificate warning anymore.** If your certificate expires, they can't open Packstation until you replace it.
-- **Set it in one place only.** If your reverse proxy already sends the header, don't set `tls.hstsMaxAge`.
-
-To turn it off, set `0s`. A browser forgets the old value the next time it opens Packstation, so keep `0s` for as long as the old value was. If you only remove the setting, browsers keep the old value until it expires.
-
-### Trust a private CA
-
-Packstation trusts the public CAs in its image. If your identity provider, LDAP server or S3 server has a certificate from a private CA, for example the CA of your company, add this CA. Otherwise the connection fails with `certificate signed by unknown authority`.
-
-1. **Save the CA certificate** as a PEM file. With Compose and `podman kube play`, use the directory `site/ca`, for example `site/ca/company-ca.crt`. All users need read permission for the file. It is not a secret.
-2. **Restart Packstation.** It reads the certificates only at the start, so restart it after every change in the directory.
-
-Without these files, use a directory of its own and set the environment variable `SSL_CERT_DIR` to its path.
-
-The public CAs stay trusted, unless you also set `SSL_CERT_FILE`.
-
-For the database, set `sslrootcert` in the [connection URL](#encryption). Workers don't need this setting: they use the [CA of Packstation](#internal-port).
 
 ## Internal port
 
@@ -96,12 +70,12 @@ Workers connect to a port of their own, which has no pages and no API for users.
 | Setting | Variable | Default | Description |
 |---|---|---|---|
 | `internal.listen` | `PACKSTATION_INTERNAL_LISTEN` | | Address of the port, for example `:9443` |
-| `keysDir` | `PACKSTATION_KEYS_DIR` | | Directory for the CA (`ca.pem`) and the key for [local users](sign-in.md#local-users) (`local.key`). `packstation init` creates both, and keeps files that are already there. To start `packstation serve` before `packstation init`, create them with `packstation ca create`. |
+| `keysDir` | `PACKSTATION_KEYS_DIR` | | Directory for the CA (`ca.pem`) and the key for [local users](local-users.md) (`local.key`). `packstation init` creates both, and keeps files that are already there. To start `packstation serve` before `packstation init`, create them with `packstation ca create`. |
 
 Set both or neither. Without them, you cannot register [workers](workers.md). If `ca.pem` is missing or unusable, Packstation does not start.
 
 - `ca.pem` contains the private key. Include it in your backup, and keep it readable only for the user that runs Packstation (mode `0600`). Packstation refuses the file otherwise.
-- If it is stolen or lost, [replace the CA](workers.md#replace-the-ca). The CA expires after 10 years.
+- If it is stolen or lost, [replace the CA](after-a-compromise.md#replace-the-ca). The CA expires after 10 years.
 - Do not open the port to the internet.
 - A load balancer in front of it must pass the TLS connection through. The port accepts only TLS 1.3 with the key exchange `X25519MLKEM768`, and only certificates from this CA.
 
@@ -122,92 +96,6 @@ CREATE ROLE packstation LOGIN PASSWORD 'change-me';
 CREATE DATABASE packstation OWNER packstation_owner;
 ```
 
-### Encryption
-
-If PostgreSQL runs on another host, both URLs need `sslmode`. Without it, Packstation does not start.
-
-| `sslmode` | Encrypted | Checks the server | |
-|---|---|---|---|
-| `verify-full` | yes | certificate and name | Recommended |
-| `verify-ca` | yes | certificate | Logs a warning |
-| `require` | yes | no | Logs a warning. With `sslrootcert`, it works like `verify-ca`. |
-| `prefer`, `allow` | only if the server supports it | no | Logs a warning |
-| `disable` | no | no | Logs a warning |
-
-If the certificate is from an internal CA, also add `sslrootcert` with the path of the CA file:
-
-```text
-postgres://packstation:PASSWORD@db.example.org/packstation?sslmode=verify-full&sslrootcert=/etc/packstation/db-ca.pem
-```
-
-A connection to `localhost` or over a Unix socket does not leave the host and needs no `sslmode`.
-
-### Log in without a password
-
-**With a client certificate,** add `sslcert` and `sslkey` to the URL. The common name (CN) of the certificate must be the database user:
-
-```text
-postgres://packstation@db.example.org/packstation?sslmode=verify-full&sslrootcert=/etc/packstation/db-ca.pem&sslcert=/etc/packstation/db.pem&sslkey=/etc/packstation/db.key
-```
-
-Set `ssl_ca_file` in PostgreSQL to the CA of the client certificates, and add this line to `pg_hba.conf`:
-
-```text
-hostssl packstation packstation,packstation_owner 10.0.0.5/32 cert
-```
-
-**Over a Unix socket,** PostgreSQL checks the operating system user that connects. Add the directory of the socket to the URL:
-
-```text
-postgres://packstation@/packstation?host=/run/postgresql
-```
-
-If the user of the operating system has the same name as the database user, `peer` is all you need in `pg_hba.conf`. For other names, add a map in `pg_ident.conf`:
-
-```text
-# pg_hba.conf
-local packstation packstation,packstation_owner peer map=packstation
-
-# pg_ident.conf: map, user of the operating system, database user
-packstation packstation packstation
-packstation packstation-admin packstation_owner
-```
-
-Run `packstation migrate` as `packstation-admin` and the server as `packstation`. If one user of the operating system can log in as both database users, the server could change audit events.
-
-### Connections
-
-Each instance opens up to 16 connections, and 4 more for workers if `internal.listen` is set. Make sure `max_connections` in PostgreSQL allows them. To change the 16, add `pool_max_conns` to `database.url`. The 4 for workers are separate, so that workers never slow down users.
-
-If the database does not answer, each attempt to connect ends after 10 seconds. To change this, add `connect_timeout` with the number of seconds to `database.url` and `database.migrationUrl`.
-
-**PgBouncer:** most installations do not need it, because Packstation has its own connection pool. If you use it, you need version 1.21 or newer:
-
-1. Allow the two parameters that Packstation sets when it connects. Otherwise PgBouncer refuses the connection:
-
-    ```ini
-    ignore_startup_parameters = statement_timeout, jit
-    ```
-
-    Before version 1.24, also turn on prepared statements. Otherwise Packstation fails with `prepared statement "..." already exists`:
-
-    ```ini
-    max_prepared_statements = 200
-    ```
-
-2. PgBouncer ignores `statement_timeout` and `jit`, so set them for the user of the server in PostgreSQL:
-
-    ```sql
-    ALTER ROLE packstation SET statement_timeout = '10s';
-    ALTER ROLE packstation SET jit = off;
-    ```
-
-    Open connections of PgBouncer keep the old values. Run `RECONNECT` in its admin console, or restart it.
-
-3. Use the address of PostgreSQL, not of PgBouncer, in `database.migrationUrl`. `packstation migrate` uses a lock for its whole session, which does not work with transaction pooling.
-
-Before you [restore the database](backup.md#restore), stop all instances of Packstation. PgBouncer keeps their connections open, so a running instance can use the restored database for up to 5 seconds before it detects the restore.
-
 ## Sign-in
 
 | Setting | Variable | Default | Description |
@@ -222,12 +110,12 @@ Before you [restore the database](backup.md#restore), stop all instances of Pack
 | `auth.oidc.scopes` | `PACKSTATION_OIDC_SCOPES` | `openid`, `profile`, `email`, `offline_access` | Scopes to request when a user signs in with a browser |
 | `auth.oidc.name` | `PACKSTATION_OIDC_NAME` | `single sign-on` | Name on the sign-in page. With several providers, also shown next to users. |
 | `auth.oidc.groupPrefix` | `PACKSTATION_OIDC_GROUP_PREFIX` | | Text in front of the names of its groups, for example `partner:`. Up to 64 characters from `a-z`, `0-9` and `-`, then a colon. `local:`, `service:` and `ldap:` are reserved. |
-| `auth.oidc.everyone` | `PACKSTATION_OIDC_EVERYONE` | `true` with one provider | Whether its users are in the group [`local:everyone`](roles.md#default-role). Required with several providers. |
-| `auth.oidc.withoutEmail` | `PACKSTATION_OIDC_WITHOUT_EMAIL` | | With `separate`, users without an email address are treated as different people from all other users. See [Users without an email address](sign-in.md#users-without-an-email-address). |
+| `auth.oidc.everyone` | `PACKSTATION_OIDC_EVERYONE` | `true` with one provider | Whether its users are in the group [`local:everyone`](groups.md#default-role). Required with several providers. |
+| `auth.oidc.withoutEmail` | `PACKSTATION_OIDC_WITHOUT_EMAIL` | | With `separate`, users without an email address are treated as different people from all other users. See [Users without an email address](several-providers.md#users-without-an-email-address). |
 | `auth.session.idle` | `PACKSTATION_SESSION_IDLE` | `1h` | A browser session ends after this time without a request. At least `5m`. |
 | `auth.session.max` | `PACKSTATION_SESSION_MAX` | `12h` | A browser session ends after this time |
 | `auth.oidc.allowHttp` | `PACKSTATION_OIDC_ALLOW_HTTP` | `false` | Allows `http://` for the issuer and its keys. Use it only for tests. |
-| `auth.local.enabled` | `PACKSTATION_LOCAL_ENABLED` | `false` | Turns on [local users](sign-in.md#local-users). Also needs `ui.publicUrl`, and one of `tls.certFile`, `trustedProxies`, or a Unix socket in `listen`. Without `auth.oidc.issuer`, only they and service accounts can sign in. |
+| `auth.local.enabled` | `PACKSTATION_LOCAL_ENABLED` | `false` | Turns on [local users](local-users.md). Also needs `ui.publicUrl`, and one of `tls.certFile`, `trustedProxies`, or a Unix socket in `listen`. Without `auth.oidc.issuer`, only they and service accounts can sign in. |
 | `auth.local.keyFile` | `PACKSTATION_LOCAL_KEY_FILE` | `local.key` in `keysDir` | File with the key for the secrets of the authenticator apps: 32 bytes as base64. Required for local users without `keysDir`. |
 
 Set up an identity provider, an LDAP directory or local users. You can combine them. See [Sign-in](sign-in.md).
@@ -257,11 +145,11 @@ http://user:password@proxy.example.org:3128
 
 If `groupPrefix` is not set or empty, it is the `id` with a colon, for example `external:`. With the `id` `local`, `service` or `ldap`, set another `groupPrefix`, because these prefixes are reserved.
 
-There are no variables for the list. `auth.oidc` has to be set too. See [Several identity providers](sign-in.md#several-identity-providers) for an example.
+There are no variables for the list. `auth.oidc` has to be set too. See [Several identity providers](several-providers.md) for an example.
 
 ### LDAP directory
 
-There are no variables for these settings. Packstation supports one directory. See [LDAP](sign-in.md#ldap) for an example.
+There are no variables for these settings. Packstation supports one directory. See [LDAP](ldap.md) for an example.
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
@@ -279,7 +167,7 @@ There are no variables for these settings. Packstation supports one directory. S
 | `auth.ldap.memberAttribute` | | `member` | Attribute with the DNs of the members, `uniqueMember` for `groupOfUniqueNames`. Not for Active Directory. |
 | `auth.ldap.everyone` | | `true` without an identity provider | Same as [`auth.oidc.everyone`](#sign-in). Required if an identity provider is configured too. |
 | `auth.ldap.withoutEmail` | | | Same as [`auth.oidc.withoutEmail`](#sign-in) |
-| `auth.ldap.failedSignIns.max` | | `3` | Wrong passwords per user that Packstation sends to the directory, from 1 to 100. See [Account lockout](sign-in.md#account-lockout). |
+| `auth.ldap.failedSignIns.max` | | `3` | Wrong passwords per user that Packstation sends to the directory, from 1 to 100. See [Account lockout](ldap.md#account-lockout). |
 | `auth.ldap.failedSignIns.resetAfter` | | `1h` | Time without a failed sign-in after which they no longer count, from `1m` to `24h` |
 
 `posixGroup` with `memberUid` isn't supported, because the attribute contains usernames instead of DNs.
@@ -337,9 +225,9 @@ The table shows the settings of the quarantine store. For the release store, use
 | `uploads.maxTotalBytes` | `PACKSTATION_UPLOADS_MAX_TOTAL_BYTES` | `0` | Maximum bytes of all users in quarantine. `0` means no limit. When it is reached, Packstation rejects new uploads with `503`. |
 | `uploads.minFreeBytes` | `PACKSTATION_UPLOADS_MIN_FREE_BYTES` | `5000000000` | Free space to keep on the disk of the quarantine directory. When it is reached, Packstation rejects new uploads with `503`. Not used with S3. |
 | `uploads.timeout` | `PACKSTATION_UPLOADS_TIMEOUT` | `1h` | Time to complete an upload after the submission was created, from `5m` to `12h`. A running upload can use one of the `uploads.maxRunning` slots for this long. If it takes longer than `auth.session.idle`, the user can be signed out at the end, but the file is still stored. |
-| `uploads.keepFinished` | `PACKSTATION_UPLOADS_KEEP_FINISHED` | `168h` | How long a file stays in quarantine after its submission was released, rejected or cancelled. If its release expires within this time, the file is kept for this long again, counted from the expiry. It counts toward the uploader's limits until it is deleted. A file in the release store stays for the same time after its release was revoked or has expired. Within this time after the expiry, a file can be [released again](release-queue.md#release-an-expired-file-again). Files with malware have their own setting, `uploads.keepMalware`. |
-| `uploads.keepMalware` | `PACKSTATION_UPLOADS_KEEP_MALWARE` | `0` | How long a file stays in quarantine after it was [rejected because of malware](files.md#files-with-malware). `0` means that the next cleanup deletes it, at most an hour later. Files that a person rejected stay for `uploads.keepFinished`. |
-| `uploads.keepWaiting` | `PACKSTATION_UPLOADS_KEEP_WAITING` | `720h` | How long a file can wait for a scan or a decision before Packstation [cancels it](files.md#files-that-wait-for-too-long). `0` means forever: files without a decision are never deleted and can fill the storage. If you shorten it, the new time also applies to files that are already waiting. |
+| `uploads.keepFinished` | `PACKSTATION_UPLOADS_KEEP_FINISHED` | `168h` | How long a file stays in quarantine after its submission was released, rejected or cancelled. If its release expires within this time, the file is kept for this long again, counted from the expiry. It counts toward the uploader's limits until it is deleted. A file in the release store stays for the same time after its release was revoked or has expired. Within this time after the expiry, a file can be [released again](shipments.md#release-an-expired-file-again). Files with malware have their own setting, `uploads.keepMalware`. |
+| `uploads.keepMalware` | `PACKSTATION_UPLOADS_KEEP_MALWARE` | `0` | How long a file stays in quarantine after it was [rejected because of malware](my-parcels.md#files-with-malware). `0` means that the next cleanup deletes it, at most an hour later. Files that a person rejected stay for `uploads.keepFinished`. |
+| `uploads.keepWaiting` | `PACKSTATION_UPLOADS_KEEP_WAITING` | `720h` | How long a file can wait for a scan or a decision before Packstation [cancels it](my-parcels.md#files-that-wait-for-too-long). `0` means forever: files without a decision are never deleted and can fill the storage. If you shorten it, the new time also applies to files that are already waiting. |
 
 If the quarantine is an S3 bucket, set `uploads.maxTotalBytes`. Packstation can't check the free space of a bucket.
 
@@ -351,7 +239,7 @@ Packstation scans files and copies released files in jobs. A failed job is retri
 
 | Setting | Variable | Default | Description |
 |---|---|---|---|
-| `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `45m` | Longest time for one scan, with the time to send the file to the worker. At least 5m, and more than twice the [time limit of ClamAV](workers.md#results): after a restart of the worker, a scan can wait until the previous one has ended. Increase both if scans of large files time out. |
+| `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `45m` | Longest time for one scan, with the time to send the file to the worker. At least 5m, and more than twice the [time limit of ClamAV](clamav.md#results): after a restart of the worker, a scan can wait until the previous one has ended. Increase both if scans of large files time out. |
 | `jobs.attempts` | `PACKSTATION_JOBS_ATTEMPTS` | `3` | Attempts before a job fails, from 1 to 10 |
 
 ## Metrics
@@ -372,7 +260,7 @@ These settings are for `packstation worker`. The worker reads only these setting
 | `worker.dir` | `PACKSTATION_WORKER_DIR` | | Directory for the certificate. It contains a private key. |
 | `worker.joinToken` | `PACKSTATION_WORKER_JOIN_TOKEN` | | Join token. Needed for the first start, and to join again. |
 | `worker.scanners` | `PACKSTATION_WORKER_SCANNERS` | | Name and address of the scanner. See below. |
-| `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `1` | Files to scan at the same time, from 1 to 8. ClamAV needs more memory for more files. See [Files at the same time](workers.md#files-at-the-same-time). |
+| `worker.parallel` | `PACKSTATION_WORKER_PARALLEL` | `1` | Files to scan at the same time, from 1 to 8. ClamAV needs more memory for more files. See [Files at the same time](clamav.md#files-at-the-same-time). |
 
 `worker.scanners` is a list. It can only have one entry: run one worker for each scanner.
 
@@ -384,7 +272,7 @@ worker:
 ```
 
 - `name` is the name of the scanner, as registered and in the policy.
-- `url` is its address. The scanner implements [api/scanner.yaml](../api/scanner.yaml). For ClamAV, this is the address of [scanner-clamav](workers.md#set-up-clamav), not of `clamd`.
+- `url` is its address. The scanner implements [api/scanner.yaml](../api/scanner.yaml). For ClamAV, this is the address of [scanner-clamav](clamav.md#set-up-clamav), not of `clamd`.
 
 As a variable: `PACKSTATION_WORKER_SCANNERS=clamav=http://127.0.0.1:8000`.
 

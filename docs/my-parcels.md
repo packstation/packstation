@@ -17,7 +17,7 @@ You can withdraw a file before it is released: open it and select **Withdraw fil
 
 ## Upload a new version
 
-On a rejected file, select **Upload a new version**, and answer the questions of the [Parcel Form](compliance-form.md) again. The new version is a separate file with its own scan and decision.
+On a rejected file, select **Upload a new version**, and answer the questions of the [Parcel Form](forms.md) again. The new version is a separate file with its own scan and decision.
 
 ## States
 
@@ -30,12 +30,12 @@ On a rejected file, select **Upload a new version**, and answer the questions of
 | Checking policy | `EVALUATING` | The policy decides what happens next |
 | Waiting for release | `PENDING_RELEASE` | A releaser has to decide |
 | Releasing | `RELEASING` | The file is being copied to the release store |
-| Release failed | `RELEASE_FAILED` | The copy failed, or the release expired before it was complete. A releaser can [retry it](release-queue.md#retry-a-failed-release). |
+| Release failed | `RELEASE_FAILED` | The copy failed, or the release expired before it was complete. A releaser can [retry it](shipments.md#retry-a-failed-release). |
 | Released | `RELEASED` | The file can be [downloaded](downloads.md) |
 | Rejected | `REJECTED` | The file is not released |
 | Cancelled | `CANCELLED` | The file was withdrawn, the upload was not complete in time, or the file [waited for too long](#files-that-wait-for-too-long) |
 | Revoked | `REVOKED` | The file can no longer be downloaded |
-| Expired | `EXPIRED` | The download period has ended. A releaser can [release the file again](release-queue.md#release-an-expired-file-again) for some time. |
+| Expired | `EXPIRED` | The download period has ended. A releaser can [release the file again](shipments.md#release-an-expired-file-again) for some time. |
 
 ## Scan results
 
@@ -51,9 +51,9 @@ The policy decides what happens with each result. If several scanners checked th
 
 ## Scan a file again
 
-A file in the state Scan incomplete stays there until you scan it again or withdraw it, for [30 days at most](#files-that-wait-for-too-long). An [expired file](release-queue.md#release-an-expired-file-again) can be scanned again too. Requires the `releaser` role.
+A file in the state Scan incomplete stays there until you scan it again or withdraw it, for [30 days at most](#files-that-wait-for-too-long). An [expired file](shipments.md#release-an-expired-file-again) can be scanned again too. Requires the `releaser` role.
 
-Select **Scan again** on the page of the file, or in [Shipments](release-queue.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file that a scanner found suspicious.
+Select **Scan again** on the page of the file, or in [Shipments](shipments.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file that a scanner found suspicious.
 
 If the scanner [stopped](workers.md#start-a-worker) while it scanned the file, the new scan starts after a pause of up to 20 minutes, or longer if other files of the uploader also keep stopping the scanner. The page of the file shows when.
 
@@ -67,7 +67,7 @@ To examine such files, keep them for some time with [`uploads.keepMalware`](conf
 
 ## Files that wait for too long
 
-If nothing happens to a file for 30 days, Packstation cancels it, and the uploader can read the reason. The page of the file shows the date. When less than 7 days are left, [Shipments](release-queue.md) shows the remaining time. This applies in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed, and in the state Scanning while no scan runs, for example because one of several scanners is not ready. Every state change and every start of a scan begins a new period. A running scan is never cancelled for this reason. After a [restore](backup.md#restore), the period begins at the end of restore mode.
+If nothing happens to a file for 30 days, Packstation cancels it, and the uploader can read the reason. The page of the file shows the date. When less than 7 days are left, [Shipments](shipments.md) shows the remaining time. This applies in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed, and in the state Scanning while no scan runs, for example because one of several scanners is not ready. Every state change and every start of a scan begins a new period. A running scan is never cancelled for this reason. After a [restore](backup.md#restore), the period begins at the end of restore mode.
 
 If a scanner will not come back, remove its block from `scanners` in the [policy](policy.md). Files that only wait for this scanner are then evaluated without it.
 

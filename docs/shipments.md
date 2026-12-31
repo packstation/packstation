@@ -9,11 +9,11 @@ A [custom role](roles.md#custom-roles) with **See all files** opens **Shipments*
 | Waiting for release | `PENDING_RELEASE` | Oldest upload first |
 | Needs a retry | `INSPECTION_FAILED` and `RELEASE_FAILED` | Newest upload first |
 | Paused | Releases that wait for a [confirmation after a restore](#confirm-releases-after-a-restore) | Newest release first |
-| All files | Every [state](files.md#states) | Newest upload first |
+| All files | Every [state](my-parcels.md#states) | Newest upload first |
 
-**Waiting for release** shows the [result of the scan](files.md#scan-results), the uploader, the requested audience, and how long the file has been waiting.
+**Waiting for release** shows the [result of the scan](my-parcels.md#scan-results), the uploader, the requested audience, and how long the file has been waiting.
 
-- If something failed, start it again: **Scan again** for a [scan](files.md#scan-a-file-again), **Retry** for a [release](#retry-a-failed-release).
+- If something failed, start it again: **Scan again** for a [scan](my-parcels.md#scan-a-file-again), **Retry** for a [release](#retry-a-failed-release).
 - Your own uploads are in the list too. Another releaser has to release them, unless you have the permission [`submissions:release-own`](roles.md#own-uploads).
 - With a [limited role](roles.md#limit-a-releaser), the list only contains your own uploads and the files of the groups and users shown next to its title. The numbers on the tabs count only these files.
 - If no worker can scan with a scanner that the policy requires, a warning with a link to [Workers](workers.md) is shown above the list. Only users who can manage workers see it.
@@ -28,7 +28,7 @@ In the API, `refused_before` is `true` if the same content was [refused in anoth
 1. Select the file, then **Release**. The form starts with the requested audience.
 2. In **For**, add or remove users and groups. If the uploader is not in the list, they are the first suggestion.
 3. **Last day** shows when the release ends by the [policy](policy.md), by default 24 hours after it starts. If the uploader asked for an earlier end, it shows that one. If their day is over, choose another one. If you choose a day, the release ends at the end of it. The policy can limit how long a release lasts.
-4. Enter a reason and answer the questions, if there are any. The [Approval Form](compliance-form.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious, Not fully scanned or Unsupported format.
+4. Enter a reason and answer the questions, if there are any. The [Approval Form](forms.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious, Not fully scanned or Unsupported format.
 5. Select **Release File**.
 
 The button has another name if you should check the file first. If several rows apply, the first one counts:
@@ -68,14 +68,14 @@ By default, you can't [release a file to yourself](policy.md#releases-to-the-rel
      -d '{"evaluation_id": "evl_...", "audience": {"groups": ["research"]}, "expires_at": "2027-01-31T00:00:00Z", "reason": "Requested by the project lead"}' | jq
    ```
 
-- `audience` can contain `groups`, `users` and `"uploader": true`. It replaces the audience the uploader requested. Packstation must know the groups: a group of your identity provider is added when one of its members signs in for the first time. To use it earlier, [add it](roles.md#display-names-for-groups).
+- `audience` can contain `groups`, `users` and `"uploader": true`. It replaces the audience the uploader requested. Packstation must know the groups: a group of your identity provider is added when one of its members signs in for the first time. To use it earlier, [add it](groups.md#display-names-for-groups).
 - `expires_at` is optional, and at most 10 years ahead, or `max_expires_after` seconds if the `evaluation` contains a number there. A later time returns `422 invalid`. Without `expires_at`, the release ends after `default_expires_after` seconds, also a value of the `evaluation`, even if the uploader asked for another end: that is `requested_expires_at` of the file. If the time passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
-- `reason` is required, unless the [Approval Form](compliance-form.md#approval-form) makes it optional. It is always required for your own uploads and for files that a scanner didn't find clean. Your own uploads also require the permission [`submissions:release-own`](roles.md#own-uploads). See [who can read it](compliance-form.md#who-can-see-the-reason-and-the-answers).
+- `reason` is required, unless the [Approval Form](forms.md#approval-form) makes it optional. It is always required for your own uploads and for files that a scanner didn't find clean. Your own uploads also require the permission [`submissions:release-own`](roles.md#own-uploads). See [who can read it](forms.md#who-can-see-the-reason-and-the-answers).
 - `compliance` contains the answers to the Approval Form, for example `{"form_version": "approval-2", "answers": {"change_ticket": "CHG-2041"}}`. It is only required if the form has required questions. Set `form_version` to make sure that the questions haven't changed since you read them.
 
 | Status | `code` | Meaning |
 |---|---|---|
-| `403` | `own_upload` | You uploaded the file, or you are responsible for the service account that did. Also returned if the uploader's identity provider isn't configured any more, or the uploader hasn't signed in since its address was changed: `own_upload_reason` of the submission is `source_not_in_use`, and the release requires `submissions:release-own`. The same applies to `service_account_not_confirmed`, if the service account wasn't [confirmed](sign-in.md#confirm-service-accounts) when the file was uploaded. With `same_address` and `no_address`, the file could be from [another account of yours](sign-in.md#accounts-of-the-same-person). |
+| `403` | `own_upload` | You uploaded the file, or you are responsible for the service account that did. Also returned if the uploader's identity provider isn't configured any more, or the uploader hasn't signed in since its address was changed: `own_upload_reason` of the submission is `source_not_in_use`, and the release requires `submissions:release-own`. The same applies to `service_account_not_confirmed`, if the service account wasn't [confirmed](change-provider.md#confirm-service-accounts) when the file was uploaded. With `same_address` and `no_address`, the file could be from [another account of yours](local-users.md#accounts-of-the-same-person). |
 | `409` | `evaluation_outdated` | The evaluation, the policy or the age of the scan results changed. Read the file again before you decide. |
 | `409` | `state_conflict` | The file cannot be released in its current state, for example because another releaser was faster. An expired file needs `after_release_id`. |
 | `409` | `form_outdated` | The approval form has changed since the version in `form_version`. Read it again. |
@@ -116,7 +116,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
   https://packstation.example.org/api/v1/releases/$release/revoke -d '{"reason": "Wrong version"}' | jq
 ```
 
-If you cannot sign in, run the command [on the host](backup.md#commands). It takes the ID of the release or of the submission:
+If you cannot sign in, run the command [on the host](commands.md). It takes the ID of the release or of the submission:
 
 ```bash
 packstation revoke rel_... --reason "Wrong version"

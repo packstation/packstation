@@ -18,7 +18,7 @@ import (
 	"github.com/packstation/packstation/internal/storage/s3"
 )
 
-// docs/configuration.md describes SSL_CERT_DIR for an identity provider and an S3 server with a certificate of a private CA.
+// docs/reverse-proxy.md describes SSL_CERT_DIR for an identity provider and an S3 server with a certificate of a private CA.
 // Go reads it once, so each case is a process of its own.
 func TestPrivateCA(t *testing.T) {
 	t.Parallel()

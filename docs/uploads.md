@@ -14,9 +14,9 @@ Packstation doesn't change the file. Its dates and permissions on your disk are 
 
 An upload can be retried and has to be complete within one hour. An administrator can [change this limit](configuration.md#uploads).
 
-The page needs JavaScript. See [My Parcels](files.md) for what happens next.
+The page needs JavaScript. See [My Parcels](my-parcels.md) for what happens next.
 
-If the [Parcel Form](compliance-form.md) changes in the meantime, answer the marked questions and select **Upload** again.
+If the [Parcel Form](forms.md) changes in the meantime, answer the marked questions and select **Upload** again.
 
 ## Upload a file with the API
 
@@ -32,7 +32,7 @@ See [Send requests](api.md#send-requests) for `$token`.
       -d '{"filename":"report.pdf"}' | jq -r .id)
     ```
 
-    Use `requested_audience` to name the users and groups who should be able to download the file. See [Find users and groups](#find-users-and-groups) for their IDs. If the [Parcel Form](compliance-form.md) has required fields, also send `compliance`. See the [API](api.md) for all fields.
+    Use `requested_audience` to name the users and groups who should be able to download the file. See [Find users and groups](#find-users-and-groups) for their IDs. If the [Parcel Form](forms.md) has required fields, also send `compliance`. See the [API](api.md) for all fields.
 
     If the file is only needed until a certain time, send it as `requested_expires_at`, for example `"requested_expires_at": "2027-01-31T00:00:00Z"`. The releaser sees it and can choose another end. If a [rule](policy.md#rules) releases the file, the release never lasts longer than that. If the policy has a [longest time for releases](policy.md#settings), a later time returns `422 invalid`.
 
@@ -75,7 +75,7 @@ Send the whole file again to the same submission. By default, it has to be compl
 | `409 form_outdated` | The Parcel Form has changed since the version in `form_version` |
 | `409 upload_in_progress` | Another upload to this submission is running |
 | `409 state_conflict` | The submission already has a file, was cancelled or is older than the time limit, one hour by default |
-| `409 limit_reached` | You have too many open submissions or too many bytes in quarantine. The field `limit` shows the limit that you reached. Wait until a submission is finished, or [withdraw a file](files.md#withdraw-a-file). |
+| `409 limit_reached` | You have too many open submissions or too many bytes in quarantine. The field `limit` shows the limit that you reached. Wait until a submission is finished, or [withdraw a file](my-parcels.md#withdraw-a-file). |
 | `413 too_large` | The file is larger than `uploads.maxBytes` |
 | `422 digest_mismatch` | The file differs from `X-Checksum-Sha256` |
 | `429 limit_reached` | You have too many running uploads. Try again when one has ended. |

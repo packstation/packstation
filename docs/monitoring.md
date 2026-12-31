@@ -48,7 +48,7 @@ The metrics contain no names of users, files, groups or workers, no IDs and no a
 | `packstation_jobs` | `kind`, `scanner`, `status`: `waiting`, `running` | Length of the queue. `kind` is `scan` or `release`. |
 | `packstation_job_oldest_waiting_seconds` | `kind`, `scanner` | Age of the oldest waiting job |
 | `packstation_job_failed_attempts_total` | `kind`, `scanner` | Failed attempts since the start, also those that were repeated |
-| `packstation_submissions` | `state` | Open submissions. See [My Parcels](files.md#states) for the states. |
+| `packstation_submissions` | `state` | Open submissions. See [My Parcels](my-parcels.md#states) for the states. |
 | `packstation_workers` | `state`: `waiting`, `expired`, `no_contact`, `not_ready`, `signatures_undated`, `signatures_too_old`, `ready` | Registered workers. Each worker counts once, with the first of these states that applies. `ready` means that it can scan files with all its scanners. A new worker is `not_ready` until it asks for its first scan. See [Workers](workers.md#states). |
 | `packstation_certificate_remaining_seconds` | `certificate`: `tls`, `ca`, `worker` | Time until the certificate expires. `ca` is the CA for workers, and `worker` is the worker certificate that expires first. |
 | `packstation_audit_export_oldest_seconds` | | Age of the oldest [audit event](audit-events.md#export-events) that is not exported yet |
@@ -72,7 +72,7 @@ If a reverse proxy terminates TLS, there is no `tls` certificate. Monitor the ce
 
 The worker from [deploy](../deploy) has only internal networks, so it cannot publish a port. Prometheus must run in a container on the same host:
 
-1. **Turn on the metrics.** With Compose, add this to `site/compose.yaml`. With `podman kube play`, set the same variable in [your copy of worker.yaml](compose.md#use-podman-kube-play).
+1. **Turn on the metrics.** With Compose, add this to `site/compose.yaml`. With `podman kube play`, set the same variable in [your copy of worker.yaml](podman.md).
 
     ```yaml
     services:
@@ -138,7 +138,7 @@ groups:
 ```
 
 - **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. With older ones, files wait. If you change `scanners.clamav.maxSignatureAge`, change the alert too.
-- **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that the renewal fails. See [Replace the CA](workers.md#replace-the-ca) for the CA.
+- **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that the renewal fails. See [Replace the CA](after-a-compromise.md#replace-the-ca) for the CA.
 - **Cleanup:** if it keeps failing, old files are not deleted and the storage fills up. The log shows the reason. In [restore mode](backup.md#restore), nothing is deleted, so this alert fires too.
 - **Own uploads:** if users must never be able to release their own uploads, also alert on `packstation_self_release_grants > 0`.
 - **Automatic releases:** if only admins may allow them, also alert on `packstation_automatic_release_grants > 0`.

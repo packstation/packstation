@@ -11,7 +11,7 @@ Packstation is a secure file gateway. Uploaded files are quarantined, scanned, a
 
 1. A user [uploads a file](uploads.md) to quarantine.
 2. [Workers](workers.md) scan the file.
-3. The [policy](policy.md) rejects it, releases it, or sends it to [Shipments](release-queue.md) for an approval.
+3. The [policy](policy.md) rejects it, releases it, or sends it to [Shipments](shipments.md) for an approval.
 4. The users and groups it was released to can [download it](downloads.md).
 
 Every step is recorded as an [audit event](audit-events.md).

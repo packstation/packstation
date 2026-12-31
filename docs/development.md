@@ -46,7 +46,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 
 3. **Sign in with a browser** at <https://localhost:8080/sign-in>, for example as `ada@example.org`. The password is `password`. The browser warns about the certificate, because it was created on your computer.
 
-To try [local users](sign-in.md#local-users), create one with the token of `ada`, and set up the account at <https://localhost:8080/setup>. Local users are enabled.
+To try [local users](local-users.md), create one with the token of `ada`, and set up the account at <https://localhost:8080/setup>. Local users are enabled.
 
 Press Ctrl+C to stop it. The next start begins with an empty database.
 
@@ -142,7 +142,7 @@ A result passes six places, in this order:
 5. **The API for users:** add it to [internal/inspection/list.go](../internal/inspection/list.go) and [api/openapi.yaml](../api/openapi.yaml).
 6. **The page:** [internal/ui/scans.go](../internal/ui/scans.go).
 
-Then run the tests, and update the guides [Workers](workers.md#results) and [Custom scanners](custom-scanners.md):
+Then run the tests, and update the guides [Workers](clamav.md#results) and [Custom scanners](custom-scanners.md):
 
 ```bash
 go test ./internal/httpscanner ./internal/worker ./internal/ui

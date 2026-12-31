@@ -1,6 +1,6 @@
 # Policy
 
-The policy decides what happens to a file after its scan: it is rejected, released, or waits in [Shipments](release-queue.md) for a releaser. It is a YAML document. Packstation keeps every version.
+The policy decides what happens to a file after its scan: it is rejected, released, or waits in [Shipments](shipments.md) for a releaser. It is a YAML document. Packstation keeps every version.
 
 To change the policy, you need the `security_officer` or `admin` role. If the document contains a rule with `action: release`, a security officer also needs the permission [`policy:automatic-release`](roles.md#automatic-releases), even if the rule was there before.
 
@@ -38,13 +38,13 @@ Times are whole days such as `3d`, or hours and minutes such as `36h` or `1h30m`
 
 With several scanners, the strictest result decides: if one of them leads to `deny`, the file is rejected. If one leads to `review`, no rule releases the file, but a `deny` rule can still reject it. If a scanner that is no longer in the policy found something or didn't scan all of the file, that counts as `review`.
 
-Files with the result `MALICIOUS` are always rejected, as soon as one scanner finds malware, without waiting for the others. The results of the other scanners are then missing. After a false alarm, the file has to be uploaded again, because Packstation [deletes it within an hour](files.md#files-with-malware), unless `uploads.keepMalware` is set.
+Files with the result `MALICIOUS` are always rejected, as soon as one scanner finds malware, without waiting for the others. The results of the other scanners are then missing. After a false alarm, the file has to be uploaded again, because Packstation [deletes it within an hour](my-parcels.md#files-with-malware), unless `uploads.keepMalware` is set.
 
 ### Old scan results
 
 Packstation checks the age of the scan results after each scan, when somebody releases a file, and when the policy changes. If a result is missing, too old, or was made with signatures older than `maxSignatureAge`, the file goes back to **Waiting for scan**. Only the scanners without a valid result scan it again, and nobody can release it until then.
 
-If another result becomes too old in the meantime, all scanners with a time limit scan the file once more. If a result still isn't valid after that, the state is **Scan incomplete**, and a releaser can [scan the file again](files.md#scan-a-file-again). So `maxResultAge` should be longer than files wait for a scan at busy times, preferably a day or more.
+If another result becomes too old in the meantime, all scanners with a time limit scan the file once more. If a result still isn't valid after that, the state is **Scan incomplete**, and a releaser can [scan the file again](my-parcels.md#scan-a-file-again). So `maxResultAge` should be longer than files wait for a scan at busy times, preferably a day or more.
 
 With `maxResultAge: any`, a result never becomes too old:
 
@@ -58,7 +58,7 @@ By default, nobody can release a file to themselves, whatever their role is:
 - **As a user:** a release that names the releaser is refused. `releaseToSelf: true` allows it.
 - **In a group:** the release is allowed, and the other members get the file. The releaser can't download it, also if the group is `local:everyone`. `releaserInGroupCanDownload: true` allows it.
 
-[Other accounts of the releaser](sign-in.md#accounts-of-the-same-person) and service accounts they are responsible for count as the releaser. Users who may release [their own uploads](roles.md#own-uploads) can also release these to themselves.
+[Other accounts of the releaser](local-users.md#accounts-of-the-same-person) and service accounts they are responsible for count as the releaser. Users who may release [their own uploads](roles.md#own-uploads) can also release these to themselves.
 
 The settings apply to new releases. Whether a group counts for the releaser is stored with each release, so a later policy doesn't change it. Automatic releases have no releaser, so the settings don't affect them.
 
@@ -91,7 +91,7 @@ rules:
 
 `action` is `release`, `review` or `deny`:
 
-- **`deny`** rejects the file. It matches if any part of the audience is in the rule. Two [Packstation groups](roles.md#packstation-groups) also match if they share a member. Packstation doesn't know who is in a directory group, so it only matches by name. A rule for `research/admins` stops neither a file for `research` nor one for a Packstation group with the same people, unless `research/admins` itself is a member of that group. Single users aren't checked for their groups. Without `to`, it matches every audience. Packstation checks these rules first, also when a releaser releases a file.
+- **`deny`** rejects the file. It matches if any part of the audience is in the rule. Two [Packstation groups](groups.md#packstation-groups) also match if they share a member. Packstation doesn't know who is in a directory group, so it only matches by name. A rule for `research/admins` stops neither a file for `research` nor one for a Packstation group with the same people, unless `research/admins` itself is a member of that group. Single users aren't checked for their groups. Without `to`, it matches every audience. Packstation checks these rules first, also when a releaser releases a file.
 - **`release`** releases the file without a releaser, and **`review`** lets a releaser decide. They match only if the rule lists the whole audience. The first one that matches applies. Both need an audience and `destinations` in `to`.
 
 `release` only applies to clean files. These files always need an approval:
@@ -103,11 +103,11 @@ rules:
 
 Packstation compares the content by its SHA-256 digest. If a single byte is different, it is another file.
 
-Use the group names from the token of your identity provider, or `local:NAME` for a [Packstation group](roles.md#packstation-groups), not display names.
+Use the group names from the token of your identity provider, or `local:NAME` for a [Packstation group](groups.md#packstation-groups), not display names.
 
 ### Groups of an LDAP directory
 
-For a [group of the LDAP directory](roles.md#groups-of-an-ldap-directory), use the name that starts with `ldap:`. **Administration > Groups** shows it below the display name.
+For a [group of the LDAP directory](groups.md#groups-of-an-ldap-directory), use the name that starts with `ldap:`. **Administration > Groups** shows it below the display name.
 
 If a `deny` rule references a directory group that was never added or part of a sign-in, Packstation can't check the rule. It then stops all automatic releases, and the files wait for a releaser. **Administration > Policy** and the preview show the rule and the group. Add the group, or change the rule.
 
@@ -115,7 +115,7 @@ A group of a replaced directory has the same effect, also as a member of a Packs
 
 ### Several identity providers
 
-With [several identity providers](sign-in.md#several-identity-providers), a new provider must not get automatic releases by accident:
+With [several identity providers](several-providers.md), a new provider must not get automatic releases by accident:
 
 - **A rule with `action: release` needs `from`,** without `local:everyone`. Otherwise the file waits for a releaser, who sees the reason on its page.
 - **A `deny` rule for all uploads has no `from`.** With `local:everyone`, it doesn't apply to users of a provider with `everyone: false`.
@@ -200,7 +200,7 @@ Packstation evaluates the waiting files and the failed releases in the backgroun
 - `files_to_evaluate`: files that still have to be evaluated. They can't be released until then.
 - `files_to_scan`: files that need a new scan, for example because you added a scanner. New uploads are scanned first. To scan a file sooner, call `POST /api/v1/submissions/{id}/retry`.
 
-Active releases and copies in progress don't change. To end a release, [revoke it](release-queue.md#revoke-a-release).
+Active releases and copies in progress don't change. To end a release, [revoke it](shipments.md#revoke-a-release).
 
 If the new policy doesn't require a scanner anymore, files stop waiting for it. A scan that is already running isn't cancelled, and its result still counts. If it fails and was the last attempt, the file moves to `INSPECTION_FAILED` and you have to retry it.
 

@@ -44,7 +44,7 @@ See [Send requests](api.md#send-requests) for `$token`.
 |---|---|
 | `403 forbidden` | You can read the release, but are not in its audience, or you released it yourself and [your groups don't count](policy.md#releases-to-the-releaser) |
 | `404 not_found` | The release does not exist, or you are not in its audience |
-| `409 release_paused` | Packstation was restored from a backup, and a releaser has to [confirm the release](release-queue.md#confirm-releases-after-a-restore) first. Try again later. |
+| `409 release_paused` | Packstation was restored from a backup, and a releaser has to [confirm the release](shipments.md#confirm-releases-after-a-restore) first. Try again later. |
 | `410 release_inactive` | The release was revoked or has expired |
 | `429 limit_reached` | You already have 100 downloads running |
 | `503 unavailable` | 200 downloads are already running, or the storage or the database is down. Wait for the time in `Retry-After`, then try again. |
@@ -57,7 +57,7 @@ With the API, to list paused, expired and revoked releases too, use `received=tr
 
 ## Who can download
 
-Packstation checks the audience of the release for each download: the users and groups it was [released to](release-queue.md#release-a-file), and the uploader if they are included. The roles `releaser`, `security_officer` and `admin` let you view a release, but not download it. The identity provider groups are those from your last sign-in.
+Packstation checks the audience of the release for each download: the users and groups it was [released to](shipments.md#release-a-file), and the uploader if they are included. The roles `releaser`, `security_officer` and `admin` let you view a release, but not download it. The identity provider groups are those from your last sign-in.
 
 ## Details for API clients
 
