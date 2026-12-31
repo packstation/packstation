@@ -22,7 +22,7 @@
 <section class="panel" aria-labelledby="changes"><h2 id="changes">Changes</h2>
 <div data-changes>{{template "changes" .}}</div>
 {{with .Told}}<h3>Changed by {{$.Page.By}}</h3><ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
-{{with .Effect}}<h3 id="waiting" data-previewed>Waiting files</h3><dl class="counts" data-previewed{{if not (or $.Page.Question $.Page.Refused)}} tabindex="-1" autofocus{{end}} aria-labelledby="waiting">{{template "counts" .Counts}}</dl>
+{{with .Effect}}<h3 id="waiting" data-previewed>Waiting files</h3><div class="around" data-previewed role="group"{{if not (or $.Page.Question $.Page.Refused)}} tabindex="-1" autofocus{{end}} aria-labelledby="waiting">{{if .Many}}<a class="btn skip" href="#save">Skip the files</a>{{end}}<dl class="counts">{{template "counts" .Counts}}</dl></div>
 {{if not $.Page.Changes}}{{with $.Page.Lasts}}<p data-previewed>New releases last {{.}}{{with $.Page.Now.Lasts}}, not {{.}}{{end}}</p>{{end}}{{end}}<p class="help" data-previewed>Files that are already released stay available</p>{{with .Unknown}}<div data-previewed>{{template "unknown-groups" .}}</div>{{end}}{{with .NoWorker}}<div data-previewed>{{template "no-worker" .}}</div>{{end}}{{if .NoMalware}}<div data-previewed>{{template "no-malware" $.Page}}</div>{{end}}{{end}}
 <div class="row go"><button class="btn btn-primary" id="preview" form="draft" name="do" value="preview"{{if .Effect}} hidden{{end}}>Preview</button>
 {{- if .Effect}}<button class="btn btn-primary" id="save" form="draft" name="do" value="save" data-saves data-previewed>Save as {{.Next}}</button>{{end}}<a class="btn btn-stop" href="/policy">Discard draft</a></div></section>
@@ -33,7 +33,7 @@
 {{if .Overtaken}}<p>Undoes what {{.By}} changed in <span class="version">{{.Now.Version}}</span>, unless you have made the same changes</p>{{end}}
 <div class="row"><button class="btn btn-stop" form="draft" name="do" value="sure" data-saves>Save</button><button class="btn" form="draft" name="do" value="preview" data-close autofocus>Back</button></div></div></dialog>{{end}}{{end}}{{end}}
 
-{{define "counts"}}{{range .}}<div class="{{if .N}}{{.Tone}}{{else}}none{{end}}"><dt>{{.Name}}{{with .Before}}<small>{{.}} in the preview</small>{{end}}</dt><dd>{{.N}}</dd></div>{{end}}{{end}}
+{{define "counts"}}{{range .}}<div class="{{if .N}}{{.Tone}}{{else}}none{{end}}"><dt>{{.Name}}{{with .Before}}<small>{{.}} in the preview</small>{{end}}</dt><dd>{{.N}}</dd>{{if .Files}}<dd class="affected"><ul aria-label="{{.Name}}">{{range .Files}}<li><a href="/files/{{.ID}}" target="_blank" rel="noopener">{{visible .Filename}}<span class="vh"> (opens in a new tab)</span></a><small>{{.At}}</small></li>{{end}}</ul>{{if gt .More 0}}<p class="help">and {{.More}} more</p>{{end}}</dd>{{else if .Hidden}}<dd class="affected"><p class="help">Not visible to you</p></dd>{{end}}</div>{{end}}{{end}}
 
 {{define "changes"}}{{if .Changes}}<ul>{{range .Changes}}<li>{{.}}</li>{{end}}</ul>{{range .Unused}}<p class="state t-wait">{{template "icon" "warn"}}<span>{{.}}</span></p>{{end}}{{else if not .Differs}}<p class="muted"{{if .Unchanged}} role="status"{{end}}>Nothing has changed yet</p>{{end}}{{end}}
 

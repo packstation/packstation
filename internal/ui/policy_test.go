@@ -2,6 +2,7 @@ package ui
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -116,7 +117,7 @@ func TestSavePolicy(t *testing.T) {
 
 	// Without scripts, the button to save is also there for a text that nobody has previewed.
 	page = send(h, edit, pressed(page, "save", draft18))
-	has(t, "save without a preview", text(page), "Rejected for good 0 Released at once 0 Wait for a releaser 38 Scanned again 6 Scan failed 3 Files that are already released stay available Preview Save as policy-18")
+	has(t, "save without a preview", text(page), "Rejected for good 0 Released at once 0 Wait for a releaser 38 Scanned again 6 Files that are already released stay available Preview Save as policy-18")
 	has(t, "save without a preview", page.Body.String(), "data-unsaved", `id="preview" form="draft" name="do" value="preview" hidden`)
 	page2 := send(h, edit, pressed(page, "save", draft18+"# more\n"))
 	has(t, "changed after the preview", text(page2), "Save as policy-18")
@@ -161,6 +162,62 @@ func TestSavePolicyAsks(t *testing.T) {
 	answers[previewIt] = rejectsThree // fewer than in the question is fine
 	if w = send(h, edit, pressed(more, "sure", draft18)); w.Header().Get("Location") != "/policy" {
 		t.Errorf("yes: %d %s", w.Code, text(w))
+	}
+}
+
+// The lists show which files the numbers are about, as far as the person can open them.
+func TestAffectedFiles(t *testing.T) {
+	const one = `{"id":"sub_%d","filename":%q,"created_at":"2026-12-20T08:40:00Z"}`
+	some := func(n int) string {
+		var all []string
+		for i := range n {
+			all = append(all, fmt.Sprintf(one, i, fmt.Sprintf("file-%d.csv", i)))
+		}
+		return "[" + strings.Join(all, ",") + "]"
+	}
+	answer := func(rejected int, files string) string {
+		return fmt.Sprintf(`200 {"outcomes":{"ALLOW_AUTOMATIC":1,"REQUIRE_APPROVAL":38,"DENY":%d,"INDETERMINATE":2},"scan_again":2%s}`, rejected, files)
+	}
+	const link = `target="_blank" rel="noopener">`
+	for name, tt := range map[string]struct {
+		rejected          int
+		files             string
+		preview, question string // text
+		links             int    // in the preview
+	}{
+		"all of them": {2, `,"files":{"rejected":` + some(2) + `,"released":[` + fmt.Sprintf(one, 7, "a.zip") + `],"scan_again":` + some(2) + `}`,
+			"Rejected for good 2 file-0.csv (opens in a new tab) 20 Dec 2026, 09:40 file-1.csv (opens in a new tab) 20 Dec 2026, 09:40 Released at once 1 a.zip (opens in a new tab) 20 Dec 2026, 09:40 Wait for a releaser 38 Scanned again 2 file-0.csv",
+			"Rejected for good 2 file-0.csv (opens in a new tab) 20 Dec 2026, 09:40 file-1.csv (opens in a new tab) 20 Dec 2026, 09:40 Released at once 1 a.zip (opens in a new tab) 20 Dec 2026, 09:40 Save Back", 5},
+		"more than the API lists": {137, `,"files":{"rejected":` + some(100) + `,"released":[],"scan_again":[]}`,
+			"file-99.csv (opens in a new tab) 20 Dec 2026, 09:40 and 37 more Released at once 1 Not visible to you Wait for a releaser 38 Scanned again 2 Not visible to you Files that", "and 37 more Released at once 1 Not visible to you Save Back", 100},
+		"only some for this person": {3, `,"files":{"rejected":` + some(1) + `,"released":[],"scan_again":[]}`,
+			"Rejected for good 3 file-0.csv (opens in a new tab) 20 Dec 2026, 09:40 and 2 more Released at once 1 Not visible to you Wait", "and 2 more Released at once 1 Not visible to you Save Back", 1},
+		"none for this person":    {3, `,"files":{"rejected":[],"released":[],"scan_again":[]}`, "Rejected for good 3 Not visible to you Released at once 1 Not visible to you Wait", "Rejected for good 3 Not visible to you Released at once 1 Not visible to you Save Back", 0},
+		"nothing to see":          {0, `,"files":{"rejected":[],"released":[],"scan_again":[]}`, "Rejected for good 0 Released at once 1 Not visible to you Wait", "Waiting files Released at once 1 Not visible to you Save Back", 0},
+		"without the right":       {3, "", "Rejected for good 3 Released at once 1 Wait", "Rejected for good 3 Released at once 1 Save Back", 0},
+		"more files than counted": {1, `,"files":{"rejected":` + some(2) + `}`, "file-1.csv (opens in a new tab) 20 Dec 2026, 09:40 Released at once 1 Wait", "09:40 Released at once 1 Save Back", 2},
+		"strange names": {1, `,"files":{"rejected":[` + strings.Replace(fmt.Sprintf(one, 1, "NAME"), "NAME", `x\u202efdp.<b>\"exe`, 1) + `]}`,
+			"Rejected for good 1 x[U&#43;202E]fdp.&lt;b&gt;&#34;exe (opens in a new tab)", "x[U&#43;202E]fdp.&lt;b&gt;&#34;exe (opens in a new tab)", 1},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", first17, byElif, idle), previewIt: answer(tt.rejected, tt.files)})
+		preview := send(h, "/policy/edit", pressed(ask(h, "GET", "/policy/edit"), "preview", draft18))
+		has(t, name, text(preview), tt.preview)
+		if got := strings.Count(preview.Body.String(), link); got != tt.links {
+			t.Errorf("%s: %d links, want %d", name, got, tt.links)
+		}
+		has(t, name+", question", text(send(h, "/policy/edit", pressed(preview, "save", draft18))), tt.question)
+		if tt.links > 0 {
+			has(t, name, preview.Body.String(), `<ul aria-label="Rejected for good"><li><a href="/files/sub_`)
+		} else {
+			hasNot(t, name, preview.Body.String(), `<ul aria-label="Rejected`)
+		}
+		hasNot(t, name, text(preview), "and 0 more", "and -", "good 0 Not visible")
+		if got := strings.Contains(preview.Body.String(), `<a class="btn skip" href="#save">Skip the files</a>`); got != (tt.links > 10) {
+			t.Errorf("%s: a way around %d links: %v", name, tt.links, got)
+		}
+		if tt.files == "" {
+			hasNot(t, name, text(preview), "Not visible")
+		}
 	}
 }
 

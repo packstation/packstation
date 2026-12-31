@@ -183,13 +183,25 @@ type effect struct {
 		Released int `json:"ALLOW_AUTOMATIC"`
 		Waiting  int `json:"REQUIRE_APPROVAL"`
 		Rejected int `json:"DENY"`
-		Unknown  int `json:"INDETERMINATE"`
 	} `json:"outcomes"`
 	ScanAgain int             `json:"scan_again"`
 	NoWorker  scanners        `json:"scanners_without_worker"`
 	Unknown   unknown         `json:"unknown_groups"`
 	NoMalware bool            `json:"no_malware_scanner"`
 	Scanners  []policyScanner `json:"scanners"`
+	Files     struct {        // empty for somebody who cannot see files
+		Rejected  []affected `json:"rejected"`
+		Released  []affected `json:"released"`
+		ScanAgain []affected `json:"scan_again"`
+	} `json:"files"`
+}
+
+// affected is a file that the policy does something with.
+type affected struct {
+	ID       string    `json:"id"`
+	Filename string    `json:"filename"`
+	Created  time.Time `json:"created_at"`
+	At       string    `json:"-"`
 }
 
 // count is a row of the preview. Before is the number that the person has seen, if it was another one.
@@ -197,15 +209,28 @@ type count struct {
 	Name, Tone string
 	N          int
 	Before     *int
+	Files      []affected // the oldest ones, as far as the person can see them
+}
+
+// Hidden reports whether the person can see files, but none of these.
+func (c count) Hidden() bool { return c.N > 0 && c.Files != nil && len(c.Files) == 0 }
+
+// More is how many files are not in the list. The person may not be able to see them.
+func (c count) More() int { return c.N - len(c.Files) }
+
+// Many reports whether there are so many links to files that somebody with a keyboard needs a way around them.
+func (e effect) Many() bool {
+	return len(e.Files.Rejected)+len(e.Files.Released)+len(e.Files.ScanAgain) > 10
 }
 
 func (e effect) Counts() []count {
-	all := []count{{"Rejected for good", "deny", e.Outcomes.Rejected, nil}, {"Released at once", "auto", e.Outcomes.Released, nil}, {"Wait for a releaser", "", e.Outcomes.Waiting, nil}}
-	if e.ScanAgain > 0 {
-		all = append(all, count{"Scanned again", "", e.ScanAgain, nil})
+	all := []count{
+		{Name: "Rejected for good", Tone: "deny", N: e.Outcomes.Rejected, Files: e.Files.Rejected},
+		{Name: "Released at once", Tone: "auto", N: e.Outcomes.Released, Files: e.Files.Released},
+		{Name: "Wait for a releaser", N: e.Outcomes.Waiting},
 	}
-	if failed := e.Outcomes.Unknown - e.ScanAgain; failed > 0 {
-		all = append(all, count{"Scan failed", "", failed, nil})
+	if e.ScanAgain > 0 {
+		all = append(all, count{Name: "Scanned again", N: e.ScanAgain, Files: e.Files.ScanAgain})
 	}
 	return all
 }
@@ -388,7 +413,13 @@ func (u *ui) changePolicy(v *visit) error {
 	seen := in.Get("previewed") == d.Print()
 	look := func() error {
 		d.Effect = &effect{}
-		return v.call(http.MethodPost, policyAPI+"/preview", yamlDocument(d.Document), d.Effect)
+		err := v.call(http.MethodPost, policyAPI+"/preview", yamlDocument(d.Document), d.Effect)
+		for _, files := range [][]affected{d.Effect.Files.Rejected, d.Effect.Files.Released, d.Effect.Files.ScanAgain} {
+			for i := range files {
+				files[i].At = v.at(files[i].Created)
+			}
+		}
+		return err
 	}
 	if err := look(); err != nil { // also before a save, because files keep arriving
 		if d.Effect = nil; d.refuse(err) {
