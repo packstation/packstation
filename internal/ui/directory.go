@@ -29,6 +29,14 @@ func (v *visit) directory() (string, error) {
 	return visible(m.Directories[0].Name), nil
 }
 
+// groupSource says where a group is from that is not one of Packstation. directory is the name of the LDAP directory.
+func groupSource(group, directory string) string {
+	if !strings.HasPrefix(group, fromDirectory) {
+		return "From single sign-on"
+	}
+	return "From " + cmp.Or(directory, "the directory") // it may be turned off
+}
+
 // directoryGroup is a group that a search in the directory has found.
 type directoryGroup struct {
 	Name        string `json:"name"`

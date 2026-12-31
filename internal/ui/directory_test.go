@@ -112,7 +112,8 @@ func TestAddFromDirectory(t *testing.T) {
 
 func TestDirectoryGroups(t *testing.T) {
 	const lab = `{"id":"grp_7","name":"ldap:2","display_name":"Lab operators","kind":"directory","seen":false}`
-	answers := map[string]string{"GET /api/v1/me": anAdmin, signInWays: withDirectory, listGroups: grants(lab, opsGroup), "GET /api/v1/groups/grp_7": "200 " + lab, "GET /api/v1/users": noGrants, listGrants: noGrants}
+	answers := map[string]string{"GET /api/v1/me": anAdmin, signInWays: withDirectory, listGroups: grants(lab, opsGroup), "GET /api/v1/groups/grp_7": "200 " + lab, "GET /api/v1/users": noGrants, listGrants: noGrants,
+		"GET /api/v1/groups/grp_1": "200 " + teamGroup + `,"used_by":[]}`, "GET /api/v1/groups/grp_1/members": grants(`{"id":"mbr_1","user":null,"group":` + lab + `}`)}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/groups?added=ldap:2&added=x&more=3")
 	has(t, "list", text(w), "Add from Lab &lt;b&gt; Add a group", "Added: Lab operators and 3 more", "Lab operators ldap:2 None From Lab &lt;b&gt;", "ops Never seen in a sign-in None From single sign-on")
@@ -120,6 +121,8 @@ func TestDirectoryGroups(t *testing.T) {
 	page := text(ask(h, "GET", "/access/groups/grp_7"))
 	has(t, "group", page, "Members are managed in Lab &lt;b&gt;, not here. This list is as of the last use by each person.")
 	hasNot(t, "group", page, "Never seen", "typing error")
+
+	has(t, "member", ask(h, "GET", "/access/groups/grp_1").Body.String(), "<small>From Lab &lt;b&gt;</small>")
 
 	delete(answers, signInWays) // turned off
 	h, _, _ = newUI(t, answers)
