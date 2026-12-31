@@ -203,7 +203,7 @@ func AddGroup(ctx context.Context, tx pgx.Tx, p Provider, name, displayName stri
 		err = ErrGroupExists
 	default:
 		if displayName != "" {
-			err = freeDisplayName(ctx, tx, displayName, g.ID)
+			err = checkDisplayName(ctx, tx, displayName, g.ID)
 		}
 		if err == nil {
 			_, err = tx.Exec(ctx, "UPDATE groups SET added = true, display_name = nullif($2, '') WHERE id = $1", g.ID, displayName)

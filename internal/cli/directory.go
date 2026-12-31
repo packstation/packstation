@@ -335,6 +335,9 @@ func (d *ldapDirectory) addGroup(ctx context.Context, group, displayName string,
 			return change(tx)
 		})
 	})
+	if errors.Is(err, access.ErrDisplayName) {
+		return fmt.Errorf("--group-name: %w. Use 1 to 255 visible characters, without spaces at the start or end, and not local:, service: or ldap: at the start", access.ErrDisplayName)
+	}
 	if errors.Is(err, access.ErrDisplayNameTaken) || errors.Is(err, signin.ErrDisplayName) {
 		return fmt.Errorf("%w. Choose a name for the group in Packstation with --group-name", err)
 	}

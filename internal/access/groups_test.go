@@ -223,10 +223,40 @@ func TestValidDisplayName(t *testing.T) {
 	for name, want := range map[string]bool{
 		"Research": true, "Forschung & Entwicklung (Köln)": true, "\u7814\u7a76": true, strings.Repeat("ö", 255): true,
 		"local:x": false, "LOCAL:x": false, "service:x": false, "ldap:x": false, "local": true, "": false, " ": false, "a ": false, "\ta": false, "a\nb": false, "a\u202eb": false, "a\u200bb": false, "a\u2028b": false, strings.Repeat("ö", 256): false,
+		"\u3164": false, "\u2800": false, "\u115f": false, "\u1160": false, "\uffa0": false, "\u0301": false, "Finance\u3164": false, "Fin\u2800ance": false, "K\u00f6ln e\u0301": true, "\U0001f9ea": true,
 		"a\xffb": false, "a\x00b": false, // the database cannot store them
 	} {
 		if ValidDisplayName(name) != want {
 			t.Errorf("%q: want %v", name, want)
+		}
+	}
+}
+
+// A group can have a display name from before it was refused. Nothing takes it away, and an admin can keep or change it.
+func TestDisplayNameFromBefore(t *testing.T) {
+	db := dbtest.New(t)
+	const before = "Finance\u3164"
+	g, err := register(t, db, "id/1", "Finance")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := register(t, db, "id/2", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(t.Context(), "UPDATE groups SET display_name = $1 WHERE id = $2", before, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	identify(t, db, auth.Token{Subject: "ada", Groups: []string{"id/1"}})
+	if got := shown(t, db, "id/1"); got != "id/1="+before {
+		t.Errorf("after a sign-in: %+q", got)
+	}
+	for _, tt := range []struct {
+		id, name string
+		want     error
+	}{{g.ID, before, nil}, {g.ID, before + "\u3164", ErrDisplayName}, {g.ID, " Finance", ErrDisplayName}, {other.ID, before, ErrDisplayName}, {g.ID, before, nil}, {g.ID, "Finance", nil}, {g.ID, before, ErrDisplayName}, {g.ID, "", nil}} {
+		if _, err := display(t, db, tt.id, tt.name); !errors.Is(err, tt.want) {
+			t.Errorf("%s as %+q: %v, want %v", tt.id, tt.name, err, tt.want)
 		}
 	}
 }

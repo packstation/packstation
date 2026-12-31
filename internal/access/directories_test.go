@@ -294,6 +294,19 @@ func TestAddGroup(t *testing.T) {
 	if !added("ldap:g1") || added("ldap:g2") {
 		t.Error("only a group that an admin has added is marked")
 	}
+	for _, name := range []string{"ldap:g2", "ldap:g8"} { // known from a sign-in, and new
+		for _, displayName := range []string{"Lab\u3164", "local:x", " Lab"} {
+			if g, err := addGroup(t, db, d, name, displayName); !errors.Is(err, ErrDisplayName) {
+				t.Errorf("%s as %+q: %+v, %v", name, displayName, g, err)
+			}
+		}
+	}
+	if added("ldap:g2") {
+		t.Error("a wrong display name adds the group")
+	}
+	if _, err := register(t, db, "id/1", "Lab\u3164"); !errors.Is(err, ErrDisplayName) {
+		t.Errorf("a group of the identity provider: %v", err)
+	}
 	if g, err := addGroup(t, db, d, "ldap:g2", "Lab"); err != nil || *g.DisplayName != "Lab" || !*g.Seen || !added("ldap:g2") {
 		t.Errorf("known from a sign-in: %+v, %v", g, err)
 	}
