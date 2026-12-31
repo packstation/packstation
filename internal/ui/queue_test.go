@@ -217,6 +217,22 @@ func TestShowFileOfOthers(t *testing.T) {
 	has(t, "opened in Received", ask(h, "GET", "/files/sub_1?received").Body.String(), `class="back" href="/downloads"`, `<a href="/parcels" aria-current="page">`)
 }
 
+// Some characters end the address in such a link, or begin the next one.
+func TestMailLink(t *testing.T) {
+	for address, want := range map[string]string{
+		"ada+files@example.org":                       "ada+files@example.org",
+		"ada@example.org?bcc=eve@example.net&body=x":  "ada@example.org%3Fbcc%3Deve@example.net%26body%3Dx",
+		"ada@example.org,eve@example.net;bo@ex.org":   "ada@example.org%2Ceve@example.net%3Bbo@ex.org",
+		"ada%3Fbcc=eve@example.net@example.org#a b/c": "ada%253Fbcc%3Deve@example.net@example.org%23a%20b%2Fc",
+	} {
+		h, _, _ := newUI(t, map[string]string{
+			"GET /api/v1/me": aReleaser, itsScans: noGrants, sameContent: noGrants, itsHistory: noGrants,
+			oneFile: "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", `,"uploader":{"id":"usr_1","name":"Ada","source":"https://sso","email":"`+address+`"}`),
+		})
+		has(t, address, strings.ReplaceAll(ask(h, "GET", "/files/sub_1").Body.String(), "&#43;", "+"), `href="mailto:`+want+`"`)
+	}
+}
+
 func TestLasted(t *testing.T) {
 	for d, want := range map[time.Duration]string{
 		-time.Minute: "1 min", 0: "1 min", 59 * time.Minute: "59 min", 3 * time.Hour: "3 h", 201 * time.Minute: "3 h 21 min",

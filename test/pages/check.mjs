@@ -403,6 +403,7 @@ await typesOn('/files/new', 'for', 'fi', 'nance', 'finance');
 await typesOn('/files/sub_pendingrelease?release', 'audience', 'rob', 'ert', 'Robert Klein');
 await enters('/access/new', 'user', 'example', 3);
 await enters('/access/new', 'user', 'robert', 1, true);
+await enters('/access/new', 'user', 'tomas', 2); // the username of one and the name of another
 await enters('/access/new', 'group', 'nobody-has-seen-it', 1); // "Use exactly ..."
 await enters('/files/new', 'for', 'res', 2);
 await enters('/files/new', 'for', 'staf', 1, true);

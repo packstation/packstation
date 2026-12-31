@@ -79,7 +79,8 @@ func (p *picker) mixed() bool {
 	return !slices.Contains([]string{"groups", "users", "actors"}, p.Finds)
 }
 
-// readPicker reads what was chosen. Text that was typed but not chosen counts if it names exactly one entry.
+// readPicker reads what was chosen. Text that was typed but not chosen counts if it names exactly one entry. Many providers let people
+// change their display name, so a user who fits only by that is chosen, but the form comes back once and shows the username.
 func (v *visit) readPicker(p *picker) error {
 	p.Text = strings.TrimSpace(v.r.PostForm.Get(p.Name))
 	for _, s := range v.r.PostForm[p.Name+"_chosen"] {
@@ -124,6 +125,9 @@ func (v *visit) readPicker(p *picker) error {
 	case len(same) == 1:
 		if !slices.ContainsFunc(p.Chosen, same[0].same) {
 			p.Chosen = append(p.Chosen, same[0])
+			if same[0].ID != v.me.ID && !same[0].surely(p.Text) {
+				p.wrong(same[0].check())
+			}
 		}
 		p.Text = ""
 	case len(same) > 1: // also if it is the username of one and the name of another
@@ -155,6 +159,18 @@ func namesakes(name string) string {
 // called reports whether text is the whole name.
 func (e entry) called(text string) bool {
 	return strings.EqualFold(e.Title, text) || e.Called != "" && strings.EqualFold(e.Called, text) || e.signsInAs(text)
+}
+
+// surely reports whether text, which fits e, is more than the display name of a user.
+func (e entry) surely(text string) bool {
+	return e.Group || e.ID == text || e.signsInAs(text) || strings.EqualFold(e.Email, text)
+}
+
+func (e entry) check() string {
+	if e.Signs() == "" {
+		return `Check the person, then continue: "` + e.Title + `"`
+	}
+	return `Check the username, then continue: "` + e.Title + `"`
 }
 
 // Signs is the username, also if it is not shown.

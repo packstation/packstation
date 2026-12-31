@@ -382,8 +382,9 @@ function suggest(box, { label, finds, file, offers, free, chosen = () => [], cho
       list.innerHTML = html; old = false;
       wait(false);
       const all = [...list.children].filter((o) => !o.querySelector('.typed')).length, more = !!list.querySelector('[data-more]'), have = chosen();
-      // A username that fits is the person, even if it is also a name of somebody else.
-      const users = [...list.children].filter((o) => o.dataset.signs?.toLowerCase() === q.toLowerCase());
+      // A username that fits is the person. If it is also a name of somebody else, nobody is marked.
+      const named = (o) => !o.querySelector('.typed') && [o.dataset.title, o.dataset.called].some((name) => name?.toLowerCase() === q.toLowerCase());
+      const users = [...list.children].filter((o) => o.dataset.signs?.toLowerCase() === q.toLowerCase()), others = [...list.children].some((o) => !users.includes(o) && named(o));
       [...list.children].forEach((o, i) => { o.id = `${list.id}-${i}`; if (have.includes(o.dataset.value)) o.remove(); else if (q) underline(o.firstElementChild, q); });
       const options = [...list.children], typed = list.querySelector('.typed'), left = options.length - (typed ? 1 : 0);
       const text = q && short ? 'Type 2 characters' : more ? `Type ${q ? 'more ' : ''}to find others` : left ? '' : all ? 'Already chosen' : finds === 'groups' ? 'No group found' : 'Nothing found';
@@ -391,8 +392,8 @@ function suggest(box, { label, finds, file, offers, free, chosen = () => [], cho
       show(options.length > 0, text);
       said.textContent = text || (options.length === 1 && options[0].matches('[aria-disabled]') ? options[0].innerText.replace(/\s*\n\s*/g, ', ') : options.length ? `${options.length} found` : '');
       // Enter chooses what is marked: the only option, or a full name that nobody else has. Of several, nobody is chosen by accident.
-      const called = options.filter((o) => !o.querySelector('.typed') && [o.dataset.title, o.dataset.called].some((name) => name?.toLowerCase() === q.toLowerCase()));
-      const sure = users.length ? (users.length === 1 && users[0].isConnected ? users[0] : null) : called.length === 1 ? called[0] : options.length === 1 && !typed ? options[0] : null;
+      const called = options.filter(named);
+      const sure = users.length ? (users.length === 1 && !others && users[0].isConnected ? users[0] : null) : called.length === 1 ? called[0] : options.length === 1 && !typed ? options[0] : null;
       if (kept) mark(options.find((o) => o.dataset.value === kept));
       else mark(free || !q || sure?.matches('[aria-disabled]') ? null : sure);
       if (entered && active() && (users.length || called.length)) pick(active()); // Enter came before the list, after a full name
@@ -644,7 +645,7 @@ function startPage(part = document) {
     const sum = release.querySelector('.sum'), until = release.elements.until, late = document.querySelector('#until-late .again'), longer = document.querySelector('#until-late .longer'), when = document.getElementById('until-when');
     const say = () => {
       const names = [...release.querySelectorAll('.picked > li')].map(full), typed = release.querySelector('.picker .input').value.trim();
-      // The server also takes a full name that was not chosen from the list. It comes first, so that it is never one of "2 more".
+      // The server also takes a username or a group that was not chosen from the list. It comes first, so that it is never one of "2 more".
       if (typed && !names.some((name) => name.toLowerCase() === typed.toLowerCase())) names.unshift(`"${typed}"`);
       const some = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
       const filled = !until.value || until.value === until.dataset.filled; // the server decides it in the same way

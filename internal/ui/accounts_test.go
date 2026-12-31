@@ -110,7 +110,7 @@ func TestCreateAccount(t *testing.T) {
 	}{
 		"both":        {"name=+ci+&description=Nightly&responsible_chosen=" + opsEntry + "&responsible_chosen=" + adaEntry, "201 " + acc("usr_9", "ci", ""), `{"description":"Nightly","name":"ci","responsible":{"groups":["ops"],"users":["u-1"]}}`, 303, ""},
 		"no tokens":   {"name=ci&revoke=yes&responsible_chosen=" + opsEntry, "201 " + acc("usr_9", "ci", ""), `{"name":"ci","responsible":{"groups":["ops"],"users":[]}}`, 303, ""},
-		"by name":     {"name=ci&responsible=ada", "201 " + acc("usr_9", "ci", ""), `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 303, ""},
+		"by username": {"name=ci&responsible=ada", "201 " + acc("usr_9", "ci", ""), `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 303, ""},
 		"empty":       {"", "", "", 422, "Add a service account Name Cannot be changed later Enter a name Used for, optional Responsible"},
 		"a service":   {"name=ci&responsible=robot", "", "", 422, "Not found: &#34;robot&#34;"},
 		"taken":       {"name=ci&responsible_chosen=" + adaEntry, `409 {"code":"already_exists"}`, `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 409, "This name is taken"},
@@ -119,7 +119,7 @@ func TestCreateAccount(t *testing.T) {
 		"no rights":   {"name=ci&responsible_chosen=" + adaEntry, "403 " + refused, `{"name":"ci","responsible":{"groups":[],"users":["u-1"]}}`, 403, "No access"},
 	} {
 		h, f, _ := newUI(t, map[string]string{
-			"GET /api/v1/me": anAdmin, listAccounts: noGrants, create: tt.answer, listGroups: noGrants, findUsers + "?limit=200&q=ada&source=people": `200 {"items":[{"id":"u-1","name":"Ada"}]}`,
+			"GET /api/v1/me": anAdmin, listAccounts: noGrants, create: tt.answer, listGroups: noGrants, findUsers + "?limit=200&q=ada&source=people": `200 {"items":[{"id":"u-1","name":"Ada L.","username":"ada"}]}`,
 			findUsers + "?limit=200&q=robot&source=people": noGrants,
 		})
 		w := send(h, "/access/accounts/new", values(t, tt.form))

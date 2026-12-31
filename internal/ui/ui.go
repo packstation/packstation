@@ -215,6 +215,11 @@ func forever(next http.Handler) http.Handler {
 	})
 }
 
+// mailto is an address for a link. What has a meaning in such a link cannot add recipients or text.
+func mailto(address string) string {
+	return "mailto:" + strings.NewReplacer("&", "%26", "=", "%3D").Replace(url.PathEscape(address))
+}
+
 // parse reads the templates. Each page is a file that fills the frame.
 func (u *ui) parse() map[string]*template.Template {
 	funcs := template.FuncMap{
@@ -227,6 +232,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"clock":   func(t time.Time) string { return t.In(u.Zone).Format(time.TimeOnly) },
 		"facts":   func(e event) []fact { return e.Facts(u) },
 		"visible": visible,
+		"mailto":  mailto,
 		"lower":   func(s string) string { return strings.ToLower(s[:1]) + s[1:] },
 		"zone":    u.Zone.String,
 		"at":      u.at,

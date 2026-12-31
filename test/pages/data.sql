@@ -16,6 +16,7 @@ INSERT INTO users (id, issuer, subject, username, name, email) VALUES
   ('usr_lena', 'https://old.example.org', 'lena', NULL, 'Lena Vogt', NULL), -- this provider is not configured any more
   ('usr_james', 'https://sso.example.org', 'james', 'james.okafor', 'James Okafor', 'james.okafor@finance.example'),
   ('usr_robert', 'https://sso.example.org', 'robert', 'robert.klein', 'Robert Klein', 'Rob@example.org'), -- the same person as the releaser
+  ('usr_ruiz', 'https://sso.example.org', 'ruiz', 'm.ruiz', 'tomas', 'm.ruiz@lab.invalid'), -- called like the username of somebody else
   ('usr_tomas', 'local', 'tomas', 'tomas', 'Tomás Oliveira', NULL); -- without an address, this can be the releaser
 INSERT INTO local_users (user_id, password, secret) VALUES ('usr_tomas', 'x', 'x');
 INSERT INTO user_addresses (address, user_id) SELECT a, id FROM users, LATERAL (VALUES (lower(email)), ('an-earlier-address-that-is-very-long.' || lower(email))) v (a) WHERE email IS NOT NULL ON CONFLICT DO NOTHING;

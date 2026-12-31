@@ -31,6 +31,7 @@ func TestRequestedEnd(t *testing.T) {
 		"nothing":                 {"null", "null", "2026-12-31", []string{byPolicy}, []string{byUploader, "asked for", over}, ""},
 		"earlier":                 {"2026-12-29T23:00:00Z", "null", "2026-12-29", []string{byUploader}, []string{byPolicy, byUploader + ",", over}, "2026-12-29T23:00:00Z"},
 		"in ten minutes":          {"2026-12-28T12:10:00Z", "null", "2026-12-28", []string{byUploader + ", until 13:10 CET"}, []string{byPolicy, over}, "2026-12-28T12:10:00Z"},
+		"half past midnight":      {"2026-12-28T23:30:00Z", "null", "2026-12-29", []string{byUploader + ", until 00:30 CET"}, []string{byPolicy, over}, "2026-12-28T23:30:00Z"}, // still the 28th in UTC
 		"later":                   {"2027-01-30T23:00:00Z", "null", "2026-12-31", []string{byPolicy, "The uploader asked for 30 Jan 2027"}, []string{byUploader, over}, ""},
 		"later, during a day":     {"2027-01-30T14:00:00Z", "null", "2026-12-31", []string{byPolicy, "The uploader asked for 30 Jan 2027, 15:00 CET"}, []string{byUploader, over}, ""},
 		"later than the limit":    {"2027-01-30T23:00:00Z", "604800", "2026-12-31", []string{byPolicy, "The uploader asked for 30 Jan 2027", "At most 7 days"}, []string{byUploader, over}, ""},
@@ -103,6 +104,16 @@ func TestRequestedEnd(t *testing.T) {
 		w := send(h, "/files/sub_1/release", aRelease(map[string]string{"until": "2026-12-28", "filled": "2026-12-28", "filled_from": "uploader"}))
 		if w.Code != http.StatusUnprocessableEntity || sent(t, f, releaseIt) != nil {
 			t.Errorf("%s: status %d", name, w.Code)
+		}
+	}
+	// The file leaves quarantine after 7 days. A release lasts 10 days by the policy, the uploader asked for 8 or for 6.
+	for end, late := range map[string]bool{"2027-01-05T12:00:00Z": true, "2027-01-03T12:00:00Z": false} {
+		answers := asked(end, "null")
+		answers[oneFile] = strings.Replace(answers[oneFile], `"default_expires_after":259200`, `"default_expires_after":864000`, 1)
+		h, _, _ := newUI(t, answers)
+		page := ask(h, "GET", "/files/sub_1?release").Body.String()
+		if strings.Contains(page, "data-filled-late") != late || strings.Contains(page, `class="late again" hidden`) == late {
+			t.Errorf("until %s: wrong warning that it cannot be released again, want %v", end, late)
 		}
 	}
 	// Today, up to its end, can be the only day that is left.

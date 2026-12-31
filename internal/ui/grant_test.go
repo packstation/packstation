@@ -161,7 +161,7 @@ func TestGiveRoleMistakes(t *testing.T) {
 		`name="from_chosen" value="{&#34;group&#34;:true,&#34;id&#34;:&#34;ops&#34;,&#34;title&#34;:&#34;Ops&#34;}"`)
 }
 
-// Without scripts, a full name is enough.
+// Without scripts, a username, an email address or the full name of a group is enough.
 func TestGiveRoleByName(t *testing.T) {
 	for form, want := range map[string]string{
 		"group=ops":               `"group":"ops"`, // the name in tokens goes before a display name
@@ -172,7 +172,7 @@ func TestGiveRoleByName(t *testing.T) {
 		h, f, _ := newUI(t, map[string]string{
 			"GET /api/v1/me": anAdmin, listGrants: noGrants, give: `201 {"id":"g-9"}`,
 			findGroups: `200 {"items":[{"name":"x","display_name":"ops","seen":true},{"name":"ops","seen":true},{"name":"0f-ee","display_name":"Research","seen":true}]}`,
-			findUsers:  `200 {"items":[{"id":"u-1","name":"Ada"},{"id":"u-2","name":"Adam","email":"a@ex.org"}]}`,
+			findUsers:  `200 {"items":[{"id":"u-1","name":"Ada L.","username":"ada"},{"id":"u-2","name":"Adam","email":"a@ex.org"}]}`,
 		})
 		if w := send(h, "/access/new", values(t, "role=auditor&"+form)); w.Code != http.StatusSeeOther || !strings.Contains(f.changes(), want) {
 			t.Errorf("%s: %d %s", form, w.Code, f.changes())

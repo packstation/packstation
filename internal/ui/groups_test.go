@@ -168,7 +168,7 @@ func TestMembers(t *testing.T) {
 	}{
 		"user":        {"who_chosen=" + adaEntry, "201 {}", `{"user_id":"u-1"}`, 303, "added=u-1"},
 		"group":       {"who_chosen=" + opsEntry, "201 {}", `{"group":"ops"}`, 303, "added=ops"},
-		"by name":     {"who=ada", "201 {}", `{"user_id":"u-1"}`, 303, "added=u-1"},
+		"by username": {"who=ada", "201 {}", `{"user_id":"u-1"}`, 303, "added=u-1"},
 		"both":        {"who_chosen=" + adaEntry + "&who_chosen=" + opsEntry, "201 {}", `{"user_id":"u-1"}` + "\n" + add + `{"group":"ops"}`, 303, "added=u-1&added=ops"},
 		"nothing":     {"", "", "", 422, "Choose a user or a group"},
 		"unknown":     {"who=nobody", "", "", 422, "Not found"},
@@ -182,7 +182,7 @@ func TestMembers(t *testing.T) {
 	} {
 		h, f, _ := newUI(t, map[string]string{
 			"GET /api/v1/me": anAdmin, one: "200 " + teamGroup + `,"used_by":[]}`, one + "/members": noGrants, listGrants: noGrants, add: tt.answer,
-			listGroups: grants(`{"name":"local:red","seen":true}`), findUsers + "?limit=200&q=ada": `200 {"items":[{"id":"u-1","name":"Ada"}]}`, findUsers: noGrants,
+			listGroups: grants(`{"name":"local:red","seen":true}`), findUsers + "?limit=200&q=ada": `200 {"items":[{"id":"u-1","name":"Ada L.","username":"ada"}]}`, findUsers: noGrants,
 		})
 		w := send(h, "/access/groups/grp_1/members", values(t, tt.form))
 		if w.Code != tt.status || tt.status == 303 && w.Header().Get("Location") != "/access/groups/grp_1?"+tt.says+"#who" {
