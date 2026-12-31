@@ -83,4 +83,3 @@ An admin can change the time with [`uploads.keepWaiting`](configuration.md#uploa
     ```
 
 - **Withdraw a file:** `POST /api/v1/submissions/{id}/cancel`. It works in the states `RECEIVING`, `QUARANTINED`, `INSPECTING`, `INSPECTION_FAILED` and `PENDING_RELEASE`.
-- **Upload a new version** for single users: only the API can address a file to them, so the button is missing on such a file. [Upload it with the API](uploads.md#upload-a-file-with-the-api).
