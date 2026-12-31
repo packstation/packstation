@@ -309,7 +309,7 @@ worker:
 ```
 
 - `name` is the name of the scanner, as registered and in the policy.
-- `url` is its address. The scanner implements [api/scanner.yaml](https://github.com/packstation/packstation/blob/v0.1.0/api/scanner.yaml). For ClamAV, this is the address of [scanner-clamav](clamav.md#set-up-clamav), not of `clamd`.
+- `url` is its address. The scanner implements [api/scanner.yaml](https://github.com/packstation/packstation/blob/v0.1.1/api/scanner.yaml). For ClamAV, this is the address of [scanner-clamav](clamav.md#set-up-clamav), not of `clamd`.
 
 As a variable: `PACKSTATION_WORKER_SCANNERS=clamav=http://127.0.0.1:8000`.
 

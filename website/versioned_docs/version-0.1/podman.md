@@ -1,6 +1,6 @@
 # podman kube play
 
-The files in [deploy/kube](https://github.com/packstation/packstation/blob/v0.1.0/deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested without root with Podman 4.9 and 5.7, and with Podman 6.1 and SELinux on Fedora 45. The settings are the same as for Compose, in `site`.
+The files in [deploy/kube](https://github.com/packstation/packstation/blob/v0.1.1/deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested without root with Podman 4.9 and 5.7, and with Podman 6.1 and SELinux on Fedora 45. The settings are the same as for Compose, in `site`.
 
 Follow the steps of [Start Packstation](compose.md#start-packstation) with these changes:
 
