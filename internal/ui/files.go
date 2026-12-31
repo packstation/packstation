@@ -34,7 +34,9 @@ type file struct {
 	AgainUntil    *time.Time `json:"release_again_until"` // of an expired file that can still be released again
 	OwnUpload     *bool      `json:"own_upload"`          // only for those who can release it
 	OwnReason     string     `json:"own_upload_reason"`   // empty if it is not
-	RefusedBefore bool       `json:"refused_before"`      // another file with the same content. Only for those who can release it.
+	ToSelf        *bool      `json:"release_to_self"`     // whether they can name themselves. Only for those who can release it.
+	ByGroup       *bool      `json:"releaser_in_group_can_download"`
+	RefusedBefore bool       `json:"refused_before"` // another file with the same content. Only for those who can release it.
 	Authorization *struct {
 		Audience *audience `json:"audience"`
 		Ends     time.Time `json:"expires_at"`
@@ -60,6 +62,11 @@ type audience struct {
 	Users    []user  `json:"users"` // with an email address only for those who can release the file
 	Groups   []group `json:"groups"`
 	Others   int     `json:"other_people"` // users without a name, for the uploader
+}
+
+// has reports whether it names this person as a user.
+func (a *audience) has(m *me) bool {
+	return a != nil && slices.ContainsFunc(a.Users, func(p user) bool { return p.ID == m.ID })
 }
 
 // short names an audience in a table, everyone first, so that a long list does not hide it.
@@ -454,7 +461,10 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 			if f.AgainUntil != nil && page.Released != nil { // the page has just shown this one
 				start = page.Released.Audience
 			}
-			d.Form.start(start)
+			d.Form.start(start, v.me)
+			f.limit(d.Form, start, v.me)
+		} else {
+			f.limit(d.Form, f.Audience, v.me)
 		}
 		d.Form.see(f)
 		if d.Form.Asked == nil {

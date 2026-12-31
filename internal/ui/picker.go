@@ -23,6 +23,7 @@ type entry struct {
 	Kind   string `json:"kind,omitempty"`  // where groups and users are mixed, and of the own groups
 
 	Username string `json:"username,omitempty"`
+	Mine     bool   `json:"mine,omitempty"` // a group with the person who asks, where releasers choose
 
 	// Only where uploaders choose. They get no email addresses.
 	Raw    string `json:"raw,omitempty"` // the name, if the title shows hidden characters of it
@@ -59,14 +60,16 @@ func (e entry) Full() string {
 type picker struct {
 	Name   string // of the text field. What was chosen is sent as <Name>_chosen.
 	Label  string
-	Finds  string // groups, audience: the person who asks, and whoever an uploader can name, users, actors: users in a filter, all, people: all without service accounts, readers: whoever can get a file, or members: whoever can be in a group of Packstation
+	Finds  string // groups, audience: the person who asks, and whoever an uploader can name, users, actors: users in a filter, all, people: all without service accounts, readers: whoever can get a file, others: the same without the person who asks, or members: whoever can be in a group of Packstation
 	One    bool
 	Hint   string // in the empty field
 	Help   string
 	Text   string
 	Chosen []entry
 	Offers bool // shows entries before something is typed
-	Error  string
+
+	NotByGroup bool // the person who asks cannot download what they release to a group of theirs
+	Error      string
 }
 
 func (p *picker) mixed() bool {
@@ -93,7 +96,11 @@ func (v *visit) readPicker(p *picker) error {
 	if p.Text == "" || p.One && len(p.Chosen) > 0 {
 		return nil
 	}
-	found, _, err := v.find(p.Finds, p.Text)
+	finds := p.Finds
+	if finds == "others" { // their own name must not become somebody else of that name
+		finds = "readers"
+	}
+	found, _, err := v.find(finds, p.Text)
 	if err != nil {
 		return err
 	}
@@ -106,6 +113,8 @@ func (v *visit) readPicker(p *picker) error {
 	switch {
 	case slices.ContainsFunc(same, func(e entry) bool { return e.Twin }):
 		p.wrong(namesakes(visible(p.Text)))
+	case len(same) == 1 && p.Finds == "others" && same[0].ID == v.me.ID && !same[0].Group:
+		p.wrong("You cannot release a file to yourself")
 	case len(same) == 1:
 		if !slices.ContainsFunc(p.Chosen, same[0].same) {
 			p.Chosen = append(p.Chosen, same[0])
@@ -273,6 +282,10 @@ func known(list []entry, e entry) entry {
 // find searches groups and users, and reports whether the API has more. For groups alone, it also offers a name that is not known yet.
 // Without a text, groups come by name, and users by when they were here last.
 func (v *visit) find(what, text string) (found []entry, more bool, err error) {
+	notMe := what == "others"
+	if notMe {
+		what = "readers"
+	}
 	var mine []entry
 	if what == "audience" {
 		mine = v.audienceOfMine()
@@ -310,8 +323,10 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 				}
 				e := entry{Group: true, ID: g.Name, Title: g.title(), Unseen: !g.Seen && what != "audience"}
 				switch what {
-				case "all", "people", "readers":
+				case "all", "people":
 					e.Kind = "Group"
+				case "readers":
+					e.Kind, e.Mine = "Group", v.me.in(g.Name)
 				case "audience":
 					e.Kind = "Group"
 					e = known(mine, e)
@@ -349,6 +364,9 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 			}
 			more = more || users.Next != nil
 			for _, p := range users.Items {
+				if notMe && p.ID == v.me.ID {
+					continue
+				}
 				e := p.entry()
 				e.Email = visible(p.Email)
 				found = append(found, e)
@@ -380,7 +398,7 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 func (u *ui) showFound(v *visit) error {
 	q := v.r.URL.Query()
 	what := q.Get("in")
-	if !slices.Contains([]string{"groups", "audience", "users", "actors", "all", "people", "members", "readers"}, what) {
+	if !slices.Contains([]string{"groups", "audience", "users", "actors", "all", "people", "members", "readers", "others"}, what) {
 		what = "all"
 	}
 	found, more, err := v.find(what, strings.TrimSpace(q.Get("q")))

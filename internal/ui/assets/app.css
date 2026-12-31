@@ -417,7 +417,7 @@ a.above { position: relative; z-index: 1; width: fit-content; }
 .release > .notice { max-width: 44rem; }
 .asked { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: var(--space-md) var(--space-xl); }
 .asked > .error { grid-column: 1 / -1; }
-.actions { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-lg); margin: 0 calc(-1 * var(--space-lg)) calc(-1 * var(--space-lg)); padding: var(--space-md) var(--space-lg); border-top: 1px solid var(--color-rule); background: var(--color-paper); }
+.actions { position: sticky; z-index: 1; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-lg); margin: 0 calc(-1 * var(--space-lg)) calc(-1 * var(--space-lg)); padding: var(--space-md) var(--space-lg); border-top: 1px solid var(--color-rule); background: var(--color-paper); }
 .actions .row { margin-inline-start: auto; }
 .sum { font-weight: 500; }
 /* The bar at the bottom never covers the field that has the focus. */
@@ -667,6 +667,8 @@ dialog .picked { max-height: 17rem; overflow-y: auto; }
 .picked li + li { border-top: 1px solid var(--color-rule); }
 .picked li > div { padding-block: var(--space-xs); }
 .picked small { display: block; color: var(--color-muted); font-size: var(--text-xs); }
+.not-by-group, .options .not-by-group { display: none; }
+[data-not-by-group] .picked .not-by-group { display: block; }
 .picked button { display: grid; place-items: center; width: var(--control); height: var(--control); padding: 0; border: 0; background: none; color: var(--color-muted); cursor: pointer; }
 .picked button:focus-visible { outline-offset: -2px; }
 .options li { padding: var(--space-xs) var(--space-sm); cursor: pointer; overflow-wrap: anywhere; }
