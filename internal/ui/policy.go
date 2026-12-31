@@ -37,6 +37,8 @@ type activePolicy struct {
 	Saved string      `json:"-"` // when
 	Form  *policyForm `json:"-"` // the policy as settings, nil: as YAML
 	Only  bool        `json:"-"` // there is only the YAML
+
+	Longest string `json:"-"` // that a releaser can choose, empty: no limit
 }
 
 type scanners []string
@@ -171,6 +173,9 @@ func (u *ui) showPolicy(v *visit) error {
 	}
 	_, s, err := settingsOf(p.Document)
 	if p.Only = err != nil; !p.Only && v.r.URL.Query().Get("as") != "yaml" {
+		if !s.Longest.Any {
+			p.Longest = s.Longest.words()
+		}
 		p.Form = &policyForm{Default: s.Default, Flags: s.flags(), Scanners: v.scannerRows(s, nil, p.Scanners, p.NoMalware, false)}
 		p.Form.First, p.Form.Then = ruleRows(s.Rules)
 	}

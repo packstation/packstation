@@ -16,6 +16,7 @@ type policySettings struct {
 	Rules   []ruleSettings
 	Default string
 	Lasts   age
+	Longest age     // that a releaser can choose
 	On      [2]bool // policyFlags
 }
 
@@ -55,6 +56,9 @@ func (p *policyDoc) all() (*policySettings, error) {
 	var known bool
 	if s.Lasts, known = readAge(p.get("expireAfter")); !known || s.Lasts.Any || !slices.Contains([]string{"review", "deny"}, s.Default) {
 		return nil, onlyYAML("default or expireAfter is missing or wrong")
+	}
+	if s.Longest, err = p.longest(); err != nil {
+		return nil, err
 	}
 	for i, f := range policyFlags {
 		if s.On[i], err = p.flag(f.API); err != nil {
@@ -191,10 +195,21 @@ func (a age) old() string {
 	return "up to " + a.words() + " old"
 }
 
+// limit says it for a time that is not an age.
+func (a age) limit() string {
+	if a.Any {
+		return "no limit"
+	}
+	return a.words()
+}
+
+const longestLabel = "Longest release"
+
 // ageField is a time as it was typed.
 type ageField struct {
 	Name, Label string
 	CanAny, Any bool
+	NoLimit     bool // any time is called that
 	Text, Unit  string
 	Error       string
 	Help        string
@@ -222,6 +237,7 @@ const (
 	helpSignatures = "Files wait while they are older"
 	helpResults    = "Then it scans the file again"
 	helpLasts      = "Unless the releaser chooses another day"
+	helpLongest    = "Also if the releaser chooses another day"
 )
 
 const longestAge = 3650 * 24 * time.Hour // that the policy accepts
@@ -334,6 +350,8 @@ type policyForm struct {
 	First, Then   []*ruleRow // rules that reject are checked first
 	Default       string
 	Lasts         *ageField
+	Longest       *ageField
+	tooLong       string // the longest time, if releases last longer without a last day
 	AddFocus      bool
 	ScannersError string
 	Manages       bool // the person can add a worker
@@ -364,8 +382,13 @@ func (f *policyForm) Mistakes() []policyMistake {
 			}
 		}
 	}
-	if f.Lasts.Error != "" {
-		add(f.Lasts.Name, "Releases last: "+lowerFirst(f.Lasts.Error))
+	if f.tooLong != "" {
+		f.Lasts.Error = "Enter at most " + f.tooLong + ", the longest release"
+	}
+	for _, a := range []*ageField{f.Lasts, f.Longest} {
+		if a.Error != "" {
+			add(a.Name, a.Label+": "+lowerFirst(a.Error))
+		}
 	}
 	return all
 }
@@ -377,6 +400,7 @@ type typed struct {
 	scanners map[string]*scannerRow
 	rules    []*ruleRow // one for each rule of the document, nil: it is closed
 	lasts    *ageField
+	longest  *ageField
 	add      bool
 }
 
@@ -410,6 +434,12 @@ func (v *visit) takeForm(d *policyDraft, in url.Values, do string) (*typed, erro
 		f, to := readAgeField(in, "lasts", "Releases last", false, time.Hour)
 		if t.lasts = f; f.Error == "" && to != now {
 			try("Releases last", doc.set(to.String(), "expireAfter"))
+		}
+	}
+	if in.Has("longest") {
+		f, to := readAgeField(in, "longest", longestLabel, true, time.Hour)
+		if t.longest = f; f.Error == "" {
+			try(longestLabel, doc.setLongest(to))
 		}
 	}
 	for _, f := range policyFlags {
@@ -644,6 +674,15 @@ func (v *visit) policyForm(d *policyDraft, t *typed) (*policyForm, error) {
 		f.Lasts = s.Lasts.field("lasts", "Releases last", false)
 	}
 	f.Lasts.Help = helpLasts
+	if f.Longest = t.longest; f.Longest == nil || f.Longest.Error == "" {
+		f.Longest = s.Longest.field("longest", longestLabel, true)
+		if s.Longest.Any {
+			f.Longest.Text = "30"
+		} else if f.Lasts.Error == "" && s.Lasts.duration() > s.Longest.duration() {
+			f.tooLong = s.Longest.words()
+		}
+	}
+	f.Longest.Help, f.Longest.NoLimit = helpLongest, true
 	var names []string
 	if _, start, err := settingsOf(d.Start); err == nil {
 		names = start.Names // a scanner without its tick stays where it was
@@ -745,7 +784,7 @@ func (f *policyForm) quiet() {
 	for _, r := range slices.Concat(f.First, f.Then) {
 		r.NameError, r.FromBox.Error, r.ToBox.Error = "", "", ""
 	}
-	f.Lasts.Error = ""
+	f.Lasts.Error, f.Longest.Error = "", ""
 }
 
 // scannerRows has the scanners of the policy in its order, and then those that only workers have, if others.
@@ -871,8 +910,10 @@ func (f *policyForm) unfinished() (rules []int, ages []string) {
 			}
 		}
 	}
-	if f.Lasts.Error != "" {
-		ages = append(ages, "Releases last"+notComplete)
+	for _, a := range []*ageField{f.Lasts, f.Longest} {
+		if a.Error != "" && (a != f.Lasts || f.tooLong == "") { // one that is too long is in the draft
+			ages = append(ages, a.Label+notComplete)
+		}
 	}
 	return rules, ages
 }
@@ -1009,6 +1050,7 @@ func (s *policySettings) compare(to *policySettings, unfinished ...int) []string
 	}
 	differs(others, outcomes[s.Default], outcomes[to.Default])
 	differs("Releases last", s.Lasts.words(), to.Lasts.words())
+	differs(longestLabel, s.Longest.limit(), to.Longest.limit())
 	for i, f := range policyFlags {
 		if s.On[i] != to.On[i] {
 			add(map[bool]string{true: f.Yes, false: f.No}[to.On[i]])

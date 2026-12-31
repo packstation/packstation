@@ -5,7 +5,7 @@
 {{- range .Scanners}}<li><div class="sc"><p><strong class="name">{{visible .Name}}</strong></p>{{template "scanner-now" .}}{{template "scanner-says" .}}</div></li>{{end}}</ol></section>
 <section aria-labelledby="rules"><h2 id="rules">Rules</h2>{{with .First}}{{template "first-rules" .}}<ol class="fields">{{range .}}<li><p><strong class="name">{{.Title}}</strong>{{template "rule-says" .}}</p></li>{{end}}</ol>{{end}}
 {{if .Then}}{{template "then-rules"}}{{end}}<ol class="fields">{{range .Then}}<li><p><strong class="name">{{.Title}}</strong>{{template "rule-says" .}}</p></li>{{end}}<li><p><strong class="name">All {{if .Rules}}other {{end}}files</strong><br>{{template "action" (action .Default)}}</p></li></ol></section>{{end}}
-<section aria-labelledby="release"><h2 id="release">Release</h2><dl class="facts"><div><dt>Releases last</dt><dd>{{.Lasts}}<small>Unless the releaser chooses another day</small></dd></div></dl>
+<section aria-labelledby="release"><h2 id="release">Release</h2><dl class="facts"><div><dt>Releases last</dt><dd>{{.Lasts}}<small>Unless the releaser chooses another day</small></dd></div><div><dt>Longest release</dt><dd>{{or .Longest "No limit"}}</dd></div></dl>
 <ul class="flags">{{range .Form.Flags}}<li class="state">{{template "icon" (or (and .On "tick") "minus")}}<span><span class="act"><span>{{if .On}}{{.Yes}}{{else}}{{.No}}{{end}}</span> {{template "api" .}}</span>{{if and .Help (not .On)}}<br><span class="help">{{.Help}}</span>{{end}}</span></li>{{end}}</ul></section>
 <p><a href="/policy?as=yaml">Show as YAML</a></p>
 {{else}}<section aria-label="Policy in force"><pre class="code" tabindex="0" aria-label="{{.Version}}">{{.Shown}}</pre></section>{{if not .Only}}<p><a href="/policy">Show as settings</a></p>{{end}}{{end}}</div>
