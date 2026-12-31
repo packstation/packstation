@@ -28,7 +28,7 @@ If your registry is not a mirror of Docker Hub, copy the images into it. Use the
 ```bash
 skopeo copy --all \
   docker://docker.io/library/nginx@sha256:... \
-  docker://registry.example.org/docker-hub/library/nginx:1.31.0-alpine
+  docker://registry.example.org/docker-hub/library/nginx:1.31.11-alpine
 ```
 
 **With Podman,** use your registry instead of Docker Hub. Add this to `~/.config/containers/registries.conf.d/packstation.conf`:
