@@ -29,6 +29,7 @@ type file struct {
 		DeletedAt *time.Time `json:"deleted_at"` // from quarantine
 	} `json:"object"`
 	Audience      *audience  `json:"requested_audience"`
+	AskedUntil    *time.Time `json:"requested_expires_at"`
 	ReleaseID     *string    `json:"release_id"`          // the newest one
 	ReleasedTo    *audience  `json:"released_to"`         // of that release, only for own uploads
 	AgainUntil    *time.Time `json:"release_again_until"` // of an expired file that can still be released again
@@ -474,13 +475,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 			}
 		}
 		d.Form.NeedsReason = d.Form.NeedsReason || d.Form.Asked.Reason
-		if after := f.Evaluation.EndsAfter; after > 0 {
-			lasts := time.Duration(after) * time.Second
-			d.Form.Default, d.Form.DefaultDay = period(lasts), u.Now().Add(lasts).In(u.Zone).Format(time.DateOnly)
-			d.Form.fill(d.Form.DefaultDay, d.Form.Default+" after the release, from the policy", lasts >= u.KeepFinished)
-		} else {
-			d.Form.fill("", "", false) // a day that is not sent must not stand there
-		}
+		u.ends(d.Form, f)
 	}
 	if a := f.Authorization; a != nil {
 		page.Decided = &authorized{For: a.Audience.names(f, page.Mine), Until: u.until(a.Ends)}

@@ -415,6 +415,13 @@ if (ended !== 'The search did not work') problem('a search after the end of the 
 await open('/files/sub_pendingrelease?release');
 await run(`{ const box = document.getElementById('audience'); box.value = 'finance'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
 if (!await run(`document.querySelector('.sum').textContent.includes('"finance"')`)) problem('the line beside Release File leaves out a name', here);
+// It says for how long, but only if the release can last until that day.
+const lasts = await run(`(() => {
+  const day = document.getElementById('until'), after = new Date(day.max), says = (value) => { day.value = value; day.dispatchEvent(new Event('input', { bubbles: true })); return document.querySelector('.sum').textContent.match(/, (for|until) [^,]*$/)?.[1] ?? 'nothing'; };
+  after.setUTCDate(after.getUTCDate() + 1);
+  return [day.value, '', day.max, after.toISOString().slice(0, 10)].map(says).join(' ');
+})()`);
+if (lasts !== 'for for until nothing') problem('the line beside Release File says a wrong end', `${here}: ${lasts}`);
 await enters('/files/sub_pendingrelease?release', 'audience', 'example', 3);
 const tab = async () => { for (const type of ['keyDown', 'keyUp']) await cmd('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }); };
 // The first Tab leads to a link past the head and the menu.

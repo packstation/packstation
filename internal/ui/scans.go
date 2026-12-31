@@ -46,6 +46,7 @@ type evaluation struct {
 	Audience   *struct{}  `json:"audience"`
 	ValidUntil *time.Time `json:"valid_until"`
 	EndsAfter  int64      `json:"default_expires_after"` // seconds
+	LongestEnd *int64     `json:"max_expires_after"`     // seconds, nil: the policy has no limit
 }
 
 // because says what decided. It is empty if the result of the scan did, which is shown above it.
