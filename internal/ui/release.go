@@ -98,6 +98,18 @@ func (u *ui) lastOf(end time.Time) string {
 	return end.Add(-time.Nanosecond).In(u.Zone).Format(time.DateOnly)
 }
 
+// wish says until when the uploader has asked for a release, if it ends at another time.
+func (v *visit) wish(f file, end time.Time) string {
+	if f.AskedUntil == nil || v.until(*f.AskedUntil) == v.until(end) {
+		return ""
+	}
+	who := "The uploader"
+	if f.Uploader.ID == v.me.ID {
+		who = "You"
+	}
+	return who + " asked for " + v.until(*f.AskedUntil)
+}
+
 // ends fills in the last day. What the uploader has asked for counts if it is earlier than the end by the policy. Only a person
 // makes a release longer than that.
 func (u *ui) ends(form *releaseForm, f file) {

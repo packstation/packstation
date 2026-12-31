@@ -152,6 +152,76 @@ func TestRequestedEnd(t *testing.T) {
 	}
 }
 
+// The release can end on another day than the uploader asked for. Then the page of the released file says both.
+func TestRequestedEndAfterRelease(t *testing.T) {
+	for name, c := range map[string]struct{ asked, status, ends, says string }{
+		"shorter":           {`"2027-01-08T23:00:00Z"`, "active", "2027-01-02T23:00:00Z", "Until 2 Jan 2027 %s asked for 8 Jan 2027"},
+		"longer":            {`"2027-01-02T23:00:00Z"`, "active", "2027-01-08T23:00:00Z", "Until 8 Jan 2027 %s asked for 2 Jan 2027"},
+		"during a day":      {`"2027-01-02T23:00:00Z"`, "active", "2027-01-02T12:00:00Z", "Until 2 Jan 2027, 13:00 CET %s asked for 2 Jan 2027"},
+		"expired":           {`"2027-01-08T23:00:00Z"`, "expired", "2026-12-27T23:00:00Z", "Until 27 Dec 2026 %s asked for 8 Jan 2027"},
+		"a minute later":    {`"2027-01-02T12:00:00Z"`, "active", "2027-01-02T12:01:00Z", "Until 2 Jan 2027, 13:01 CET %s asked for 2 Jan 2027, 13:00 CET"},
+		"some seconds":      {`"2027-01-02T12:00:00Z"`, "active", "2027-01-02T12:00:09Z", ""}, // both would read the same
+		"as asked":          {`"2027-01-08T23:00:00Z"`, "active", "2027-01-08T23:00:00Z", ""},
+		"nothing asked":     {"null", "active", "2027-01-02T23:00:00Z", ""},
+		"revoked, no Until": {`"2027-01-08T23:00:00Z"`, "revoked", "2027-01-02T23:00:00Z", ""},
+	} {
+		state := map[string]string{"active": "RELEASED", "expired": "EXPIRED", "revoked": "REVOKED"}[c.status]
+		answers := map[string]string{
+			oneFile:    "200 " + sub("sub_1", state, "a.bin", itsRelease+`,"requested_expires_at":`+c.asked),
+			itsHistory: grants(isReleased, hasStarted, scanned, received, started), itsScans: grants(isClean), sameContent: noGrants,
+			oneRelease: "200 " + rel(c.status, `,"expires_at":"`+c.ends+`"`), itsReleases: noGrants,
+		}
+		for who, me := range map[string]string{"You": aSubmitter, "The uploader": aReleaser} {
+			answers["GET /api/v1/me"] = me
+			h, _, _ := newUI(t, answers)
+			page := text(ask(h, "GET", "/files/sub_1"))
+			has(t, name, page, "a.bin")
+			if c.says == "" {
+				hasNot(t, name, page, "asked for")
+			} else {
+				has(t, name+", "+who, page, strings.Replace(c.says, "%s", who, 1))
+			}
+		}
+	}
+}
+
+// It says both while the file is copied too, and if that has failed, also after a decision of the policy.
+func TestRequestedEndWhileCopying(t *testing.T) {
+	const allowed = `,"authorization":{"id":"aut_1","audience":{"uploader":true,"users":[],"groups":[]},"destination":"central","expires_at":"2026-12-29T12:00:00Z"}`
+	byRule := step("EVALUATING", "RELEASING", second, "policy", "")
+	for state, history := range map[string]string{
+		"RELEASING":      grants(byRule, scanned, received, started),
+		"RELEASE_FAILED": grants(step("RELEASING", "RELEASE_FAILED", second, "system", ""), byRule, scanned, received, started),
+	} {
+		for asked, wish := range map[string]string{"2027-01-08T23:00:00Z": " You asked for 8 Jan 2027", "2026-12-29T12:00:00Z": ""} {
+			h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, itsHistory: history, itsScans: grants(isClean), sameContent: noGrants,
+				oneFile: "200 " + sub("sub_1", state, "a.bin", `,"requested_expires_at":"`+asked+`"`+allowed)})
+			page := text(ask(h, "GET", "/files/sub_1"))
+			has(t, state, page, "Approved by Policy For You Until 29 Dec 2026, 13:00 CET"+wish)
+			if wish == "" {
+				hasNot(t, state, page, "asked for")
+			}
+		}
+	}
+}
+
+// Who only receives the file does not learn it: the page does not even ask for the submission.
+func TestRequestedEndNotForRecipients(t *testing.T) {
+	h, f, _ := newUI(t, map[string]string{
+		"GET /api/v1/me": aUser,
+		oneRelease:       "200 " + rel("active", `,"expires_at":"2027-01-02T23:00:00Z"`),
+		oneFile:          "200 " + sub("sub_1", "RELEASED", "a.bin", itsRelease+`,"requested_expires_at":"2027-01-08T23:00:00Z"`),
+	})
+	page := text(ask(h, "GET", "/received/rel_1"))
+	has(t, "recipient", page, "a.bin", "2 Jan 2027")
+	hasNot(t, "recipient", page, "asked for", "8 Jan")
+	for _, r := range f.got {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/submissions") {
+			t.Errorf("asked the API for %s", r.URL)
+		}
+	}
+}
+
 // The page of the file says it until the file is released, also to the uploader, and a new version asks for the same day.
 func TestRequestedEndElsewhere(t *testing.T) {
 	for end, says := range map[string]string{"2027-01-30T23:00:00Z": "Until 30 Jan 2027 Download from", "2027-01-30T14:00:00Z": "Until 30 Jan 2027, 15:00 CET Download from"} {

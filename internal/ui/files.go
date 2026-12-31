@@ -327,7 +327,7 @@ func (p filePage) Condition() condition {
 }
 
 // authorized is a release that has started.
-type authorized struct{ By, For, Until string }
+type authorized struct{ By, For, Until, Wish string }
 
 // drawing is what a page of a file shows besides the file.
 type drawing struct {
@@ -478,7 +478,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 		u.ends(d.Form, f)
 	}
 	if a := f.Authorization; a != nil {
-		page.Decided = &authorized{For: a.Audience.names(f, page.Mine), Until: u.until(a.Ends)}
+		page.Decided = &authorized{For: a.Audience.names(f, page.Mine), Until: u.until(a.Ends), Wish: v.wish(f, a.Ends)}
 		for _, c := range changes {
 			if c.To == "RELEASING" && c.By == "policy" {
 				page.Decided.By = "Policy"
