@@ -274,7 +274,7 @@ jq -c --arg since "$since" 'select(.time >= $since and .result == "ok"
 - **`local_user.setup_code`:** create a new setup code, because the old password works again.
 - **`release.revoke`:** revoke the release again before you confirm the others.
 - **`submission.reject` and `submission.cancel`:** reject the file again. It is in **Shipments**.
-- **`component.join`:** a worker joined again, and the certificate that it had before works again. If that one was stolen, [let the worker join once more](workers.md#replace-a-join-token).
+- **`component.join`:** a worker joined again, and the certificate that it had before works again. If that certificate was stolen, [let the worker join once more](workers.md#replace-a-join-token).
 
 **Without exported events,** revoke all tokens of service accounts, create new setup codes for all local users, and check roles, groups and workers.
 

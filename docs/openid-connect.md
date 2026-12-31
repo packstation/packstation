@@ -40,7 +40,7 @@ Choose `issuer` and `userIdClaim` before the first sign-in:
 
 If a token does not contain the groups claim, the user's groups at the provider are unknown. The user gets no rights from groups of the provider, but the restrictions for those groups still apply:
 
-- Files of a service account count as own uploads of the user if a group of the provider is responsible for the account. This also applies to a group of Packstation with a group of the provider as a member.
+- Files of a service account are treated as the user's own uploads if a group of the provider is responsible for the account. This also applies to a group of Packstation with a group of the provider as a member.
 - A file that the user uploads is not released automatically if a policy rule for certain uploaders could prevent it. It waits in **Shipments**, and its page shows **Groups of the uploader unknown**. The page also shows this if the file waits anyway and a `deny` rule could apply.
 
 An empty list means that the user is in no group of the provider, so these restrictions do not apply.

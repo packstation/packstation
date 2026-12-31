@@ -29,7 +29,7 @@ These commands run `packstation` in a container of its own. For other commands w
 | `setup-code USER` | Creates a new setup code for a local user. The old password and authenticator app stop working. | Central | Yes |
 | `block-user USER` | Blocks a user. `USER` is a user ID, a username, an email address, or the user ID of the provider. | Central | Yes |
 | `unblock-user USER` | Unblocks a user | Central | Yes |
-| `revoke RELEASE` | Ends a release for good | Central | Yes |
+| `revoke RELEASE` | Ends a release permanently | Central | Yes |
 | `restored` | Turns on restore mode after you restored the database. Run it before `serve`. | Central | Yes |
 | `move-sign-in OLD NEW` | Changes the issuer of the identity provider, or the ID of the LDAP directory, in the database. Restart Packstation afterwards. | Central | Yes |
 | `retry-search-account` | Tries the refused password of the LDAP search account again | Central | Yes |

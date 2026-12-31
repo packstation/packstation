@@ -23,7 +23,7 @@ auth:
 > [!NOTE]
 > You can also connect the provider of another company. Its admins decide who can sign in there and which groups they are in, so do this only if you trust them. Set `everyone: false`, and give roles only to the groups that need them. For a few people, [local users](local-users.md) are simpler.
 
-1. **Register a client** at the new provider. Its redirect URI ends with the `id`. Enter exactly this one, without a wildcard. Otherwise a sign-in response for one provider could be sent to another:
+1. **Register a client** at the new provider. Its redirect URI ends with the `id`. Enter exactly this URI, without a wildcard. Otherwise a sign-in response for one provider could be sent to another:
 
     ```text
     https://packstation.example.org/sign-in/callback/external
@@ -54,11 +54,11 @@ If the issuer or the prefix doesn't match the database, or if Packstation alread
 
 ## Users with accounts at several providers
 
-Each account has its own roles and files. Accounts with the [same email address](local-users.md#accounts-of-the-same-person) count as one person for own uploads.
+Each account has its own roles and files. Accounts with the [same email address](local-users.md#accounts-of-the-same-person) are treated as the same person for own uploads.
 
 ### Users without an email address
 
-With several providers, Packstation can't check whether a user without an email address also has an account somewhere else. If such an account uploads a file and an account from another source releases it, or the other way around, it counts as an own upload, so the release requires the permission [`submissions:release-own`](roles.md#own-uploads). Local users are a source too: enter an [email address](local-users.md#accounts-of-the-same-person) for each of them.
+With several providers, Packstation can't check whether a user without an email address also has an account somewhere else. If such an account uploads a file and an account from another source releases it, or the other way around, it is treated as an own upload, so the release requires the permission [`submissions:release-own`](roles.md#own-uploads). Local users are a source too: enter an [email address](local-users.md#accounts-of-the-same-person) for each of them.
 
 This doesn't apply to a source where the releaser also has an account with the same current email address. This check is only reliable if users can't set any email address they like at the provider.
 

@@ -89,13 +89,13 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 
 ## Groups of the directory
 
-Groups count with their members and nested groups. Packstation identifies them by their permanent ID, so roles still apply after a group is renamed.
+Packstation includes the members of nested groups. It identifies groups by their permanent ID, so roles still apply after a group is renamed.
 
 Before you can grant a role to a group, an admin has to add it in **Administration > Groups** or with the API. See [Groups of an LDAP directory](groups.md#groups-of-an-ldap-directory). `packstation init` and `packstation grant` add the group themselves. If its name is already used in Packstation, choose another one with `--group-name`. The name in Packstation doesn't change if the group is renamed in the directory.
 
-Which groups count depends on the type of the directory:
+Which groups Packstation uses depends on the type of the directory:
 
-- **Active Directory:** security groups of the domain. Built-in groups, distribution groups and groups of other domains don't count. `groupBaseDn` only limits the groups that an admin can find and add.
+- **Active Directory:** security groups of the domain. Built-in groups, distribution groups and groups of other domains aren't used. `groupBaseDn` only limits the groups that an admin can find and add.
 - **Other servers:** groups in `groupBaseDn` that match `groupFilter`. If an excluded group is a member of another group, its users aren't members of that group either.
 
 ## Changes in the directory
@@ -119,7 +119,7 @@ If a user is blocked by failed sign-ins, the page of the user in **Administratio
 
 A user who has never signed in isn't listed in **Users**. [Look up the username](#check-the-directory) in **Administration > Sign-in** and select **Reset** there. In the API, send the `id` from the test to `POST /api/v1/directory-test/reset-failed-sign-ins`.
 
-After a reset, the user can sign in again. If they have tried 5 times or more, they may still have to wait up to 15 minutes. With a different browser in another network, for example a phone with mobile data, they can sign in immediately. If they enter a wrong password again, the page can still show the old waiting time, but the next attempt counts.
+After a reset, the user can sign in again. If they have tried 5 times or more, they may still have to wait up to 15 minutes. With a different browser in another network, for example a phone with mobile data, they can sign in immediately. If they enter a wrong password again, the page can still show the old waiting time, but Packstation checks the next attempt.
 
 > [!IMPORTANT]
 > Wrong passwords at Packstation can still lock an account in Active Directory that has its own password policy, if this policy has a threshold of 1 or 2, or counts wrong passwords for longer than the domain.

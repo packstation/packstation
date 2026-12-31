@@ -168,7 +168,7 @@ There are no variables for these settings. Packstation supports one directory. S
 | `auth.ldap.everyone` | | `true` without an identity provider | Same as [`auth.oidc.everyone`](#sign-in). Required if an identity provider is configured too. |
 | `auth.ldap.withoutEmail` | | | Same as [`auth.oidc.withoutEmail`](#sign-in) |
 | `auth.ldap.failedSignIns.max` | | `3` | Wrong passwords per user that Packstation sends to the directory, from 1 to 100. See [Account lockout](ldap.md#account-lockout). |
-| `auth.ldap.failedSignIns.resetAfter` | | `1h` | Time without a failed sign-in after which they no longer count, from `1m` to `24h` |
+| `auth.ldap.failedSignIns.resetAfter` | | `1h` | Time without a failed sign-in after which the count starts again at 0, from `1m` to `24h` |
 
 `posixGroup` with `memberUid` isn't supported, because the attribute contains usernames instead of DNs.
 

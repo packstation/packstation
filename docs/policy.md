@@ -26,17 +26,17 @@ expireAfter: 1d
 | `scanners.NAME.maxResultAge` | Maximum age of a scan result, at least `1h`, or `any`. After that, this scanner scans the file again before a release. See [Old scan results](#old-scan-results). |
 | `scanners.NAME.suspicious` | For files with the result Suspicious: `deny`, or `review` to let a releaser decide |
 | `scanners.NAME.unknown` | The same for files that were not fully scanned |
-| `scanners.NAME.unsupported` | Optional: the same for files with a format that the scanner doesn't check. Without it, the value of `unknown` applies. |
+| `scanners.NAME.unsupported` | Optional: the same for files with a format that the scanner doesn't check. Default: the value of `unknown`. |
 | `rules` | Optional, see [Rules](#rules) |
 | `default` | If no rule matches: `review` or `deny` |
-| `expireAfter` | How long a release lasts, from `1h` to `3650d` (10 years), unless the releaser sets another end. If a rule releases the file and the uploader asked for an earlier end, that one counts. A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
+| `expireAfter` | How long a release lasts, from `1h` to `3650d` (10 years), unless the releaser sets another end. If a rule releases the file and the uploader asked for an earlier end, the release ends at that time. A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
 | `maxExpireAfter` | Optional: the longest time that a releaser can choose for a release and an uploader can ask for, from `1h` to `3650d`, but not shorter than `expireAfter`. Without it, a release can last up to 10 years. Active releases keep their end if you change it. |
 | `releaseToSelf` | Optional: `true` lets releasers name themselves as a recipient. Default: `false`. See [Releases to the releaser](#releases-to-the-releaser). |
 | `releaserInGroupCanDownload` | Optional: `true` lets releasers download a file that they released to a group they are in. Default: `false` |
 
 Times are whole days such as `3d`, or hours and minutes such as `36h` or `1h30m`. The maximum is `3650d`.
 
-With several scanners, the strictest result decides: if one of them leads to `deny`, the file is rejected. If one leads to `review`, no rule releases the file, but a `deny` rule can still reject it. If a scanner that is no longer in the policy found something or didn't scan all of the file, that counts as `review`.
+With several scanners, Packstation uses the strictest result: if one of them leads to `deny`, the file is rejected. If one leads to `review`, no rule releases the file, but a `deny` rule can still reject it. If a scanner that is no longer in the policy found something or didn't scan all of the file, that is treated as `review`.
 
 Files with the result `MALICIOUS` are always rejected, as soon as one scanner finds malware, without waiting for the others. The results of the other scanners are then missing. After a false alarm, the file has to be uploaded again, because Packstation [deletes it within an hour](my-parcels.md#files-with-malware), unless `uploads.keepMalware` is set.
 
@@ -55,12 +55,12 @@ With `maxResultAge: any`, a result never becomes too old:
 
 By default, nobody can release a file to themselves, whatever their role is:
 
-- **As a user:** a release that names the releaser is refused. `releaseToSelf: true` allows it.
+- **As a user:** releasers can't add themselves as a recipient. `releaseToSelf: true` allows it.
 - **In a group:** the release is allowed, and the other members get the file. The releaser can't download it, also if the group is `local:everyone`. `releaserInGroupCanDownload: true` allows it.
 
-[Other accounts of the releaser](local-users.md#accounts-of-the-same-person) and service accounts they are responsible for count as the releaser. Users who may release [their own uploads](roles.md#own-uploads) can also release these to themselves.
+The same rules apply to [other accounts of the releaser](local-users.md#accounts-of-the-same-person) and to service accounts they are responsible for. Users who may release [their own uploads](roles.md#own-uploads) can also release these to themselves.
 
-The settings apply to new releases. Whether a group counts for the releaser is stored with each release, so a later policy doesn't change it. Automatic releases have no releaser, so the settings don't affect them.
+The settings apply to new releases. Each release keeps the value of `releaserInGroupCanDownload` from the time of the release, so a later policy doesn't change it. Automatic releases have no releaser, so the settings don't affect them.
 
 ## Rules
 
@@ -92,14 +92,14 @@ rules:
 `action` is `release`, `review` or `deny`:
 
 - **`deny`** rejects the file. It matches if any part of the audience is in the rule. Two [Packstation groups](groups.md#packstation-groups) also match if they share a member. `local:everyone` contains all users, so it matches every group, and every group matches it. Packstation doesn't know who is in a directory group, so it only matches by name. A rule for `research/admins` stops neither a file for `research` nor one for a Packstation group with the same people, unless `research/admins` itself is a member of that group. Single users aren't checked for their groups. Without `to`, it matches every audience. Packstation checks these rules first, also when a releaser releases a file.
-- **`release`** releases the file without a releaser, and **`review`** lets a releaser decide. They match only if the rule lists the whole audience. The first one that matches applies. Both need an audience and `destinations` in `to`.
+- **`release`** releases the file without a releaser, and **`review`** lets a releaser decide. They match only if the rule lists the whole audience. Packstation uses the first of these rules that matches. Both need an audience and `destinations` in `to`.
 
 `release` only applies to clean files. These files always need an approval:
 
 - A file that was released before, for example if its release has expired. This is about the same submission, not about a new upload of the same content.
 - A file that is older than a [restore](backup.md#restore).
 - A file that the uploader only needed until a [certain time](uploads.md#upload-a-file-with-the-api), if that time is over.
-- A file with the same content as one that was refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. This applies to all uploaders and doesn't expire. After a restore, [add what was refused since the backup](backup.md#optional-repeat-changes-made-after-the-backup). A file that a `deny` rule rejected doesn't count. Releases that a rule has already started aren't stopped.
+- A file with the same content as one that was refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. This applies to all uploaders and doesn't expire. After a restore, [add what was refused since the backup](backup.md#optional-repeat-changes-made-after-the-backup). Files that a `deny` rule rejected aren't included. Releases that a rule has already started aren't stopped.
 
 Packstation compares the content by its SHA-256 digest. If a single byte is different, it is another file.
 
@@ -126,12 +126,12 @@ Before you add a provider, check the rules with `local:everyone` in `from.groups
 ## Change the policy
 
 > [!WARNING]
-> A new policy also applies to waiting files. If it denies one, the file is rejected for good.
+> A new policy also applies to waiting files. If it denies one, the file is rejected permanently.
 
 ### In the browser
 
 1. Open **Administration > Policy** and select **Edit**.
-2. Change the scanners, the rules and the settings under **Release**. **Changes** lists what is different from the current policy, and warns if a rule is never used because another one always matches first. Rules with **Reject** are always checked first. For the other rules, the order matters: the first match counts, and the arrows move a rule.
+2. Change the scanners, the rules and the settings under **Release**. **Changes** lists what is different from the current policy, and warns if a rule is never used because another one always matches first. Rules with **Reject** are always checked first. Of the other rules, Packstation uses the first one that matches. Change their order with the arrows.
 3. Select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. It also lists the files that it would reject, release or scan again, if your role can see them: up to 100 each, the oldest first. If a setting has an error, the page links to it. If no worker has a scanner that the policy requires, new uploads would wait for it, so the page shows a warning. **No scanner here has shown that it finds malware** means that no required scanner has reported the EICAR test file, see [below](#scanners-that-dont-find-malware).
 4. Select **Save as policy-2**. If the policy rejects or releases files, or no scanner has shown that it finds malware, Packstation asks you to confirm. It also asks if you change the scanners or rules of a policy that releases files automatically. It counts the files again before that.
 
@@ -186,10 +186,10 @@ A [custom scanner](custom-scanners.md#your-own-test-files) can look for somethin
 
 **Administration > Policy**, the preview and the API show a warning if no required scanner has reported it, and one of these applies:
 
-- A worker says that its scanner did not report it.
+- A worker has tested its scanner, and the scanner did not report it.
 - A rule has `action: release`. Then the warning also shows as long as no worker has tested its scanner, for example in a new installation.
 
-If several workers have the same scanner, all of them must report it. Workers without contact only count if no other one has contact.
+If several workers have the same scanner, all of them must report it. Workers without contact are ignored, unless no worker has contact.
 
 To fix it, add a scanner for malware, for example ClamAV, to `scanners` in the policy. You can still save the policy with this warning, and it doesn't stop releases.
 
@@ -202,7 +202,7 @@ Packstation evaluates the waiting files and the failed releases in the backgroun
 
 Active releases and copies in progress don't change. To end a release, [revoke it](shipments.md#revoke-a-release).
 
-If the new policy doesn't require a scanner anymore, files stop waiting for it. A scan that is already running isn't cancelled, and its result still counts. If it fails and was the last attempt, the file moves to `INSPECTION_FAILED` and you have to retry it.
+If the new policy doesn't require a scanner anymore, files stop waiting for it. A scan that is already running isn't cancelled, and Packstation still uses its result. If it fails and was the last attempt, the file moves to `INSPECTION_FAILED` and you have to retry it.
 
 If the signatures of a scanner are older than the new `maxSignatureAge`, files wait for their scan. It starts after an update of the signatures, or after you allow older ones.
 

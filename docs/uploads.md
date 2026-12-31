@@ -8,7 +8,7 @@ Packstation doesn't change the file. Its dates and permissions on your disk are 
 
 1. Open **My Parcels** and select **Upload a file**.
 2. Choose the file. Under **For**, choose who can download it. You are already in the list. Select the field to choose one of your own groups, or type to find other groups and people.
-3. Optional: under **Last day**, choose until when the file is needed. A releaser can choose another day. If you leave it empty, the default of the [policy](policy.md) counts.
+3. Optional: under **Last day**, choose until when the file is needed. A releaser can choose another day. If you leave it empty, the release uses the default of the [policy](policy.md).
 4. Answer the questions under **Parcel Form**, if there are any. The answers cannot be changed later.
 5. Select **Upload** and keep the page open until the file is complete.
 

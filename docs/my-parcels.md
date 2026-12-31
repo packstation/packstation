@@ -42,18 +42,18 @@ On a rejected file, select **Upload a new version**, and answer the questions of
 | Result | `verdict` | Meaning |
 |---|---|---|
 | Nothing found | `CLEAN` | Scanned completely, nothing found |
-| Suspicious | `SUSPICIOUS` | The scanner found something that is not certainly malware. The finding says what it is about. |
+| Suspicious | `SUSPICIOUS` | The scanner found something that is not certainly malware. Check the finding for details. |
 | Not fully scanned | `UNKNOWN` | The scanner could not check the whole file, for example an encrypted archive |
 | Unsupported format | `UNSUPPORTED` | The scanner does not check files of this format |
 | Malware found | `MALICIOUS` | Malware found |
 
-The policy decides what happens with each result. If several scanners checked the file, or if it was scanned more than once, all results count, and the strictest [setting](policy.md#settings) decides.
+The [policy](policy.md#settings) sets what happens with each result. If several scanners checked the file, or if it was scanned more than once, Packstation uses the strictest result.
 
 ## Scan a file again
 
 A file in the state Scan incomplete stays there until you scan it again or withdraw it, for [30 days at most](#files-that-wait-for-too-long). An [expired file](shipments.md#release-an-expired-file-again) can be scanned again too. Requires the `releaser` role.
 
-Select **Scan again** on the page of the file, or in [Shipments](shipments.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Earlier results still count, so a new scan does not clear a file that a scanner found suspicious.
+Select **Scan again** on the page of the file, or in [Shipments](shipments.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Packstation still uses the earlier results too, so a new scan does not clear a file that a scanner found suspicious.
 
 If the scanner [stopped](workers.md#start-a-worker-without-compose) while it scanned the file, the new scan starts after a pause of up to 20 minutes, or longer if other files of the uploader also keep stopping the scanner. The page of the file shows when.
 

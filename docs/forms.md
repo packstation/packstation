@@ -56,7 +56,7 @@ The new form applies to new uploads. Earlier ones keep their answers and the wor
 
 All `text` answers of a submission together have at most 10000 characters.
 
-`id` identifies the field in requests. Keep it when you change the label. Text without any visible characters, such as only spaces, counts as no answer.
+`id` identifies the field in requests. Keep it when you change the label. Text without any visible characters, such as only spaces, is treated as no answer.
 
 ## Answer the form
 
