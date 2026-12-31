@@ -21,7 +21,7 @@ The files in `deploy` pin each image by its digest. List the images in `site`:
 grep -ohE '(docker|ghcr)\.io/[^ }]+@sha256:[0-9a-f]+' ../deploy/compose/*.yaml | sort -u
 ```
 
-The image of Packstation is not in this list, because you set it as `PACKSTATION_IMAGE` in `site/.env`. Copy it too, for example `ghcr.io/packstation/packstation:0.1.0`.
+The image of Packstation is not in this list, because you set it as `PACKSTATION_IMAGE` in `site/.env`. Copy it too, for example `ghcr.io/packstation/packstation:0.1.1`.
 
 If your registry is not a mirror of Docker Hub, copy the images into it. Use the digest without the tag for the source, and `--all`. Without `--all`, the copy has another digest:
 
