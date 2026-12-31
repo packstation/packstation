@@ -647,9 +647,9 @@ function startPage(part = document) {
       // The server also takes a full name that was not chosen from the list. It comes first, so that it is never one of "2 more".
       if (typed && !names.some((name) => name.toLowerCase() === typed.toLowerCase())) names.unshift(`"${typed}"`);
       const some = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
-      const day = until.value && new Date(`${until.value}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-      sum.textContent = !names.length ? 'No audience yet' : [some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0], ...(day ? [`until ${day}`] : [])].join(', ');
       const filled = !until.value || until.value === until.dataset.filled; // the server decides it in the same way
+      const day = !filled && new Date(`${until.value}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      sum.textContent = !names.length ? 'No audience yet' : [some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0], ...(day ? [`until ${day}`] : until.dataset.lasts ? [`for ${until.dataset.lasts}`] : [])].join(', ');
       late.hidden = filled ? !('filledLate' in until.dataset) : until.value < until.dataset.late;
       if (longer) longer.hidden = filled || until.value <= until.dataset.default;
       if (when.querySelector('.by-filled')) when.dataset.ends = filled ? 'filled' : 'day';

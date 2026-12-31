@@ -18,6 +18,7 @@ type releaseForm struct {
 	People      picker
 	ByOthers    bool   // it was asked for the releaser too, who cannot release it to themselves
 	Until, Last string // Last is the last day that can be chosen
+	First       string // today
 	Filled      string // the day that the form has filled in
 	FilledFrom  string // where this day comes from
 	FilledLate  bool   // see TooLate, for this day
@@ -80,6 +81,7 @@ func (u *ui) newReleaseForm(v *visit) *releaseForm {
 	return &releaseForm{
 		People: picker{Name: "audience", Label: "For", Finds: "readers", Hint: "Search for a person or group", Help: "Only people who have signed in before", Offers: true},
 		Zone:   u.Zone.String(),
+		First:  u.Now().In(u.Zone).Format(time.DateOnly),
 		Last:   u.Now().In(u.Zone).AddDate(maxYears, 0, -1).Format(time.DateOnly), // it counts as a whole
 		Late:   u.Now().Add(u.KeepFinished - 1).In(u.Zone).Format(time.DateOnly),
 	}

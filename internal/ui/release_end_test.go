@@ -43,6 +43,7 @@ func TestReleaseEndForm(t *testing.T) {
 	h, _, _ := newUI(t, lasts("5400"))
 	page := ask(h, "GET", "/files/sub_1?release").Body.String()
 	has(t, "start", page, field+today+`"`, filled+today+`"`, `data-ends="filled"`)
+	has(t, "start", page, `min="`+today+`"`, `data-lasts="90 minutes"`)
 	hasNot(t, "start", page, late, longer, "Last day, optional")
 	// Over midnight in this time zone, not in UTC.
 	h, _, _ = newUI(t, lasts("39600"))
