@@ -226,7 +226,7 @@ func insertGroupOf(ctx context.Context, tx pgx.Tx, name, displayName string, see
 	}
 	g := Group{ID: id.New("grp"), Name: name, Kind: kind(name), Seen: &seen}
 	if displayName != "" {
-		if err := freeDisplayName(ctx, tx, displayName, g.ID); err != nil {
+		if err := checkDisplayName(ctx, tx, displayName, g.ID); err != nil {
 			return Group{}, err
 		}
 		g.DisplayName = &displayName
@@ -235,7 +235,11 @@ func insertGroupOf(ctx context.Context, tx pgx.Tx, name, displayName string, see
 	return g, err
 }
 
-func freeDisplayName(ctx context.Context, tx pgx.Tx, displayName, group string) error {
+// checkDisplayName says why a group cannot get this display name. Every way to give it one comes through here.
+func checkDisplayName(ctx context.Context, tx pgx.Tx, displayName, group string) error {
+	if !ValidDisplayName(displayName) {
+		return ErrDisplayName
+	}
 	var taken bool
 	err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM groups WHERE id <> $2 AND ("+fmt.Sprintf(same, "name")+" OR "+fmt.Sprintf(same, "display_name")+"))",
 		displayName, group).Scan(&taken)
@@ -271,11 +275,8 @@ func SetDisplayName(ctx context.Context, tx pgx.Tx, group, displayName string, b
 	if err == nil && g.Name == Everyone {
 		err = ErrNotManaged
 	}
-	if err == nil && displayName != "" && !ValidDisplayName(displayName) && (g.DisplayName == nil || *g.DisplayName != displayName) {
-		err = ErrDisplayName
-	}
-	if err == nil && displayName != "" {
-		err = freeDisplayName(ctx, tx, displayName, g.ID)
+	if err == nil && displayName != "" && (g.DisplayName == nil || *g.DisplayName != displayName) {
+		err = checkDisplayName(ctx, tx, displayName, g.ID)
 	}
 	if err == nil {
 		err = g.rename(ctx, tx, displayName, by)

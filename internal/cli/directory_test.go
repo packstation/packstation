@@ -489,6 +489,14 @@ func TestGroupOfTheDirectoryOnTheHost(t *testing.T) {
 	if err := taken.addGroup(t.Context(), "ldap:g1", "", by, auditor); !errors.Is(err, access.ErrDisplayNameTaken) || !strings.Contains(err.Error(), "--group-name") {
 		t.Errorf("the name is taken: %v", err)
 	}
+	for _, name := range []string{"Finance\u3164", "local:x", " Finance"} {
+		if err := taken.addGroup(t.Context(), "ldap:g1", name, by, auditor); !errors.Is(err, access.ErrDisplayName) || !strings.HasPrefix(err.Error(), "--group-name: ") || !strings.Contains(err.Error(), "visible characters") {
+			t.Errorf("with the name %+q: %v", name, err)
+		}
+	}
+	if groups, err := access.Groups(t.Context(), taken.db, []string{"ldap:g1"}); err != nil || len(groups) != 0 {
+		t.Errorf("a wrong name leaves the group behind: %+v, %v", groups, err)
+	}
 	if err := taken.addGroup(t.Context(), "ldap:g1", "Other admins", by, auditor); err != nil {
 		t.Errorf("with another name: %v", err)
 	}
