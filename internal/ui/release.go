@@ -64,9 +64,9 @@ func (f *releaseForm) TooLate() bool {
 	return f.UntilError == "" && f.Until >= f.Late
 }
 
-// Longer reports whether somebody has chosen a later day than the one of the policy.
+// Longer reports whether the end of the day that somebody has chosen is later than the end by the policy, which is during DefaultDay.
 func (f *releaseForm) Longer() bool {
-	return f.Default != "" && !f.Untouched() && f.UntilError == "" && f.Until > f.DefaultDay
+	return f.Default != "" && !f.Untouched() && f.UntilError == "" && f.Until >= f.DefaultDay
 }
 
 // Untouched reports whether nobody has chosen another day than the one that was filled in. Then the release ends at the exact time of

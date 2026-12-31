@@ -653,7 +653,7 @@ function startPage(part = document) {
       const day = !filled && !wrong && new Date(`${until.value}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
       sum.textContent = !names.length ? 'No audience yet' : [some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0], ...(day ? [`until ${day}`] : filled && until.dataset.lasts ? [until.dataset.lasts] : [])].join(', ');
       late.hidden = filled ? !('filledLate' in until.dataset) : wrong || until.value < until.dataset.late;
-      if (longer) longer.hidden = filled || wrong || until.value <= until.dataset.default;
+      if (longer) longer.hidden = filled || wrong || until.value < until.dataset.default;
       if (when.querySelector('.by-filled')) when.dataset.ends = filled ? 'filled' : 'day';
     };
     for (const type of ['input', 'change', 'picked']) release.addEventListener(type, say);

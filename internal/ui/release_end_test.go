@@ -67,7 +67,7 @@ func TestReleaseEndForm(t *testing.T) {
 		"emptied":             {"", today, today, today, "filled", false},
 		"over midnight":       {"2026-12-27", "2026-12-27", today, today, "filled", false},
 		"another day":         {"2026-12-30", today, "2026-12-30", today, "day", true},
-		"chosen, now default": {today, "2026-12-27", today, "2026-12-27", "day", false},
+		"chosen, now default": {today, "2026-12-27", today, "2026-12-27", "day", true}, // until midnight, not for 90 minutes
 		"after all years":     {"9999-12-31", today, "9999-12-31", today, "day", false},
 		"not a day":           {"soon", today, "soon", today, "day", false},
 		"passed":              {"2026-12-26", today, "2026-12-26", today, "day", false},

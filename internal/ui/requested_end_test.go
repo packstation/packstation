@@ -83,6 +83,13 @@ func TestRequestedEnd(t *testing.T) {
 
 	h, _, _ := newUI(t, asked("2026-12-29T23:00:00Z", "null"))
 	has(t, "bar", ask(h, "GET", "/files/sub_1?release").Body.String(), `data-lasts="until 29 Dec 2026"`, `<span class="by-other">The uploader asked for 29 Dec 2026<`) // once another day is chosen
+	// The release would end at 13:00 on 31 December by the policy, so the whole day is longer.
+	for until, hidden := range map[string]bool{"2026-12-30": true, "2026-12-31": false} {
+		page := send(h, "/files/sub_1/release", aRelease(map[string]string{"until": until, "filled": "2026-12-29", "filled_from": "uploader", "audience_chosen": ""})).Body.String()
+		if got := strings.Contains(page, `class="late longer" hidden`); got != hidden {
+			t.Errorf("no warning for %s: %v, want %v", until, got, hidden)
+		}
+	}
 	h, _, _ = newUI(t, asked("2026-12-29T14:00:00Z", "null"))
 	has(t, "bar, during a day", ask(h, "GET", "/files/sub_1?release").Body.String(), `data-lasts="until 29 Dec 2026, 15:00 CET"`)
 	h, _, _ = newUI(t, asked("2026-12-26T23:00:00Z", "null"))
