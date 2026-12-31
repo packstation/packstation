@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 424" width="800" height="424" role="img" aria-labelledby="title">
+  <title id="title">Browsers and scripts connect to Central over HTTPS. Central has the API and the pages, sign-in and rights, jobs and policy, and releases. It connects to PostgreSQL, the quarantine, the release store, and an identity provider or LDAP directory. The worker connects to Central through the gate, with mutual TLS between the worker and Central, and sends each file to a scanner: ClamAV or your own. Central, the gate, the worker and the scanner are parts of Packstation. PostgreSQL, the two stores, and the identity provider or directory are infrastructure.</title>
+  <style>
+    text { font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; fill: #121316; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+    .label { font-size: 13px; fill: #5b5c60; }
+    .middle { text-anchor: middle; }
+    .main { font-weight: 600; }
+    .page { fill: #f7f6f3; }
+    .host { fill: #fff; stroke: #85868a; }
+    .group { fill: none; stroke: #c4c4c2; }
+    .box { fill: #fff; stroke: #55565b; }
+    .outside { fill: none; stroke: #85868a; stroke-dasharray: 4 3; }
+    .accent { stroke: #1f6fe0; stroke-width: 2; }
+    .stop { stroke: #b3261e; }
+    .line { fill: none; stroke: #55565b; stroke-width: 1.5; }
+    .head { fill: #55565b; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="head" d="M0 0 8 4 0 8Z"/></marker>
+  </defs>
+  <rect class="page" width="800" height="424" rx="4"/>
+  <rect class="host accent" x="176" y="20" width="384" height="216" rx="2"/>
+  <text class="main" x="192" y="44">Central</text>
+  <text class="mono label" x="264" y="44">packstation serve</text>
+  <rect class="box" x="192" y="60" width="170" height="72" rx="2"/>
+  <text class="middle" x="277" y="93">API and pages</text>
+  <text class="middle mono label" x="277" y="111">server, ui</text>
+  <rect class="box" x="374" y="60" width="170" height="72" rx="2"/>
+  <text class="middle" x="459" y="93">Sign-in and rights</text>
+  <text class="middle mono label" x="459" y="111">auth, access</text>
+  <rect class="box" x="192" y="146" width="170" height="72" rx="2"/>
+  <text class="middle" x="277" y="179">Jobs and policy</text>
+  <text class="middle mono label" x="277" y="197">queue, inspection</text>
+  <rect class="box" x="374" y="146" width="170" height="72" rx="2"/>
+  <text class="middle" x="459" y="179">Releases</text>
+  <text class="middle mono label" x="459" y="197">release</text>
+  <rect class="outside" x="16" y="104" width="104" height="48" rx="2"/>
+  <text class="middle" x="68" y="125">Browsers</text>
+  <text class="middle" x="68" y="143">and scripts</text>
+  <path class="line" d="M120 128H173" marker-end="url(#arrow)"/>
+  <text class="label middle" x="147" y="120">HTTPS</text>
+  <rect class="outside" x="628" y="20" width="156" height="46" rx="2"/>
+  <text class="middle" x="706" y="40">PostgreSQL</text>
+  <text class="middle label" x="706" y="58">data and job queue</text>
+  <path class="line" d="M560 43H625" marker-end="url(#arrow)"/>
+  <rect class="outside" x="628" y="76" width="156" height="46" rx="2"/>
+  <text class="middle" x="706" y="96">Quarantine</text>
+  <text class="middle label" x="706" y="114">directory or S3</text>
+  <path class="line" d="M560 99H625" marker-end="url(#arrow)"/>
+  <rect class="outside" x="628" y="132" width="156" height="46" rx="2"/>
+  <text class="middle" x="706" y="152">Release store</text>
+  <text class="middle label" x="706" y="170">directory or S3</text>
+  <path class="line" d="M560 155H625" marker-end="url(#arrow)"/>
+  <rect class="outside" x="628" y="188" width="156" height="46" rx="2"/>
+  <text class="middle" x="706" y="208">Identity provider</text>
+  <text class="middle label" x="706" y="226">or LDAP directory</text>
+  <path class="line" d="M560 211H625" marker-end="url(#arrow)"/>
+  <rect class="box accent" x="192" y="312" width="170" height="52" rx="2"/>
+  <text class="middle main" x="277" y="335">Gate</text>
+  <text class="middle mono label" x="277" y="353">packstation gate</text>
+  <rect class="box accent" x="394" y="312" width="166" height="52" rx="2"/>
+  <text class="middle main" x="477" y="335">Worker</text>
+  <text class="middle mono label" x="477" y="353">packstation worker</text>
+  <rect class="box accent" x="628" y="312" width="156" height="52" rx="2"/>
+  <text class="middle main" x="706" y="335">Scanner</text>
+  <text class="middle label" x="706" y="353">ClamAV or your own</text>
+  <path class="line" d="M277 312V239" marker-end="url(#arrow)"/>
+  <text class="label" x="287" y="280">mutual TLS from the worker to Central</text>
+  <path class="line" d="M394 338H365" marker-end="url(#arrow)"/>
+  <path class="line" d="M560 338H625" marker-end="url(#arrow)"/>
+  <text class="label middle" x="592" y="330">file</text>
+  <rect class="box accent" x="192" y="390" width="22" height="14" rx="2"/>
+  <text class="label" x="222" y="402">Packstation</text>
+  <rect class="outside" x="328" y="390" width="22" height="14" rx="2"/>
+  <text class="label" x="358" y="402">Infrastructure and clients</text>
+</svg>

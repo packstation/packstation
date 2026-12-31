@@ -27,7 +27,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-release` | Tests the scripts of a release without publishing anything. Also needs Node.js. | |
 | `make lint` | Runs golangci-lint | |
 | `make image` | Builds the container image. With `SCANNER_CLAMAV_DIR=../scanner-clamav`, it also builds scanner-clamav from that directory. The tests with containers then use it, for example `make test-compose SCANNER_CLAMAV_DIR=../scanner-clamav`. | yes |
-| `make docs` | Builds the documentation site from `docs`, and fails on a broken link. Needs Node.js 22.12 or newer. | |
+| `make docs` | Builds the documentation site, and fails on a broken link. Needs Node.js 22.12 or newer. | |
 | `make docs-serve` | Shows the documentation site and reloads it after every change | |
 
 ## Run a local instance
@@ -152,3 +152,18 @@ make test-db PKG=./internal/server
 ```
 
 **Update in this order:** `packstation migrate`, Central, the workers, your own scanners. The worker rejects unknown fields from a scanner, and Central rejects unknown fields from a worker. A gate only forwards bytes, so it can be updated at any time.
+
+## Guides
+
+The [website](https://packstation.github.io/packstation/) shows the guides of the latest release. `docs` has the guides for the next release, which the website shows as "Next". The guides of each minor release are in `website/versioned_docs`.
+
+- **To change a guide,** edit the page in `docs`.
+- **To correct a guide of a release,** make the same change in `docs` and in `website/versioned_docs`, in one commit. If the release has a branch, such as `release/0.1`, add the commit there too. Otherwise, the next patch release does not have the correction.
+- **After a release,** copy its guides to the website, and open a pull request. `v0.1.1` replaces the guides of `v0.1.0`, and `v0.2.0` adds new ones.
+
+    ```bash
+    git fetch --tags
+    scripts/docs-version.sh v0.1.1
+    ```
+
+    The script stops if it would remove a correction, and shows it.

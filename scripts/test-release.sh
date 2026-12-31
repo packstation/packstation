@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests the scripts of a release: the next version, the check of a version, the licenses and the archives. Publishes nothing.
+# Tests the scripts of a release: the next version, the check of a version, the licenses, the archives and the copy of the guides.
+# Publishes nothing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -127,6 +128,30 @@ for text in "" "All rights reserved." "GNU GENERAL PUBLIC LICENSE" "Mozilla Publ
   grep -q 'example.org/dep' "$dir/log" || fail "the message does not name the dependency: $(cat "$dir/log")"
 done
 echo "ok: a dependency with another kind of license is refused"
+
+# A copy of the guides: a repository with the script and two releases of its own.
+after ""
+mkdir -p "$dir/repo/scripts" "$dir/repo/docs" "$dir/repo/website"
+cp scripts/docs-version.sh "$dir/repo/scripts/"
+echo "export default { docs: ['a'] };" >"$dir/repo/website/sidebars.js"
+guides() { # VERSION, TEXT AT THE START
+  printf '%s\n' "$2" b c d e "image:$1" f g h i "[code](../go.mod)" >"$dir/repo/docs/a.md"
+  git -C "$dir/repo" add .; commit "docs: $1"; git -C "$dir/repo" tag "v$1"
+}
+copied() { "$dir/repo/scripts/docs-version.sh" "$@" >"$dir/log" 2>&1; }
+copy=$dir/repo/website/versioned_docs/version-0.1/a.md
+guides 0.1.0 wrong; copied v0.1.0 || fail "the guides are not copied: $(cat "$dir/log")"
+grep -q '](https://github.com/packstation/packstation/blob/v0.1.0/go.mod)' "$copy" || fail "a link does not lead to the release: $(cat "$copy")"
+guides 0.1.1 wrong; copied v0.1.1 && grep -q image:0.1.1 "$copy" && grep -q blob/v0.1.1/ "$copy" || fail "0.1.1 does not replace 0.1.0: $(cat "$dir/log")"
+sed -i s/wrong/right/ "$copy"
+guides 0.1.2 wrong; ! copied v0.1.2 && grep -q right "$copy" && grep -q '^+right' "$dir/log" || fail "a correction is lost: $(cat "$dir/log")"
+guides 0.1.3 right; copied v0.1.3 && grep -q image:0.1.3 "$copy" || fail "a correction that the release has is refused: $(cat "$dir/log")"
+echo new >"${copy%a.md}b.md"; ! copied v0.1.3 && [ -e "${copy%a.md}b.md" ] || fail "a new page in the copy is lost"
+copied --force v0.1.3 && [ ! -e "${copy%a.md}b.md" ] || fail "--force keeps a correction: $(cat "$dir/log")"
+guides 0.10.0 right; copied v0.10.0; guides 0.2.0 right; copied v0.2.0
+[ "$(tr -d ' \n' <"$dir/repo/website/versions.json")" = '["0.10","0.2","0.1"]' ] || fail "the versions are not in order: $(cat "$dir/repo/website/versions.json")"
+for wrong in "" 0.1.0 v0.1 main v9.9.9; do ! copied "$wrong" || fail "the tag '$wrong' is accepted"; done
+echo "ok: the guides of a release are copied, and no correction is lost"
 
 # ghcr.io links the image to this repository.
 grep -q 'org.opencontainers.image.source="https://github.com/packstation/packstation"' Containerfile || fail "the image names another repository"

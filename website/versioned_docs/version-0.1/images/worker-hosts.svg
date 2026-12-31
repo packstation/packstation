@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 560" width="800" height="560" role="img" aria-labelledby="title">
+  <title id="title">Central Packstation with its database and files on host A, and one worker each on hosts B and C. Each worker has its own gate, ClamAV and signatures, and connects to Central Packstation through its gate on port 9443.</title>
+  <style>
+    text { font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; fill: #121316; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+    .label { font-size: 13px; fill: #5b5c60; }
+    .middle { text-anchor: middle; }
+    .main { font-weight: 600; }
+    .page { fill: #f7f6f3; }
+    .host { fill: #fff; stroke: #85868a; }
+    .group { fill: none; stroke: #c4c4c2; }
+    .box { fill: #fff; stroke: #55565b; }
+    .outside { fill: none; stroke: #85868a; stroke-dasharray: 4 3; }
+    .accent { stroke: #1f6fe0; stroke-width: 2; }
+    .stop { stroke: #b3261e; }
+    .line { fill: none; stroke: #55565b; stroke-width: 1.5; }
+    .head { fill: #55565b; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="head" d="M0 0 8 4 0 8Z"/></marker>
+  </defs>
+  <rect class="page" width="800" height="560" rx="4"/>
+  <rect class="host" x="168" y="20" width="464" height="184" rx="2"/>
+  <rect class="outside" x="16" y="98" width="104" height="48" rx="2"/>
+  <text class="middle" x="68.0" y="118">Browsers</text>
+  <text class="middle" x="68.0" y="136">and scripts</text>
+  <rect class="box" x="200" y="98" width="84" height="48" rx="2"/>
+  <text class="middle mono" x="242.0" y="127">nginx</text>
+  <rect class="box accent" x="334" y="98" width="120" height="48" rx="2"/>
+  <text class="middle main" x="394" y="118">Central</text>
+  <text class="middle main" x="394" y="135">Packstation</text>
+  <rect class="box" x="508" y="58" width="104" height="36" rx="2"/>
+  <text class="middle mono" x="560.0" y="81">database</text>
+  <rect class="box" x="508" y="104" width="104" height="36" rx="2"/>
+  <text class="middle" x="560.0" y="127">quarantine</text>
+  <rect class="box" x="508" y="150" width="104" height="36" rx="2"/>
+  <text class="middle" x="560.0" y="173">released files</text>
+  <rect class="outside" x="672" y="34" width="112" height="48" rx="2"/>
+  <text class="middle" x="728.0" y="54">Identity</text>
+  <text class="middle" x="728.0" y="72">provider</text>
+  <text class="label middle" x="728" y="100">optional</text>
+  <path class="line" d="M120 122H197" marker-end="url(#arrow)"/>
+  <text class="label middle" x="144" y="114">443</text>
+  <path class="line" d="M284 122H331" marker-end="url(#arrow)"/>
+  <path class="line" d="M454 122H505" marker-end="url(#arrow)"/>
+  <path class="line" d="M480 122V76H505" marker-end="url(#arrow)"/>
+  <path class="line" d="M480 122V168H505" marker-end="url(#arrow)"/>
+  <path class="line" d="M394 98V46H669" marker-end="url(#arrow)"/>
+  <text class="label" x="184" y="42">Host A</text>
+  <rect class="host" x="16" y="276" width="376" height="196" rx="2"/>
+  <text class="label" x="32" y="298">Host B</text>
+  <rect class="box" x="288" y="314" width="84" height="48" rx="2"/>
+  <text class="middle mono" x="330.0" y="343">gate</text>
+  <rect class="box accent" x="162" y="314" width="84" height="48" rx="2"/>
+  <text class="middle mono main" x="204.0" y="343">worker</text>
+  <rect class="box" x="32" y="314" width="90" height="48" rx="2"/>
+  <text class="middle mono" x="77.0" y="343">clamav</text>
+  <rect class="box" x="32" y="404" width="90" height="48" rx="2"/>
+  <text class="middle mono" x="77.0" y="433">signatures</text>
+  <path class="line" d="M246 338H285" marker-end="url(#arrow)"/>
+  <path class="line" d="M162 338H125" marker-end="url(#arrow)"/>
+  <path class="line" d="M77 404V365" marker-end="url(#arrow)"/>
+  <path class="line" d="M77 452V516H341" marker-end="url(#arrow)"/>
+  <rect class="host" x="408" y="276" width="376" height="196" rx="2"/>
+  <text class="label" x="710" y="298">Host C</text>
+  <rect class="box" x="428" y="314" width="84" height="48" rx="2"/>
+  <text class="middle mono" x="470.0" y="343">gate</text>
+  <rect class="box accent" x="554" y="314" width="84" height="48" rx="2"/>
+  <text class="middle mono main" x="596.0" y="343">worker</text>
+  <rect class="box" x="678" y="314" width="90" height="48" rx="2"/>
+  <text class="middle mono" x="723.0" y="343">clamav</text>
+  <rect class="box" x="678" y="404" width="90" height="48" rx="2"/>
+  <text class="middle mono" x="723.0" y="433">signatures</text>
+  <path class="line" d="M554 338H515" marker-end="url(#arrow)"/>
+  <path class="line" d="M638 338H675" marker-end="url(#arrow)"/>
+  <path class="line" d="M723 404V365" marker-end="url(#arrow)"/>
+  <path class="line" d="M723 452V516H459" marker-end="url(#arrow)"/>
+  <rect class="outside" x="344" y="492" width="112" height="48" rx="2"/>
+  <text class="middle" x="400.0" y="512">ClamAV</text>
+  <text class="middle" x="400.0" y="530">update server</text>
+  <path class="line" d="M330 314V240H384V149" marker-end="url(#arrow)"/>
+  <path class="line" d="M470 314V240H404V149" marker-end="url(#arrow)"/>
+  <text class="label" x="478" y="246">9443, mutual TLS</text>
+</svg>

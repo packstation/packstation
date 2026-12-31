@@ -1,0 +1,116 @@
+{
+  "docs": [
+    {
+      "type": "doc",
+      "id": "README",
+      "label": "Overview"
+    },
+    {
+      "type": "category",
+      "label": "Getting started",
+      "collapsible": false,
+      "items": [
+        "getting-started"
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Installation",
+      "collapsible": false,
+      "items": [
+        "deployment",
+        "kubernetes",
+        "compose",
+        "podman",
+        "reverse-proxy",
+        "database",
+        "closed-networks"
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Sign-in",
+      "collapsible": false,
+      "items": [
+        "sign-in",
+        "openid-connect",
+        "keycloak",
+        "entra-id",
+        "dex",
+        "several-providers",
+        "ldap",
+        "local-users",
+        "change-provider"
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Users and roles",
+      "collapsible": false,
+      "items": [
+        "roles",
+        "groups",
+        "service-accounts",
+        "block-users"
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Files",
+      "collapsible": false,
+      "items": [
+        "uploads",
+        "my-parcels",
+        "downloads",
+        "shipments"
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Policy and scanning",
+      "collapsible": false,
+      "items": [
+        "policy",
+        "forms",
+        "workers",
+        "clamav",
+        "custom-scanners"
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Operations",
+      "collapsible": false,
+      "items": [
+        "backup",
+        "update",
+        "monitoring",
+        "audit-events",
+        "debugging",
+        "after-a-compromise"
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Reference",
+      "collapsible": false,
+      "items": [
+        "configuration",
+        "commands",
+        "limitations",
+        "api",
+        "architecture",
+        "trust"
+      ]
+    },
+    {
+      "type": "category",
+      "label": "Project",
+      "collapsible": false,
+      "items": [
+        "development",
+        "security"
+      ]
+    }
+  ]
+}
