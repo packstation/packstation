@@ -1020,8 +1020,8 @@ func TestParallel(t *testing.T) {
 	all := make(chan bool)
 	f := &fake{content: []byte("a file")}
 	f.scan = func(_ context.Context, file io.Reader) (scanner.Result, error) {
-		if n := running.Add(1); n > most.Load() {
-			most.Store(n)
+		n := running.Add(1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
 		}
 		<-all
 		running.Add(-1)
