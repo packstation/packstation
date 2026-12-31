@@ -28,5 +28,3 @@
 {{template "preview" .Preview}}{{if .Of.Reason}}<p class="help">{{.Of.Note}}</p>{{end}}</div></div>{{end}}{{end}}
 
 {{define "edit"}}<li>{{.Text}}{{with .ID}} <span class="value">{{visible .}}</span>{{end}}</li>{{end}}
-
-{{define "wrong"}}{{if .}} aria-invalid="true"{{end}}{{end}}

@@ -1,0 +1,31 @@
+{{define "scanner-now"}}<p class="now">{{with .Says}}<span class="state t-{{$.Tone}}">{{template "icon" (or (and (eq $.Tone "ok") "tick") (and (eq $.Tone "wait") "warn") "minus")}}<span>{{.}}
+{{- with $.Leads}} {{if $.Manages}}<a href="/workers">{{.}}</a>{{else if eq $.Tone "wait"}}Ask an administrator{{end}}{{end}}</span></span>{{end}}
+{{- with .Signed}}<small>Signatures {{day .}}</small>{{else}}{{if and .Undated (eq .State "ready")}}<small>Signatures have no date</small>{{end}}{{end}}
+{{- if .Blind}}<small>Has not shown that it finds malware</small>{{end}}</p>{{end}}
+
+{{define "scanner-says"}}{{range .Verdicts}}<p>{{.}}</p>{{end}}<p class="muted">{{.Ages}}</p>{{end}}
+
+{{define "groups-or"}}{{range $i, $n := .}}{{if $i}} or {{end}}{{if .Value}}<span class="value">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+
+{{define "rule-says"}}<br><span class="muted">{{with .Uploads}}From {{template "groups-or" .}} for {{else}}For {{end}}{{with .Audience}}{{template "groups-or" .}}{{else}}anyone{{end}}</span><br>
+{{- template "action" (action .Action)}}{{if eq .Action "release"}}<br>{{template "care"}}{{end}}{{if .Unused}}<br>{{template "unused" .}}{{end}}{{end}}
+
+{{define "unused"}}{{with .Unused}}<span class="state t-wait care">{{template "icon" "warn"}}<span>{{.}}</span></span>{{end}}{{end}}
+
+{{define "action"}}<span class="act">{{template "state" .}} {{template "api" .}}</span>{{end}}
+
+{{define "care"}}<span class="state t-wait care">{{template "icon" "warn"}}<span>Clean files only, without a releaser</span></span>{{end}}
+
+{{define "first-rules"}}<h3>Checked first</h3><p class="muted">Counts if one of the recipients is in the rule. Releasers cannot overrule it</p>{{$groups := false}}{{range .}}{{if .Groups}}{{$groups = true}}{{end}}{{end}}{{if $groups}}<p class="help">{{template "same-people"}}</p>{{end}}{{end}}
+
+{{define "same-people"}}A directory group counts only by its name or as a member of a Packstation group: another group with the same people is not rejected. Packstation groups also count for each other if they share a member. Single users are not checked for their groups{{end}}
+{{define "then-rules"}}<h3>Then the first match counts</h3><p class="muted">Only if all recipients are in the rule</p>{{end}}
+
+{{define "age"}}<div class="one"><label for="{{.Name}}{{if .CanAny}}.kind{{end}}">{{.Label}}</label><div class="age">
+{{- if .CanAny}}<select class="input" id="{{.Name}}.kind" name="{{.Name}}.kind"><option value="limit"{{if not .Any}} selected{{end}}>Up to</option><option value="any"{{if .Any}} selected{{end}}>Any age</option></select>{{end}}
+<span class="pair"><input class="input" id="{{.Name}}" name="{{.Name}}" type="number" min="1" step="1" inputmode="numeric" value="{{.Text}}"{{if .CanAny}} aria-label="{{.Label}}, highest age"{{end}}{{template "wrong" .Error}}{{if .Error}} aria-describedby="{{.Name}}-error"{{end}}><select class="input" name="{{.Name}}.unit" aria-label="{{.Label}}, unit">{{range .Units}}<option value="{{.ID}}"{{if eq .ID $.Unit}} selected{{end}}>{{.Name}}</option>{{end}}</select>{{if .CanAny}}<span>old</span>{{end}}</span></div>
+{{- with .Error}}<span class="error" id="{{$.Name}}-error">{{template "icon" "alert"}}{{.}}</span>{{else}}{{if .Undated}}<span class="state t-wait limit">{{template "icon" "warn"}}<span>Its signatures have no date, so files would wait</span></span>{{else}}<span class="help limit">{{.Help}}</span>{{end}}{{end}}</div>{{end}}
+
+{{define "wrong"}}{{if .}} aria-invalid="true"{{end}}{{end}}
+
+{{define "verdict"}}<option value="deny"{{if eq . "deny"}} selected{{end}}>Reject</option><option value="review"{{if eq . "review"}} selected{{end}}>A releaser decides</option>{{end}}

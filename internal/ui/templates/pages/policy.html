@@ -1,9 +1,14 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Policy</h1><a class="btn btn-primary" href="/policy/edit">Change the policy</a></div>
-<div class="editor">{{if or .Unknown .NoWorker .NoMalware}}<div class="tell stack">{{with .Unknown}}{{template "unknown-groups" .}}{{end}}{{with .NoWorker}}{{template "no-worker" .}}{{end}}{{if .NoMalware}}{{template "no-malware" .}}{{end}}</div>{{end}}
-<section class="stack" aria-label="Policy in force">
-<p class="muted">{{.Version}}{{if .FromInstallation}}, from the installation{{else}}, saved{{with .SavedBy}} by {{template "person" .}}{{end}} on <span class="value">{{.Saved}}</span>{{end}}</p>
-<pre class="code" tabindex="0" aria-label="{{.Version}}">{{.Shown}}</pre></section>
+{{define "content"}}{{with .Page}}<div class="page-head"><h1>Policy</h1><a class="btn btn-primary" href="/policy/edit">Edit</a></div>
+<div class="editor">{{if or .Unknown .NoMalware (and .NoWorker (not .Form))}}<div class="tell stack">{{with .Unknown}}{{template "unknown-groups" .}}{{end}}{{if not .Form}}{{with .NoWorker}}{{template "no-worker" .}}{{end}}{{end}}{{if .NoMalware}}{{template "no-malware" .}}{{end}}</div>{{end}}
+<div class="settings"><p class="muted">{{.Version}}{{if .FromInstallation}}, from the installation{{else}}, saved{{with .SavedBy}} by {{template "person" .}}{{end}} on <span class="value">{{.Saved}}</span>{{end}}</p>
+{{if .Form}}{{with .Form}}<section aria-labelledby="scanners"><h2 id="scanners">Scanners</h2><p class="muted">Malicious files are always rejected</p><ol class="fields">
+{{- range .Scanners}}<li><div class="sc"><p><strong class="name">{{visible .Name}}</strong></p>{{template "scanner-now" .}}{{template "scanner-says" .}}</div></li>{{end}}</ol></section>
+<section aria-labelledby="rules"><h2 id="rules">Rules</h2>{{with .First}}{{template "first-rules" .}}<ol class="fields">{{range .}}<li><p><strong class="name">{{.Title}}</strong>{{template "rule-says" .}}</p></li>{{end}}</ol>{{end}}
+{{if .Then}}{{template "then-rules"}}{{end}}<ol class="fields">{{range .Then}}<li><p><strong class="name">{{.Title}}</strong>{{template "rule-says" .}}</p></li>{{end}}<li><p><strong class="name">All {{if .Rules}}other {{end}}files</strong><br>{{template "action" (action .Default)}}</p></li></ol></section>{{end}}
+<section aria-labelledby="release"><h2 id="release">Release</h2><dl class="facts"><div><dt>Releases last</dt><dd>{{.Lasts}}<small>Unless the releaser chooses another day</small></dd></div></dl></section>
+<p><a href="/policy?as=yaml">Show as YAML</a></p>
+{{else}}<section aria-label="Policy in force"><pre class="code" tabindex="0" aria-label="{{.Version}}">{{.Shown}}</pre></section>{{if not .Only}}<p><a href="/policy">Show as settings</a></p>{{end}}{{end}}</div>
 <div class="stack"><div data-live="/policy">{{if or .Evaluate .Scan}}<section class="panel" aria-labelledby="waiting"><h2 id="waiting">Waiting files</h2><dl class="counts">
 {{- if .Evaluate}}<div><dt><span class="state">{{template "icon" "busy"}}Still to check with {{.Version}}</span><small>Cannot be released before that</small></dt><dd>{{.Evaluate}}</dd></div>{{end}}
 {{- if .Scan}}<div><dt>Wait for a new scan<small>After all new uploads</small></dt><dd>{{.Scan}}</dd></div>{{end}}</dl></section>{{end}}</div>
-{{with .Lasts}}<p>Releases last {{.}}</p>{{end}}<p class="help">Policy does not look at the answers in the Parcel Form</p></div></div>{{end}}{{end}}
+{{if not .Form}}{{with .Lasts}}<p>Releases last {{.}}</p>{{end}}{{end}}<p class="help">Policy does not look at the answers in the Parcel Form</p></div></div>{{end}}{{end}}

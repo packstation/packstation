@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,9 +31,12 @@ type activePolicy struct {
 	NoWorker scanners  `json:"scanners_without_worker"`
 	Unknown  unknown   `json:"unknown_groups"`
 
-	NoMalware bool `json:"no_malware_scanner"`
+	NoMalware bool            `json:"no_malware_scanner"`
+	Scanners  []policyScanner `json:"scanners"`
 
-	Saved string `json:"-"` // when
+	Saved string      `json:"-"` // when
+	Form  *policyForm `json:"-"` // the policy as settings, nil: as YAML
+	Only  bool        `json:"-"` // there is only the YAML
 }
 
 type scanners []string
@@ -132,12 +136,19 @@ func automaticRules(document string) string {
 // releasesLast reads that from a policy. It is empty if the policy does not say it in a way that the API accepts.
 func releasesLast(document string) string {
 	var p struct {
-		For time.Duration `yaml:"expireAfter"`
+		For string `yaml:"expireAfter"`
 	}
-	if yaml.Unmarshal([]byte(document), &p) != nil || p.For <= 0 {
+	if yaml.Unmarshal([]byte(document), &p) != nil {
 		return ""
 	}
-	return period(p.For)
+	lasts, ok := readAge(p.For)
+	if !ok || lasts.Any {
+		return ""
+	}
+	if lasts.Unit == "d" {
+		return lasts.words()
+	}
+	return period(lasts.duration())
 }
 
 // unix makes the line breaks of a policy comparable. Browsers send those of Windows, and so can a file that was saved with the API.
@@ -158,6 +169,11 @@ func (u *ui) showPolicy(v *visit) error {
 	if err != nil {
 		return err
 	}
+	_, s, err := settingsOf(p.Document)
+	if p.Only = err != nil; !p.Only && v.r.URL.Query().Get("as") != "yaml" {
+		p.Form = &policyForm{Default: s.Default, Scanners: v.scannerRows(s, nil, p.Scanners, p.NoMalware, false)}
+		p.Form.First, p.Form.Then = ruleRows(s.Rules)
+	}
 	return v.show(http.StatusOK, "policy", "Policy", p)
 }
 
@@ -167,12 +183,25 @@ type effect struct {
 		Released int `json:"ALLOW_AUTOMATIC"`
 		Waiting  int `json:"REQUIRE_APPROVAL"`
 		Rejected int `json:"DENY"`
-		Unknown  int `json:"INDETERMINATE"`
 	} `json:"outcomes"`
-	ScanAgain int      `json:"scan_again"`
-	NoWorker  scanners `json:"scanners_without_worker"`
-	Unknown   unknown  `json:"unknown_groups"`
-	NoMalware bool     `json:"no_malware_scanner"`
+	ScanAgain int             `json:"scan_again"`
+	NoWorker  scanners        `json:"scanners_without_worker"`
+	Unknown   unknown         `json:"unknown_groups"`
+	NoMalware bool            `json:"no_malware_scanner"`
+	Scanners  []policyScanner `json:"scanners"`
+	Files     struct {        // empty for somebody who cannot see files
+		Rejected  []affected `json:"rejected"`
+		Released  []affected `json:"released"`
+		ScanAgain []affected `json:"scan_again"`
+	} `json:"files"`
+}
+
+// affected is a file that the policy does something with.
+type affected struct {
+	ID       string    `json:"id"`
+	Filename string    `json:"filename"`
+	Created  time.Time `json:"created_at"`
+	At       string    `json:"-"`
 }
 
 // count is a row of the preview. Before is the number that the person has seen, if it was another one.
@@ -180,15 +209,28 @@ type count struct {
 	Name, Tone string
 	N          int
 	Before     *int
+	Files      []affected // the oldest ones, as far as the person can see them
+}
+
+// Hidden reports whether the person can see files, but none of these.
+func (c count) Hidden() bool { return c.N > 0 && c.Files != nil && len(c.Files) == 0 }
+
+// More is how many files are not in the list. The person may not be able to see them.
+func (c count) More() int { return c.N - len(c.Files) }
+
+// Many reports whether there are so many links to files that somebody with a keyboard needs a way around them.
+func (e effect) Many() bool {
+	return len(e.Files.Rejected)+len(e.Files.Released)+len(e.Files.ScanAgain) > 10
 }
 
 func (e effect) Counts() []count {
-	all := []count{{"Rejected for good", "deny", e.Outcomes.Rejected, nil}, {"Released at once", "auto", e.Outcomes.Released, nil}, {"Wait for a releaser", "", e.Outcomes.Waiting, nil}}
-	if e.ScanAgain > 0 {
-		all = append(all, count{"Scanned again", "", e.ScanAgain, nil})
+	all := []count{
+		{Name: "Rejected for good", Tone: "deny", N: e.Outcomes.Rejected, Files: e.Files.Rejected},
+		{Name: "Released at once", Tone: "auto", N: e.Outcomes.Released, Files: e.Files.Released},
+		{Name: "Wait for a releaser", N: e.Outcomes.Waiting},
 	}
-	if failed := e.Outcomes.Unknown - e.ScanAgain; failed > 0 {
-		all = append(all, count{"Scan failed", "", failed, nil})
+	if e.ScanAgain > 0 {
+		all = append(all, count{Name: "Scanned again", N: e.ScanAgain, Files: e.Files.ScanAgain})
 	}
 	return all
 }
@@ -203,13 +245,27 @@ type policyDraft struct {
 	Effect    *effect // nil without a preview of exactly this draft
 	Asks      bool    // whether to save the draft
 	Question  []count // the files that this rejects or releases
+	Releases  string  // the rules that release files, if they may release other ones than before
 	NotSaved  bool
 	Refused   string
 	Mistakes  []policyMistake
 	Unchanged bool // the draft is what is in force already
+
+	YAML     bool // the person edits the document
+	Form     *policyForm
+	OnlyYAML []string // what the form could not change
+	NoForm   bool     // the form cannot show this document
+	NoRight  string   // why this person cannot save it
+	Changes  []string // in words, if both policies can be shown as settings
+	Unused   []string // rules that are never used since this draft
+	Told     []string // the same for what somebody else has changed
+
+	typed   *typed
+	follows bool // only the list of changes is asked for, see app.js
 }
 
-type policyMistake struct{ Field, Rule, Text string }
+// policyMistake is about a setting. At is its field in the form.
+type policyMistake struct{ Field, Rule, Text, At string }
 
 func (d *policyDraft) Differs() bool { return d.Document != d.Now.Document }
 
@@ -264,11 +320,47 @@ func (u *ui) showPolicyDraft(v *visit) error {
 func (v *visit) drawPolicy(status int, d *policyDraft) error {
 	n, _ := strconv.Atoi(strings.TrimPrefix(d.Now.Version, "policy-"))
 	d.Next = "policy-" + strconv.Itoa(n+1)
+	quiet := d.Form == nil
+	if !d.YAML && quiet {
+		f, err := v.policyForm(d, d.typed)
+		d.Form, d.YAML = f, err != nil
+	}
+	var rules []int
+	var ages []string
+	if d.Form != nil {
+		if rules, ages = d.Form.unfinished(); quiet {
+			d.Form.quiet()
+		}
+	}
+	_, now, err1 := settingsOf(d.Now.Document)
+	_, next, err2 := settingsOf(d.Document)
+	_, start, err3 := settingsOf(d.Start)
+	if err1 == nil && err2 == nil {
+		d.Changes = append(now.compare(next, rules...), ages...)
+		had := now.unused()
+		d.Unused = slices.DeleteFunc(next.unused(), func(s string) bool { return slices.Contains(had, s) })
+		if len(d.Changes) == 0 && d.Differs() {
+			d.Changes = []string{"Only comments or the layout of the YAML"}
+		}
+	}
+	if err1 == nil && err3 == nil && d.Overtaken() {
+		d.Told = start.compare(now)
+	}
+	if names := automaticRules(d.Document); names != "" && !v.me.can("policy:automatic-release") {
+		d.NoRight = names + ". Ask an administrator to save it"
+	}
+	if d.Form != nil {
+		d.Form.find(d.Mistakes)
+	}
+	if d.follows {
+		return v.write(status, "policy-edit", "changes", d)
+	}
 	return v.show(status, "policy-edit", "Change the policy", d)
 }
 
-// changePolicy previews the draft or saves it. A draft is only saved after a preview of the same text against the same
-// policy. If it rejects or releases files, may let malware through, or undoes what somebody else has just changed, the page asks once more.
+// changePolicy does what a button of the draft says, previews the draft or saves it. A draft is only saved after a preview of the
+// same text against the same policy. If it rejects or releases files, may release other ones from now on, may let malware through, or
+// undoes what somebody else has just changed, the page asks once more.
 func (u *ui) changePolicy(v *visit) error {
 	in, err := v.form()
 	if err != nil {
@@ -278,20 +370,56 @@ func (u *ui) changePolicy(v *visit) error {
 	if err != nil {
 		return err
 	}
-	d := &policyDraft{Document: unix.Replace(in.Get("document")), Start: unix.Replace(in.Get("start")), Now: p}
+	d := &policyDraft{Document: unix.Replace(in.Get("document")), Start: unix.Replace(in.Get("start")), Now: p, YAML: in.Get("as") == "yaml"}
 	do := in.Get("do")
+	d.follows = do == "changes"
+	saves := do == "save" || do == "sure"
+	if !d.YAML {
+		if d.typed, err = v.takeForm(d, in, do); err != nil {
+			return err
+		}
+	}
+	if do == "fields" {
+		_, _, err := settingsOf(d.Document)
+		if d.YAML = err != nil; d.YAML { // either it has mistakes, or the fields cannot show it
+			switch err := v.call(http.MethodPost, policyAPI+"/preview", yamlDocument(d.Document), &effect{}); {
+			case err == nil:
+				d.NoForm = true
+			case d.refuse(err):
+				return v.drawPolicy(http.StatusUnprocessableEntity, d)
+			default:
+				return err
+			}
+		}
+	}
+	if !d.YAML && (saves || do == "preview" || do == "yaml") {
+		if d.Form, err = v.policyForm(d, d.typed); err != nil {
+			return err
+		}
+		if d.Mistakes = d.Form.Mistakes(); len(d.Mistakes) > 0 {
+			return v.drawPolicy(http.StatusUnprocessableEntity, d)
+		}
+		d.Form = nil // the preview knows more about the scanners
+		d.YAML = do == "yaml"
+	}
 	// A new version with the same text as before needs no warning. The old preview is not about it, so there is a new one.
-	if d.NotSaved = do != "preview" && in.Get("base") != p.Version && d.Overtaken(); d.NotSaved {
+	if d.NotSaved = saves && in.Get("base") != p.Version && d.Overtaken(); d.NotSaved {
 		return v.drawPolicy(http.StatusConflict, d)
 	}
-	if d.Unchanged = !d.Differs(); d.Unchanged {
+	if d.Unchanged = !d.Differs(); d.Unchanged || !saves && do != "preview" || len(d.OnlyYAML) > 0 {
 		return v.drawPolicy(http.StatusOK, d)
 	}
 
 	seen := in.Get("previewed") == d.Print()
 	look := func() error {
 		d.Effect = &effect{}
-		return v.call(http.MethodPost, policyAPI+"/preview", yamlDocument(d.Document), d.Effect)
+		err := v.call(http.MethodPost, policyAPI+"/preview", yamlDocument(d.Document), d.Effect)
+		for _, files := range [][]affected{d.Effect.Files.Rejected, d.Effect.Files.Released, d.Effect.Files.ScanAgain} {
+			for i := range files {
+				files[i].At = v.at(files[i].Created)
+			}
+		}
+		return err
 	}
 	if err := look(); err != nil { // also before a save, because files keep arriving
 		if d.Effect = nil; d.refuse(err) {
@@ -312,7 +440,12 @@ func (u *ui) changePolicy(v *visit) error {
 			d.Question = append(d.Question, c)
 		}
 	}
-	if d.Asks = do != "sure" && (len(d.Question) > 0 || d.Effect.NoMalware || d.Overtaken()) || more; d.Asks {
+	_, now, err1 := settingsOf(p.Document)
+	_, next, err2 := settingsOf(d.Document)
+	if err1 != nil || err2 != nil || now.releasesOther(next) { // what the fields cannot show, nobody can compare
+		d.Releases = d.Automatic()
+	}
+	if d.Asks = do != "sure" && (len(d.Question) > 0 || d.Releases != "" || d.Effect.NoMalware || d.Overtaken()) || more; d.Asks {
 		return v.drawPolicy(http.StatusOK, d)
 	}
 
@@ -345,7 +478,7 @@ func (u *ui) changePolicy(v *visit) error {
 	return err
 }
 
-var ruleField = regexp.MustCompile(`^rules\[(\d+)\]`)
+var ruleField = regexp.MustCompile(`^rules\[(\d+)\]\.?(\w*)`)
 
 // refuse lists what the API does not accept. It counts rules from 0, so their names are added.
 func (d *policyDraft) refuse(err error) bool {

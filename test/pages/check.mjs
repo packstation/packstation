@@ -528,6 +528,20 @@ await backTo(`Robert Klein ${user}`, 'in Assign Role, from a user');
 await loads(() => run(`document.querySelector('main form').requestSubmit()`));
 await backTo(`Robert Klein ${user}`, 'in Assign Role, after a mistake');
 await open('/policy/edit');
+await stay('scanner.0');
+await look('ada: a scanner of the policy');
+await stay('add');
+await stay('preview'); // the new rule is empty
+await look('ada: mistakes in a new rule of the policy');
+await stay('remove.0');
+await run(`document.querySelector('[name=default][value=deny]').click()`); // rejects the files that wait
+await stay('preview');
+await stay('save');
+await look('ada: a policy that rejects files, with fields', 'dialog');
+// Back closes the question, and the draft is still there.
+if (!await back(`!document.querySelector('#question') && document.querySelector('[name=default][value=deny]').checked`)) problem('Back from the question loses the draft', await run('location.href'));
+await open('/policy/edit');
+await stay('yaml');
 const write = (from, to) => run(`(() => { const e = document.getElementById('document'); e.value = e.value.replace(${JSON.stringify(from)}, ${JSON.stringify(to)}); })()`);
 await write('suspicious: deny', 'suspicious: allow');
 await stay('preview');
@@ -842,7 +856,7 @@ await look('ada: all releases confirmed');
 for (const path of ['/policy', '/compliance', '/approval']) {
   await open(`${path}/edit`);
   if (path === '/policy') {
-    await write('default: review', 'default: deny');
+    await run(`document.querySelector('[name=default][value=deny]').click()`);
     await stay('preview');
   } else {
     await stay(await run(`document.querySelector('button[value="edit.0"]') ? 'edit.0' : 'add'`));
@@ -854,7 +868,7 @@ for (const path of ['/policy', '/compliance', '/approval']) {
     await new Promise((done) => setTimeout(done, 600)); // a click right after the question came does not count
   }
   await loads(() => run(`document.querySelector('${path === '/policy' ? 'dialog button[value=sure]' : 'button[value=save]'}').click()`));
-  await open(path);
+  await open(path === '/policy' ? '/policy?as=yaml' : path);
   if (!await run(`(({ textContent }) => textContent.includes('${next}') && textContent.includes('${path === '/policy' ? 'default: deny' : 'Checked to the end'}'))(document.querySelector('main'))`)) problem('Save does not store a new version', `${path}: ${next}`);
 }
 
