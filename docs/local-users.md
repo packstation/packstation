@@ -112,4 +112,4 @@ Failed attempts expire after one hour without a new one. For a username with 5 o
 
 If a user is locked out on a new device because another client keeps guessing the password, create a [new setup code](#lost-phone-or-forgotten-password). After the setup, the device is known.
 
-The sign-in page shows how long the user has to wait, but not the reason for the failure. The reason is in the server log and, if the username exists, in the audit events.
+The sign-in page only shows the waiting time. You can find the reason for the failure in the server log and, if the username exists, in the audit events.
