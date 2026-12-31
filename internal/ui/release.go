@@ -24,6 +24,8 @@ type releaseForm struct {
 	FilledLate  bool   // see TooLate, for this day
 	Default     string // how long a release lasts by the policy
 	DefaultDay  string // on which it would end
+	Limit       string // how long a release can last at most, if the policy says it
+	OnlyFilled  bool   // no other day ends within the limit
 	Late        string // the first day after which the file cannot be released again
 	UntilError  string
 	Zone        string
@@ -57,6 +59,15 @@ func (f *releaseForm) TooLate() bool {
 		return f.FilledLate
 	}
 	return f.UntilError == "" && f.Until >= f.Late
+}
+
+// within sets the last day that can be chosen. It ends as a whole within this time. The day that is filled in is always possible,
+// because that release ends after the exact time of the policy.
+func (f *releaseForm) within(now time.Time, lasts time.Duration) {
+	f.Limit = period(lasts)
+	last := now.Add(lasts).AddDate(0, 0, -1).Format(time.DateOnly)
+	f.OnlyFilled = last < now.Format(time.DateOnly)
+	f.Last = max(last, f.DefaultDay)
 }
 
 // Longer reports whether somebody has chosen a later day than the one of the policy.
