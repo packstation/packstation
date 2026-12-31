@@ -159,6 +159,12 @@ The [website](https://packstation.github.io/packstation/) shows the guides of th
 
 - **To change a guide,** edit the page in `docs`.
 - **To correct a guide of a release,** make the same change in `docs` and in `website/versioned_docs`, in one commit. If the release has a branch, such as `release/0.1`, add the commit there too. Otherwise, the next patch release does not have the correction.
+- **Before a release,** set its version in the guides and in `deploy`, because people install from its tag. Check the changes with `git diff`, and commit them as `docs`. For example, if `0.1.1` follows `0.1.0`:
+
+    ```bash
+    sed -i '/scanner-clamav/!s/0\.1\.0/0.1.1/g' $(git grep -lF 0.1.0 -- docs deploy ':!docs/development.md')
+    ```
+
 - **After a release,** copy its guides to the website, and open a pull request. `v0.1.1` replaces the guides of `v0.1.0`, and `v0.2.0` adds new ones.
 
     ```bash

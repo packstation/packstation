@@ -22,7 +22,7 @@ systemctl --user enable --now podman.socket
 1. **Get the files** of the release:
 
     ```bash
-    git clone --depth 1 --branch v0.1.0 https://github.com/packstation/packstation.git
+    git clone --depth 1 --branch v0.1.1 https://github.com/packstation/packstation.git
     cd packstation
     ```
 
