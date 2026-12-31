@@ -47,6 +47,10 @@ after v0.4.2 "docs: a"; STABLE=true next 1.0.0
 after v1.2.3 "fix: a"; STABLE=true next 1.2.4
 after v0.9.0 "feat: a"; git -C "$dir/repo" tag v0.10.0; commit "fix: b"; next 0.10.1
 after v0.1.0 "feat: a"; git -C "$dir/repo" tag v9.0.0-test; next 0.2.0
+# Two folders with versions of their own, for other repositories that use next.mjs. The tags of b start with the prefix of a too.
+after v0.1.0; git -C "$dir/repo" tag a-0.1.0; git -C "$dir/repo" tag a-b-0.4.0
+mkdir "$dir/repo/a" "$dir/repo/b"; touch "$dir/repo/a/1"; git -C "$dir/repo" add .; commit "fix: a"
+TAG_PREFIX=a- FOLDER=a next 0.1.1; TAG_PREFIX=a-b- FOLDER=b next ""
 echo "ok: the next version follows from the commits"
 
 checked() { REPO_URL="$dir/repo" VERSION=$1 scripts/check-release-version.sh >"$dir/log" 2>&1; }
