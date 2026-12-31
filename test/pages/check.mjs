@@ -405,6 +405,12 @@ await enters('/access/new', 'user', 'robert', 1, true);
 await enters('/access/new', 'group', 'nobody-has-seen-it', 1); // "Use exactly ..."
 await enters('/files/new', 'for', 'res', 2);
 await enters('/files/new', 'for', 'staf', 1, true);
+// After the end of the session, the answer to a search is the sign-in page. It must not come into the list.
+await open('/access/new');
+await run(`{ const real = window.fetch; window.fetch = (address, options) => real(address, { ...options, credentials: 'omit' }); const box = document.getElementById('group'); box.focus(); box.click(); }`);
+await until(`document.querySelector('#group-options').parentElement.checkVisibility()`);
+const ended = await run(`document.querySelector('#group-options').parentElement.innerText.trim()`);
+if (ended !== 'The search did not work') problem('a search after the end of the session', `${here}: ${ended.slice(0, 80)}`);
 // The line beside the button names everybody who gets the file, also a full name that was not chosen from the list.
 await open('/files/sub_pendingrelease?release');
 await run(`{ const box = document.getElementById('audience'); box.value = 'finance'; box.dispatchEvent(new Event('input', { bubbles: true })); }`);
