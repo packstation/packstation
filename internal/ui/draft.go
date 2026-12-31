@@ -69,6 +69,7 @@ type draft struct {
 	Refused  string
 	Breaking []edit // what automation has to follow
 	Other    []edit
+	Unseen   bool // not saved, because the page has not shown yet what is breaking
 	AddFocus bool
 }
 
@@ -133,6 +134,9 @@ func (d *draft) ready() []question {
 
 // edit is one difference between two forms. ID is the question that it is about.
 type edit struct{ Text, ID string }
+
+// Print is what the page sends back for a change that it has shown.
+func (e edit) Print() string { return e.Text + " " + e.ID }
 
 // compare sets what saving the draft would change. A script that sends the old answers fails after the breaking ones.
 func (d *draft) compare(f *askedForm) {
@@ -402,6 +406,10 @@ func (v *visit) changeDraft(of *formOf) error {
 		}
 		return v.drawDraft(http.StatusConflict, d, f)
 	}
+	if do == "changes" { // see app.js
+		d.compare(f)
+		return v.write(http.StatusOK, "compliance-edit", "changes", d)
+	}
 	if do != "save" {
 		if d.change(do); in.Get("base") != f.Version {
 			return outdated("")
@@ -413,6 +421,10 @@ func (v *visit) changeDraft(of *formOf) error {
 	}
 	if d.check(); len(d.Mistakes()) > 0 {
 		return v.drawDraft(http.StatusUnprocessableEntity, d, f)
+	}
+	d.compare(f)
+	if d.Unseen = slices.ContainsFunc(d.Breaking, func(e edit) bool { return !slices.Contains(in["seen"], e.Print()) }); d.Unseen {
+		return v.drawDraft(http.StatusOK, d, f)
 	}
 	fields := []map[string]any{}
 	for _, q := range d.questions() {

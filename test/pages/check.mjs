@@ -897,8 +897,19 @@ for (const path of ['/policy', '/compliance', '/approval']) {
     await run(`document.querySelector('[name=default][value=deny]').click()`);
     await stay('preview');
   } else {
-    await stay(await run(`document.querySelector('button[value="edit.0"]') ? 'edit.0' : 'add'`));
-    await run(`document.getElementById('label.0').value = 'Checked to the end'; document.getElementById('choices.0').value ||= 'Yes'`);
+    await stay('add');
+    await run(`{
+      const label = [...document.querySelectorAll('[name^="label."]')].at(-1), choices = document.getElementsByName(label.name.replace('label', 'choices'))[0];
+      label.value = 'Checked to the end'; choices.value = 'Yes';
+      if (${path === '/approval'}) choices.dispatchEvent(new Event('change', { bubbles: true }));
+    }`);
+    // A new required question stops automation. The list says so after a change, and otherwise Save comes back with it once.
+    if (path === '/approval') await until(`document.querySelector('[data-changes]').textContent.includes('Automation has to change too')`);
+    else {
+      await stay('save');
+      if (!await run(`document.activeElement.matches('[data-changes] .notice') && document.activeElement.textContent.includes('Not saved yet')`)) problem('Save does not say first what automation has to follow', here);
+      await look(`uma: not saved yet, ${path}`);
+    }
   }
   const next = await run(`document.querySelector('button[value=save]').textContent.replace('Save as ', '')`);
   if (path === '/policy') {

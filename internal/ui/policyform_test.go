@@ -95,7 +95,8 @@ func filled(t *testing.T, page *httptest.ResponseRecorder, do string, changes ..
 			return n.Attr[i].Val, true
 		}
 		id, _ := at("id")
-		inside = inside || n.Data == "form" && id == "draft"
+		form, _ := at("form")
+		inside = inside || n.Data == "form" && id == "draft" || form == "draft"
 		name, _ := at("name")
 		kind, _ := at("type")
 		if value, _ := at("value"); inside && name != "" {

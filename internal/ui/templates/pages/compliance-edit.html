@@ -22,9 +22,12 @@
 {{else}}<input type="hidden" name="id.{{.N}}" value="{{.ID}}"><input type="hidden" name="label.{{.N}}" value="{{.Label}}"><input type="hidden" name="help.{{.N}}" value="{{.Help}}"><input type="hidden" name="type.{{.N}}" value="{{.Type}}"><textarea name="choices.{{.N}}" hidden>{{.Lines}}</textarea>{{if .Required}}<input type="hidden" name="required.{{.N}}" value="yes">{{end}}{{end}}</li>{{end}}</ol></section>
 {{if .Full}}<p class="help">50 questions are the most</p>{{else}}<div><button class="btn" name="do" value="add"{{if .AddFocus}} autofocus{{end}}>Add a question</button></div>{{end}}</form>
 <div><section class="panel" aria-labelledby="changes"><h2 id="changes">Changes</h2>
-{{with .Breaking}}<div class="notice t-wait">{{template "icon" "warn"}}<div><strong>Automation has to change too</strong><ul>{{range .}}{{template "edit" .}}{{end}}</ul></div></div>{{end}}
-{{with .Other}}<ul>{{range .}}{{template "edit" .}}{{end}}</ul>{{end}}{{if not .Differs}}<p class="muted">None yet</p>{{end}}
+<div class="stack" data-changes>{{template "changes" .}}</div>
 <div class="row"><button class="btn btn-primary" form="draft" name="do" value="save" data-saves>Save as {{.Next}}</button><a class="btn btn-stop" href="{{.Of.Path}}">Discard draft</a></div></section>
 {{template "preview" .Preview}}{{if .Of.Reason}}<p class="help">{{.Of.Note}}</p>{{end}}</div></div>{{end}}{{end}}
 
 {{define "edit"}}<li>{{.Text}}{{with .ID}} <span class="value">{{visible .}}</span>{{end}}</li>{{end}}
+
+{{define "changes"}}{{with .Breaking}}<div class="notice t-wait"{{if $.Unseen}} role="alert" tabindex="-1" autofocus{{end}}>{{template "icon" "warn"}}<div><strong>{{if $.Unseen}}Not saved yet, automation{{else}}Automation{{end}} has to change too</strong><ul>{{range .}}{{template "edit" .}}{{end}}</ul></div></div>
+{{range .}}<input type="hidden" form="draft" name="seen" value="{{.Print}}">{{end}}{{end}}
+{{with .Other}}<ul>{{range .}}{{template "edit" .}}{{end}}</ul>{{end}}{{if not .Differs}}<p class="muted">None yet</p>{{end}}{{end}}
