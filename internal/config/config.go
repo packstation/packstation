@@ -290,6 +290,9 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
 			return Config{}, fmt.Errorf("%s: %w", path, err)
 		}
+		if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
+			return Config{}, fmt.Errorf("%s: there is more than one YAML document, put all settings into one and remove the other lines with ---", path)
+		}
 	}
 	_, value := env("PACKSTATION_OIDC_CLIENT_SECRET")
 	if _, file := env("PACKSTATION_OIDC_CLIENT_SECRET_FILE"); !value && !file {
