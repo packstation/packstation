@@ -138,7 +138,7 @@ The draft only exists on this page. If you leave the page, it is lost. If anothe
       --data-binary @policy.yaml https://packstation.example.org/api/v1/policy/preview | jq
     ```
 
-    You see how many waiting files the policy would release, keep waiting, reject or scan again. If the document isn't valid, `fields` lists the problems.
+    You see how many waiting files the policy would release, keep waiting, reject or scan again. `files` lists the files it would release, reject or scan again, the oldest 100 of each. This requires `submissions:read` and only shows files that you can view. The numbers count all files. If the document isn't valid, `fields` lists the problems.
 
 3. **Save it:**
 

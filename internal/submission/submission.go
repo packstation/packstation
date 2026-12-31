@@ -324,6 +324,7 @@ func (m *Submissions) Read(ctx context.Context, db querier, user access.User, id
 
 // Filter says which submissions to list. An empty field does not limit them.
 type Filter struct {
+	IDs           []string
 	States        []string
 	Uploader      string // user ID
 	Filename      string // part of the name
@@ -372,6 +373,9 @@ func (m *Submissions) List(ctx context.Context, user access.User, f Filter, afte
 	}
 	join, where := "", []string{"true"}
 	add := func(condition, name string, value any) { where, args[name] = append(where, condition), value }
+	if len(f.IDs) > 0 {
+		add("s.id = ANY (@ids)", "ids", f.IDs)
+	}
 	if len(f.States) > 0 {
 		add("s.state = ANY (@states)", "states", f.States)
 	}

@@ -14,6 +14,8 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/submission"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 var policyVersion = regexp.MustCompile(`\Apolicy-([0-9]{1,9})\z`)
@@ -117,7 +119,7 @@ func (a *api) refuseAutomatic(r *http.Request, c caller) error {
 	return &problem{status: http.StatusForbidden, code: "automatic_release", message: "This policy has a rule with `action: release`. Saving it requires the permission `policy:automatic-release`."}
 }
 
-func (a *api) previewPolicy(w http.ResponseWriter, r *http.Request, _ caller) error {
+func (a *api) previewPolicy(w http.ResponseWriter, r *http.Request, c caller) error {
 	document, err := readDocument(w, r)
 	if err != nil {
 		return err
@@ -138,11 +140,64 @@ func (a *api) previewPolicy(w http.ResponseWriter, r *http.Request, _ caller) er
 	if err != nil {
 		return err
 	}
+	// The document and the evaluation can take long, so the names need the rights of this moment.
+	var user access.User
+	err = a.change(r, c, func(tx pgx.Tx) (err error) {
+		user, err = c.Refresh(r.Context(), tx)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	files, err := a.affected(r.Context(), user, preview)
+	if err != nil {
+		return err
+	}
 	write(w, http.StatusOK, struct {
 		*policy.Preview
+		Files *affectedFiles `json:"files,omitempty"`
 		scanners
-	}{preview, known})
+	}{preview, files, known})
 	return nil
+}
+
+const maxAffected = 100 // files in each list of a preview
+
+// affectedFiles are the oldest ones that a policy would not just let wait.
+type affectedFiles struct {
+	Rejected  []affectedFile `json:"rejected"`
+	Released  []affectedFile `json:"released"`
+	ScanAgain []affectedFile `json:"scan_again"`
+}
+
+type affectedFile struct {
+	ID        string    `json:"id"`
+	Filename  string    `json:"filename"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// affected names the files of a preview that user finds in the list of submissions too. It returns nil for somebody who only
+// sees their own ones there.
+func (a *api) affected(ctx context.Context, user access.User, p *policy.Preview) (*affectedFiles, error) {
+	if !user.Can(access.SubmissionsRead) {
+		return nil, nil
+	}
+	var files affectedFiles
+	states := []string{string(workflow.PendingRelease), string(workflow.ReleaseFailed)}
+	for next, list := range map[policy.Next]*[]affectedFile{policy.Reject: &files.Rejected, policy.Release: &files.Released, policy.ScanAgain: &files.ScanAgain} {
+		*list = []affectedFile{}
+		if len(p.Affected[next]) == 0 {
+			continue // without IDs, the filter would let every file through
+		}
+		all, err := a.Submissions.List(ctx, user, submission.Filter{IDs: p.Affected[next], States: states, OldestFirst: true}, nil, maxAffected)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range all {
+			*list = append(*list, affectedFile{s.ID, s.Filename, s.CreatedAt})
+		}
+	}
+	return &files, nil
 }
 
 // readDocument returns the YAML document in the body.

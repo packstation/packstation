@@ -4530,6 +4530,17 @@ components:
 
         If several workers have the same scanner, each of them must find it. Only workers in contact count, or all of them if none is.
 
+    AffectedFiles:
+      type: array
+      maxItems: 100
+      items:
+        type: object
+        required: [id, filename, created_at]
+        additionalProperties: false
+        properties:
+          id: {$ref: "#/components/schemas/SubmissionId"}
+          filename: {type: string}
+          created_at: {type: string, format: date-time}
     PolicyPreview:
       type: object
       required: [outcomes, scan_again, unknown_groups, scanners, scanners_without_worker, no_malware_scanner]
@@ -4542,8 +4553,17 @@ components:
             ALLOW_AUTOMATIC: {type: integer, minimum: 0, description: Released automatically}
             REQUIRE_APPROVAL: {type: integer, minimum: 0, description: "Wait for a releaser. Includes files that a rule would release, but that were released before, have the same content as a refused file, are older than the last restore, or whose failed release was started by a releaser."}
             DENY: {type: integer, minimum: 0, description: Rejected for good}
-            INDETERMINATE: {type: integer, minimum: 0, description: "Can't be released yet. The files in `scan_again` are scanned again, the others move to `INSPECTION_FAILED`."}
-        scan_again: {type: integer, minimum: 0, description: "Files in `INDETERMINATE` that are scanned again, because a scan result or its signatures are too old, or a required scanner hasn't scanned them"}
+            INDETERMINATE: {type: integer, minimum: 0, description: "Can't be released yet, because a scan result or its signatures are too old, or a required scanner hasn't scanned them. They are scanned again, and move to `INSPECTION_FAILED` if the new results can't be used either."}
+        scan_again: {type: integer, minimum: 0, description: "Files that are scanned again, the same number as `INDETERMINATE`"}
+        files:
+          type: object
+          description: The affected files, the oldest first, at most 100 in each list. Only with `submissions:read`, and only files that `listSubmissions` returns too. The numbers in `outcomes` and `scan_again` count all files.
+          required: [rejected, released, scan_again]
+          additionalProperties: false
+          properties:
+            rejected: {$ref: "#/components/schemas/AffectedFiles"}
+            released: {$ref: "#/components/schemas/AffectedFiles"}
+            scan_again: {$ref: "#/components/schemas/AffectedFiles"}
         unknown_groups: {$ref: "#/components/schemas/UnknownGroups"}
         scanners: {$ref: "#/components/schemas/KnownScanners"}
         scanners_without_worker:

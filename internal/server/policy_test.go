@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database/dbtest"
@@ -102,6 +104,208 @@ func TestPreviewPolicy(t *testing.T) {
 	}
 	if n := s.value("SELECT count(*) FROM authorizations z JOIN evaluations v ON v.id = z.evaluation_id WHERE v.submission_id = $1 AND z.policy_rule IS NOT NULL", failed); n != "0" {
 		t.Errorf("a rule released a file about which a person had decided")
+	}
+}
+
+// The preview names the files that a policy affects, to those who find them in the list of files too.
+func TestPreviewNamesTheFiles(t *testing.T) {
+	s := newScanning(t)
+	s.policy(byHand)
+	const odd = `"><b>50% \\ ünï 文件 'a'.zip`
+	hers := s.waiting("CLEAN")
+	dbtest.AsOwner(t, s.db, "UPDATE submissions SET filename = $2 WHERE id = $1", hers, odd)
+	s.grant("submitter", "finance", "")
+	foreign := s.upload("carl:finance", "other", toStaff)
+	s.scan("CLEAN")
+	s.grant("submitter", "limited", "")
+	own := s.upload("lea:policy,limited", "her own", toStaff)
+	s.scan("CLEAN")
+	refused := s.waiting("CLEAN") // it waits with every policy that rejects nothing
+	s.exec("UPDATE submissions SET before_restore = true WHERE id = $1", refused)
+	s.publish("released", "data", toStaff, "") // it does not wait
+
+	for i, id := range []string{own, foreign, hers, refused} { // the order of the uploads, not the one of the IDs
+		dbtest.AsOwner(t, s.db, "UPDATE submissions SET created_at = now() - make_interval(hours => $2) WHERE id = $1", id, 10-i)
+	}
+	names := map[string]string{hers: "hers", foreign: "foreign", own: "own", refused: "restored"}
+
+	s.grant(customRole(t, s, access.PolicyManage), "policy", "")
+	s.grant("releaser", "limited", `,"uploads_from":{"groups":["staff"]}`)
+	account := func(name string, roles ...string) (token string) {
+		t.Helper()
+		id := newAccount(t, s, name)
+		for _, role := range roles {
+			expect(t, "grant", call(t, s, admin, "POST", "/api/v1/grants", fmt.Sprintf(`{"user_id":%q,%s}`, id, role)), 201, "")
+		}
+		_, token = newToken(t, s, id, "")
+		return token
+	}
+	manage := `"role":"` + customRole(t, s, access.PolicyManage) + `"`
+	robot, blind := account("robot", manage, `"role":"releaser","uploads_from":{"groups":["staff"]}`), account("blind", manage)
+	list := func(who, document string) string {
+		t.Helper()
+		a := call(t, s, who, "POST", policyPath+"/preview", document)
+		expect(t, who, a, 200, "")
+		of := a.body["outcomes"].(map[string]any)
+		got := fmt.Sprint(of["DENY"], " ", of["ALLOW_AUTOMATIC"], " ", a.body["scan_again"])
+		files, there := a.body["files"].(map[string]any)
+		if !there {
+			return got + ", no files"
+		}
+		for _, kind := range []string{"rejected", "released", "scan_again"} {
+			got += ", " + kind
+			for _, f := range files[kind].([]any) {
+				f := f.(map[string]any)
+				id := f["id"].(string)
+				got += " " + names[id]
+				if id == hers && f["filename"] != odd {
+					t.Errorf("%s: filename %q", who, f["filename"])
+				}
+				if at := s.read("bob:leads", id)["created_at"]; f["created_at"] != at {
+					t.Errorf("%s, %s: time %v, want %v", who, names[id], f["created_at"], at)
+				}
+			}
+		}
+		return got
+	}
+	var (
+		rejects  = strings.Replace(byHand, "default: review", "default: deny", 1)
+		releases = byHand + "rules: [{name: fast, to: {groups: [staff], users: true, uploader: true, destinations: [central]}, action: release}]\n"
+		again    = strings.Replace(byHand, "48h", "1ns", 1)
+	)
+	for _, tt := range []struct{ name, who, document, want string }{
+		{"rejects", "bob:policy,leads", rejects, "4 0 0, rejected own foreign hers restored, released, scan_again"},
+		{"releases", "bob:policy,leads", releases, "0 3 0, rejected, released own foreign hers, scan_again"},
+		{"scans again", "bob:policy,leads", again, "0 0 4, rejected, released, scan_again own foreign hers restored"},
+		{"changes nothing", "bob:policy,leads", byHand, "0 0 0, rejected, released, scan_again"},
+		{"admin", admin, releases, "0 3 0, rejected, released own foreign hers, scan_again"},
+		// The numbers are always complete.
+		{"limit", "bob:policy,limited", rejects, "4 0 0, rejected hers restored, released, scan_again"},
+		{"limit and own", "lea:policy,limited", releases, "0 3 0, rejected, released own hers, scan_again"},
+		{"no right to see files", "bob:policy", rejects, "4 0 0, no files"},
+		{"only own files", "carl:policy,finance", rejects, "4 0 0, no files"},
+		{"service account", robot, rejects, "4 0 0, rejected hers restored, released, scan_again"},
+		{"service account without the right to see files", blind, rejects, "4 0 0, no files"},
+	} {
+		if got := list(tt.who, tt.document); got != tt.want {
+			t.Errorf("%s: %s, want %s", tt.name, got, tt.want)
+		}
+	}
+}
+
+// The evaluation of many files takes a while. The names need the rights that the user has afterwards.
+func TestRightsEndDuringThePreview(t *testing.T) {
+	const revoke = "DELETE FROM grants WHERE group_name = "
+	for name, tt := range map[string]struct {
+		change string
+		status int
+		code   string
+		files  any
+	}{
+		"nothing happens":          {"SELECT", 200, "", "1"},
+		"no right to see files":    {revoke + "'some'", 200, "", nil},
+		"the limit has other ones": {"WITH old AS (" + revoke + "'some') INSERT INTO grants (id, role, group_name, from_groups, from_users) VALUES ('grt_new', 'releaser', 'some', '{finance}', '{}')", 200, "", "0"},
+		"no right to the policy":   {revoke + "'policy'", 403, "forbidden", nil},
+		"blocked":                  {"UPDATE users SET blocked_at = now() WHERE name = 'kim'", 401, "unauthenticated", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScanning(t)
+			s.policy(byHand)
+			s.waiting("CLEAN")
+			s.grant(customRole(t, s, access.PolicyManage), "policy", "")
+			s.grant("releaser", "some", `,"uploads_from":{"groups":["staff"]}`)
+			call(t, s, "kim:policy,some", "GET", "/api/v1/me", "")
+			cfg := s.db.Config().ConnConfig
+			cfg.User += "_owner"
+			owner, err := pgx.ConnectConfig(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = owner.Close(context.WithoutCancel(t.Context())) }()
+			if _, err := owner.Exec(t.Context(), "BEGIN; LOCK TABLE jobs"); err != nil { // the evaluation has to wait
+				t.Fatal(err)
+			}
+			var a answer
+			var request sync.WaitGroup
+			request.Go(func() {
+				a = call(t, s, "kim:policy,some", "POST", policyPath+"/preview", strings.Replace(byHand, "default: review", "default: deny", 1))
+			})
+			for s.value("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()") == "0" {
+				time.Sleep(5 * time.Millisecond)
+			}
+			s.exec(tt.change)
+			if _, err := owner.Exec(t.Context(), "COMMIT"); err != nil {
+				t.Fatal(err)
+			}
+			request.Wait()
+			expect(t, "preview", a, tt.status, tt.code)
+			files, there := a.body["files"].(map[string]any)
+			if there != (tt.files != nil) {
+				t.Fatalf("files: %v", a.body["files"])
+			}
+			if there && fmt.Sprint(len(files["rejected"].([]any))) != tt.files {
+				t.Errorf("rejected: %v, want %v", files["rejected"], tt.files)
+			}
+		})
+	}
+}
+
+// A file can be released or withdrawn after the evaluation. Then the policy does not affect it any more.
+func TestPreviewOfAFileThatIsGone(t *testing.T) {
+	s := newScanning(t)
+	s.policy(byHand)
+	waits, gone := s.waiting("CLEAN"), s.waiting("CLEAN")
+	token, err := tokens{}.Verify(t.Context(), "bob:leads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := access.Identify(t.Context(), s.db, token, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "cancel", call(t, s, "ada:staff", "POST", submissions+"/"+gone+"/cancel", ""), 200, "")
+	files, err := (&api{Options{Submissions: s.files}}).affected(t.Context(), bob, &policy.Preview{Affected: map[policy.Next][]string{policy.Reject: {waits, gone, "sub_removed"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files.Rejected) != 1 || files.Rejected[0].ID != waits {
+		t.Errorf("rejected: %v, want only %s", files.Rejected, waits)
+	}
+}
+
+// Each list has the oldest hundred that somebody can see, also if there are many older ones that they cannot.
+func TestPreviewOfManyFiles(t *testing.T) {
+	s := newScanning(t)
+	s.policy(byHand)
+	id := s.waiting("CLEAN")
+	copies := func(prefix, group string, n, days int) { // the last one is the oldest
+		t.Helper()
+		s.exec(`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_audience, requested_destinations, created_at, state, state_changed_at)
+			SELECT $2 || to_char(n, 'FM000'), uploader, ARRAY[$3], 'file ' || n, requested_audience, requested_destinations, created_at - make_interval(days => $5, mins => n), state, state_changed_at
+			FROM submissions, generate_series(1, $4) n WHERE id = $1`, id, prefix, group, n, days)
+		s.exec(`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
+			SELECT 'evl_' || s.id, s.id, false, policy_version, digest, s.uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after
+			FROM submissions s, evaluations v WHERE v.submission_id = $1 AND starts_with(s.id, $2)`, id, prefix)
+		s.exec(`INSERT INTO evaluation_evidence SELECT n.id, e.evidence_id FROM evaluations n, evaluation_evidence e JOIN evaluations v ON v.id = e.evaluation_id
+			WHERE v.submission_id = $1 AND starts_with(n.id, 'evl_' || $2)`, id, prefix)
+	}
+	copies("sub_a", "finance", 101, 1)
+	copies("sub_b", "legal", 120, 2)
+	s.grant(customRole(t, s, access.PolicyManage), "policy", "")
+	s.grant("releaser", "limited", `,"uploads_from":{"groups":["finance"]}`)
+	for _, tt := range []struct{ who, first, last string }{
+		{"bob:policy,leads", "sub_b120", "sub_b021"},
+		{"bob:policy,limited", "sub_a101", "sub_a002"},
+	} {
+		a := call(t, s, tt.who, "POST", policyPath+"/preview", strings.Replace(byHand, "default: review", "default: deny", 1))
+		expect(t, tt.who, a, 200, "")
+		files := a.body["files"].(map[string]any)["rejected"].([]any)
+		if n := a.body["outcomes"].(map[string]any)["DENY"]; n != 222.0 || len(files) != 100 {
+			t.Fatalf("%s: %v files, %d in the list", tt.who, n, len(files))
+		}
+		if first, last := files[0].(map[string]any)["id"], files[99].(map[string]any)["id"]; first != tt.first || last != tt.last {
+			t.Errorf("%s: from %v to %v", tt.who, first, last)
+		}
 	}
 }
 
