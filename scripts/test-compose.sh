@@ -198,7 +198,8 @@ echo "ok    the worker goes on with a new container of central"
 slow_upload c up -d --force-recreate nginx central database
 answers
 echo "ok    an update waits for a running upload"
-# With Docker, only the label tells Compose that the program in the volume is another one. With Podman, it replaces them anyway.
+# With Docker, only the label tells Compose that the program in the volume is another one. With Podman before 5.4, Compose replaces
+# them anyway: Podman reports the name of a network as its ID, so Compose finds each container in the wrong network.
 before=$(container clamav)
 "$ENGINE" tag "$("$ENGINE" inspect "$(container scanner-clamav)" --format '{{.Image}}')" "localhost/scanner-clamav:$name"
 setting SCANNER_CLAMAV_IMAGE "localhost/scanner-clamav:$name"
