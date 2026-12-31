@@ -52,7 +52,10 @@ func TestCheck(t *testing.T) {
 	rule := func(groups string) string {
 		return head + "rules:\n  - {name: r, from: {groups: [staff]}, to: {groups: [" + groups + "], destinations: [central]}, action: review}\n"
 	}
-	for _, document := range []string{First, rule("5f0c, 'local:team', 'local:everyone', nobody-was-here-yet, grp_ops")} {
+	for _, document := range []string{
+		First, rule("5f0c, 'local:team', 'local:everyone', nobody-was-here-yet, grp_ops"),
+		head + "rules: [{name: \"Pr\u00fcfung: \u7814\u7a76 & more \u2764\ufe0f\", action: deny}]\n",
+	} {
 		if p, err := Check(t.Context(), db, document); err != nil || p == nil {
 			t.Errorf("%v in\n%s", err, document)
 		}
@@ -72,6 +75,13 @@ func TestCheck(t *testing.T) {
 		strings.Replace(rule("staff"), "[central]", "['Central']", 1):    "rules[0].to.destinations[0]: There is no such destination.",
 		head + "rules: [{name: a, action: deny}, {name: b, to: {destinations: [lab]}, action: deny}]\n": "rules[1].to.destinations[0]: There is no such destination.",
 		"\xff\xfe" + First: "not UTF-8",
+		head + "rules: [{name: !!binary AA==, action: deny}]\n":                           "rules[0].name: Use visible characters",
+		head + "rules: [{name: ok, action: deny}, {name: !!binary Yf9i, action: deny}]\n": "rules[1].name: Use visible characters",
+		head + "rules: [{name: \"a\\nb\", action: deny}]\n":                               "rules[0].name: Use visible characters",
+		head + "rules: [{name: \"a\\u202eb\", action: deny}]\n":                           "rules[0].name: Use visible characters",
+		strings.Replace(rule("staff"), "[staff]", "[a, !!binary AA==]", 1):                "rules[0].from.groups[1]: No group can have this name.",
+		rule("!!binary Yf9i"):                               "rules[0].to.groups[0]: No group can have this name.",
+		strings.ReplaceAll(head, "clamav", "!!binary AA=="): "The name of a scanner has",
 	} {
 		p, err := Check(t.Context(), db, document)
 		var invalid *InvalidError
