@@ -20,7 +20,7 @@ make dev                               # run it on https://localhost:8080
 ## Changes
 
 - Change the API file in `api` together with the code. Tests compare them. Leave `info.version` at `0.0.0-dev`.
-- Update the page in `docs` when the behavior changes. The API descriptions and the guides are for users: short, plain words, and only what is built.
+- Update the page in `docs` when the behavior changes. The API descriptions and the guides are for users: short, plain words, and only what is built. Leave `website/versioned_docs` alone: it has the guides of each release, and changes only [to correct one](docs/development.md#guides).
 - Never write secrets, tokens or file contents to a log, an error message or Git.
 - Don't weaken a test in `test/acceptance` to make a change pass.
 - Commits follow Conventional Commits, for example `fix(worker): retry after a timeout`. The type decides the next version.

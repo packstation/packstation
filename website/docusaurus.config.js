@@ -1,7 +1,7 @@
 // @ts-check
 import fs from 'node:fs';
 import path from 'node:path';
-import sidebars from './sidebars.js';
+import versions from './versions.json';
 
 const repo = 'https://github.com/packstation/packstation';
 const docs = path.resolve(__dirname, '../docs');
@@ -37,13 +37,16 @@ function repositoryLinks() {
   return (tree, file) => walk(tree, path.dirname(file.path));
 }
 
-// llms.txt lists the pages for language models, see https://llmstxt.org: the sidebar, with the first sentence of each page.
+// llms.txt lists the pages of the latest release for language models, see https://llmstxt.org: the sidebar, with the first
+// sentence of each page.
 // The links go to the Markdown files.
 function llms() {
-  const raw = repo.replace('github.com', 'raw.githubusercontent.com') + '/main/docs';
+  const copy = `versioned_docs/version-${versions[0]}`;
+  const { docs: sidebar } = JSON.parse(fs.readFileSync(path.join(__dirname, `versioned_sidebars/version-${versions[0]}-sidebars.json`), 'utf8'));
+  const raw = repo.replace('github.com', 'raw.githubusercontent.com') + `/main/website/${copy}`;
   const entry = (item) => {
     const id = item.id ?? item;
-    const text = fs.readFileSync(path.join(docs, `${id}.md`), 'utf8');
+    const text = fs.readFileSync(path.join(__dirname, copy, `${id}.md`), 'utf8');
     const title = item.label ?? /^# (.+)$/m.exec(text)[1];
     const paragraph = text.split(/\n{2,}/).find((p) => /^[A-Z`]/.test(p)) ?? '';
     const sentence = /^.*?[.:](?=\s|$)/s.exec(paragraph)?.[0] ?? '';
@@ -52,7 +55,7 @@ function llms() {
   return {
     name: 'llms',
     async postBuild({ outDir, siteConfig }) {
-      const parts = sidebars.docs.map((s) => (s.items ? `\n## ${s.label}\n\n${s.items.map(entry).join('\n')}` : entry(s)));
+      const parts = sidebar.map((s) => (s.items ? `\n## ${s.label}\n\n${s.items.map(entry).join('\n')}` : entry(s)));
       fs.writeFileSync(path.join(outDir, 'llms.txt'), `# ${siteConfig.title}\n\n> ${siteConfig.tagline}\n\n${parts.join('\n')}\n`);
     },
   };
@@ -95,7 +98,9 @@ export default {
           path: '../docs',
           routeBasePath: '/',
           sidebarPath: './sidebars.js',
-          editUrl: ({ docPath }) => `${repo}/edit/main/docs/${docPath}`,
+          // docs/ is the next release. scripts/docs-version.sh copies the guides of a release.
+          versions: { current: { label: 'Next', noIndex: true } },
+          editUrl: ({ version, docPath }) => `${repo}/edit/main/${version === 'current' ? 'docs' : `website/versioned_docs/version-${version}`}/${docPath}`,
           beforeDefaultRemarkPlugins: [callouts, repositoryLinks],
         },
         blog: false,
@@ -109,7 +114,8 @@ export default {
   themes: [
     [
       '@easyops-cn/docusaurus-search-local',
-      { hashed: true, docsDir: '../docs', docsRouteBasePath: '/', indexBlog: false, highlightSearchTermsOnTargetPage: true },
+      // forceIgnoreNoIndex: the search also finds the guides for the next release, which search engines leave out.
+      { hashed: true, docsDir: '../docs', docsRouteBasePath: '/', indexBlog: false, highlightSearchTermsOnTargetPage: true, forceIgnoreNoIndex: true },
     ],
   ],
 
@@ -120,7 +126,10 @@ export default {
       navbar: {
         title: 'Packstation',
         logo: { alt: '', src: 'logo.svg', width: 24, height: 24 },
-        items: [{ href: repo, label: 'GitHub', position: 'right' }],
+        items: [
+          { type: 'docsVersionDropdown', position: 'right' },
+          { href: repo, label: 'GitHub', position: 'right' },
+        ],
       },
       prism: { theme: codeTheme, darkTheme: codeTheme, additionalLanguages: ['bash', 'json', 'yaml', 'nginx'] },
     }),

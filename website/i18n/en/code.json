@@ -1,0 +1,14 @@
+{
+  "theme.docs.versions.unreleasedVersionLabel": {
+    "message": "This guide is for the next release."
+  },
+  "theme.docs.versions.unmaintainedVersionLabel": {
+    "message": "This guide is for Packstation {versionLabel}."
+  },
+  "theme.docs.versions.latestVersionSuggestionLabel": {
+    "message": "Read the guide for the {latestVersionLink} ({versionLabel})."
+  },
+  "theme.docs.versions.latestVersionLinkLabel": {
+    "message": "latest release"
+  }
+}
