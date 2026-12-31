@@ -56,7 +56,7 @@
 {{define "earlier"}}{{with .Earlier}}<h2>Earlier release{{if gt (len .) 1}}s{{end}}</h2>
 {{template "rows" .}}{{end}}{{end}}
 
-{{define "rows"}}<dl class="facts">{{range $row := .}}<div{{with .ID}} id="{{.}}"{{end}}{{if .Here}} aria-current="true"{{end}}><dt>{{.Name}}</dt><dd>{{with .State}}{{template "state" .}}{{end}}{{.Text}}{{with .Value}}<span class="value">{{.}}</span>{{end}}{{with .Small}}<small>{{.}}</small>{{end}}{{with .More}}<details><summary>{{len .}} more</summary><ul{{if $row.Value}} class="value"{{end}}>{{range .}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</dd></div>{{end}}</dl>{{end}}
+{{define "rows"}}<dl class="facts">{{range $row := .}}<div{{with .ID}} id="{{.}}"{{end}}{{if .Here}} aria-current="true"{{end}}><dt>{{.Name}}</dt><dd>{{with .State}}{{template "state" .}}{{end}}{{.Text}}{{with .Value}}<span class="value">{{.}}</span>{{end}}{{if or .Small .On}}<small>{{.Small}}{{with .On}}{{template "scan-worker" .}}{{end}}{{.After}}</small>{{end}}{{with .More}}<details><summary>{{len .}} more</summary><ul{{if $row.Value}} class="value"{{end}}>{{range .}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</dd></div>{{end}}</dl>{{end}}
 
 {{define "release"}}<form class="request release" id="release" method="post" action="{{.Address}}/release" novalidate>
 <h2{{if .Risk}} class="risk t-wait"{{end}}{{with .Form}}{{if not (or .Mistakes .Refused)}} tabindex="-1" autofocus{{end}}{{end}}>{{with .Risk}}{{template "icon" "warn"}}{{.}}{{else}}Release{{if .AgainUntil}} again{{end}}{{end}}</h2>

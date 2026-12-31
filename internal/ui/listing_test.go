@@ -83,23 +83,12 @@ func TestLists(t *testing.T) {
 // A question on a page of a list goes back to this page.
 func TestQuestionsKeepThePage(t *testing.T) {
 	const at = "page=2&amp;q=n"
-	workers := map[string]string{"GET /api/v1/me": anOperator, listWorkers: many(120, wrk("cmp_%[1]d", "n-%03[1]d", "clamav", pending)), "DELETE /api/v1/components/cmp_60": "204"}
-	h, _, _ := newUI(t, workers)
-	has(t, "workers", ask(h, "GET", "/workers?q=n&page=2").Body.String(), `href="/workers?page=2&amp;q=n&amp;remove=cmp_60"`, `href="/workers?page=2&amp;q=n&amp;token=cmp_60"`)
-	in := ask(h, "GET", "/workers?q=n&page=2&remove=cmp_60").Body.String()
-	has(t, "remove a worker", in, "Remove n-060?", `action="/workers/cmp_60/remove?`+at+`"`, `href="/workers?`+at+`" data-close`)
-	has(t, "a worker of another page", ask(h, "GET", "/workers?remove=cmp_60").Body.String(), "Remove n-060?")
-	has(t, "new token", ask(h, "GET", "/workers?q=n&page=2&token=cmp_60").Body.String(), `action="/workers/cmp_60/token?`+at+`"`)
-	if to := send(h, "/workers/cmp_60/remove?page=2&q=n", nil).Header().Get("Location"); to != "/workers?page=2&q=n" {
-		t.Errorf("after removing a worker: %s", to)
-	}
-
 	const one = "GET /api/v1/groups/grp_1"
-	h, _, _ = newUI(t, map[string]string{
+	h, _, _ := newUI(t, map[string]string{
 		"GET /api/v1/me": anAdmin, listGroups: noGrants, one: "200 " + teamGroup + `,"used_by":[]}`, listGrants: noGrants, "DELETE /api/v1/groups/grp_1/members/mbr_60": "204",
 		one + "/members": many(120, `{"id":"mbr_%[1]d","user":{"id":"u-%[1]d","name":"n-%03[1]d"},"group":null}`), "POST /api/v1/groups/grp_1/members": `201 {"id":"mbr_60"}`,
 	})
-	in = ask(h, "GET", "/access/groups/grp_1?q=n&page=2&remove=mbr_60").Body.String()
+	in := ask(h, "GET", "/access/groups/grp_1?q=n&page=2&remove=mbr_60").Body.String()
 	has(t, "remove a member", in, `action="/access/groups/grp_1/members/mbr_60/remove?`+at+`"`, `href="/access/groups/grp_1?`+at+`#mbr_60" data-close`)
 	if to := send(h, "/access/groups/grp_1/members/mbr_60/remove?page=2&q=n", nil).Header().Get("Location"); to != "/access/groups/grp_1?page=2&q=n#who" {
 		t.Errorf("after removing a member: %s", to)

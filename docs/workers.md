@@ -106,7 +106,7 @@ See [Configuration](configuration.md#worker) for all settings.
 | Certificate not renewed | `joined` | The certificate ends in less than 7 days. A worker renews it 10 days before the end. |
 | Certificate expired | `expired` | Create a new join token |
 
-**Administration > Workers** also shows the date of the signatures, and why a scanner gets no scans. In the API, this is in `scanner_states`:
+**Administration > Workers** also shows the age of the signatures, the running scans, the failed scans of the last 24 hours, and why a scanner gets no scans. In the API, this is in `scanner_states`:
 
 | Browser | `state` of the scanner | Meaning |
 |---|---|---|
@@ -117,22 +117,28 @@ See [Configuration](configuration.md#worker) for all settings.
 
 ## Scans of a worker
 
-With the API, you can list what a worker scans now and why earlier attempts failed. `state` is `running`, `ended` or `failed`:
+Open **Administration > Workers** and select a worker. Its page lists the running scans and the last ones, and **Failed** shows only those that failed, with the reason.
+
+| Result | Meaning |
+|---|---|
+| Failed | The scanner returned an error, or the worker stopped responding. Packstation tries again until [`jobs.attempts`](configuration.md#jobs) is reached. |
+| Interrupted | The worker or the scanner was restarted, and Packstation repeats the scan. Or the result was no longer needed, for example because the file was withdrawn. |
+| Finished | The scan has a result, but you have no access to the file |
+
+Each attempt at a scan is one entry, so a file can be in the list several times. Packstation deletes an entry [30 days](configuration.md#jobs) after its end, but keeps the scan results. You only see the name of a file, its uploader and its result if you have access to it. The ID below the name, for example `job_9Zp4sK7tGy2C`, is `job_id` in the log of the worker.
+
+With the API, `state` is `running`, `ended` or `failed`:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" \
   "https://packstation.example.org/api/v1/components/$id/scans?state=failed" | jq
 ```
 
-- Each attempt at a scan is one entry. Packstation deletes it [30 days](configuration.md#jobs) after its end, but keeps the scan results.
-- `submission` and `verdict` are `null` for files that you can't read.
-- `inspection_id` is in the log of the worker as `job_id`.
-
 The list of workers contains the number of running scans, and of attempts that failed in the last 24 hours.
 
 ## Replace a join token
 
-Select **New join token** and confirm, or send `POST /api/v1/components/{id}/join-token`. The old token stops working. A worker that has joined keeps its certificate until it joins again.
+Open **Administration > Workers**, select the worker, then **New join token**, and confirm, or send `POST /api/v1/components/{id}/join-token`. The old token stops working. A worker that has joined keeps its certificate until it joins again.
 
 Also use this if a worker lost its certificate, for example after a new installation of the host.
 
@@ -140,4 +146,4 @@ To join again, set the new token and restart the worker.
 
 ## Remove a worker
 
-Select the bin next to the worker, or send `DELETE /api/v1/components/{id}`. Packstation rejects the next request of the worker. If no other worker in contact has one of its scanners, the browser shows a warning.
+Open **Administration > Workers**, select the worker, then **Remove**, or send `DELETE /api/v1/components/{id}`. Packstation rejects the next request of the worker. If no other worker in contact has one of its scanners, the browser shows a warning.

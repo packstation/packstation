@@ -167,6 +167,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("GET /workers", u.page(u.showWorkers))
 	mux.HandleFunc("GET /workers/new", u.page(u.showWorkerForm))
 	mux.HandleFunc("POST /workers/new", u.page(u.addWorker))
+	mux.HandleFunc("GET /workers/{id}", u.page(u.showWorker))
 	mux.HandleFunc("POST /workers/{id}/token", u.page(u.renewJoinToken))
 	mux.HandleFunc("POST /workers/{id}/remove", u.page(u.removeWorker))
 	mux.HandleFunc("GET "+sourcesPath, u.page(u.showSources))

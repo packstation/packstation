@@ -22,17 +22,17 @@ func TestScanList(t *testing.T) {
 	const at = "2026-12-28T09:06:00Z"
 	uma := `{"id":"usr_1","name":"Uma","username":"uma.k","source":"https://sso"}`
 	answers := map[string]string{"GET /api/v1/me": aReleaser, counts: someCount, allScans: someScans +
-		aListedScan("job_1", `in\u202evoice<b>.exe`, uma, `{"name":"scan-1","removed":false}`, found("MALICIOUS", at, `,"findings":[{"code":"Win.<i>","type":"malware"}]`)) + "," +
-		aListedScan("job_2", "b.zip", `{"id":"usr_9","name":"Rob","source":"https://sso"}`, `{"name":"scan-0","removed":true}`, found("UNKNOWN", at, `,"coverage_gaps":["g1","g2","g3","g4","g5"]`)) + "," +
+		aListedScan("job_1", `in\u202evoice<b>.exe`, uma, `{"id":"cmp_1","name":"scan-1","removed":false}`, found("MALICIOUS", at, `,"findings":[{"code":"Win.<i>","type":"malware"}]`)) + "," +
+		aListedScan("job_2", "b.zip", `{"id":"usr_9","name":"Rob","source":"https://sso"}`, `{"id":"cmp_0","name":"scan-0","removed":true}`, found("UNKNOWN", at, `,"coverage_gaps":["g1","g2","g3","g4","g5"]`)) + "," +
 		aListedScan("job_3", "c.csv", uma, "null", found("CLEAN", at, "")) + `],"next_cursor":"n+1"}`}
 	h, _, log := newUI(t, answers)
 	w := ask(h, "GET", scansPath)
 	has(t, "list", text(w), "All files Scans", "Any Nothing found Suspicious Malware found Not fully scanned Unsupported format", "Scanner Any clamav yara", "Since 28 Nov 2026, times in Europe/Berlin",
 		"in[U&#43;202E]voice&lt;b&gt;.exe Malware found Win.&lt;i&gt; clamav scan-1 Uma uma.k 28 Dec 2026, 10:06",
 		"b.zip Not fully scanned g1, g2, g3 and 2 more clamav scan-0, removed You 28 Dec 2026, 10:06", "c.csv Nothing found clamav Uma")
-	has(t, "list", w.Body.String(), `<a href="/queue/scans" aria-current="page">Scans</a>`, `href="/files/sub_1?scan=job_1#job_1"`, `value="2026-11-28"`,
+	has(t, "list", w.Body.String(), `<a href="/queue/scans" aria-current="page">Scans</a>`, `href="/files/sub_1?scan=job_1#job_1"`, `value="2026-11-28"`, `<a class="above" href="/workers/cmp_1">scan-1</a>`,
 		`href="/queue/scans?cursor=n%2B1&amp;since=2026-11-28">Older scans`) // with the first day, so that the period stays the same
-	hasNot(t, "list", w.Body.String(), "Clear", "Newest scans", "Uploads from")
+	hasNot(t, "list", w.Body.String(), "Clear", "Newest scans", "Uploads from", "cmp_0")
 
 	// A search, and the next page of it.
 	answers["GET /api/v1/scans?cursor=n%2B1&limit=50&scanner=old&since=2026-12-01T00%3A00%3A00%2B01%3A00&until=2026-12-06T00%3A00%3A00%2B01%3A00&verdict=MALICIOUS"] = noScans

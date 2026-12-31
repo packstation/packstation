@@ -21,10 +21,12 @@ type scan struct {
 	CreatedAt time.Time   `json:"created_at"`
 	Next      *time.Time  `json:"next_attempt_at"` // only while it has to wait
 	Worker    *scanWorker `json:"worker"`          // only for those who can read the file, and not just as its uploader
+	History   []attempt   `json:"history"`         // the oldest first, without those that ended long ago
 }
 
 // scanWorker is the worker that scanned a file last.
 type scanWorker struct {
+	ID      string `json:"id"` // only for those who can manage workers
 	Name    string `json:"name"`
 	Removed bool   `json:"removed"`
 }
@@ -34,6 +36,14 @@ func (w scanWorker) String() string {
 		return visible(w.Name) + ", removed"
 	}
 	return visible(w.Name)
+}
+
+// Address is the page of the worker, empty without one or without the right to open it.
+func (w scanWorker) Address() string {
+	if w.ID == "" || w.Removed {
+		return ""
+	}
+	return worker{ID: w.ID}.Address()
 }
 
 type result struct {
@@ -239,11 +249,21 @@ func nextScan(scans []scan) (next time.Time) {
 }
 
 // progress is what is worth showing while a file is scanned: results that are there already, and attempts that failed.
-func progress(running []scan) (rows []row) {
+// With full, also since when which worker has been scanning it.
+func (u *ui) progress(running []scan, full bool) (rows []row) {
 	for _, s := range running {
-		if s.Result != nil || s.Error != "" {
-			rows = append(rows, s.row(visible(s.Scanner), ""))
+		var now *attempt
+		if n := len(s.History); full && n > 0 && s.History[n-1].EndedAt == nil {
+			now = &s.History[n-1]
 		}
+		if s.Result == nil && s.Error == "" && now == nil {
+			continue
+		}
+		r := s.row(visible(s.Scanner), "")
+		if now != nil {
+			r.add("since "+u.at(now.StartedAt), now.Worker)
+		}
+		rows = append(rows, r)
 	}
 	slices.SortStableFunc(rows, func(a, b row) int { return strings.Compare(a.Name, b.Name) })
 	return rows
@@ -258,7 +278,20 @@ type row struct {
 	Text  string
 	Value string // like Text, but something to compare or to copy
 	Small string
-	More  []string // the rest of a long list
+	On    *scanWorker // follows Small, which ends with "on " then
+	After string      // follows On
+	More  []string    // the rest of a long list
+}
+
+// add puts a text at the end of the small line, and the worker that it is about, if that is known.
+func (r *row) add(text string, on *scanWorker) {
+	if on != nil {
+		text, r.On = strings.TrimLeft(text+" on ", " "), on
+	}
+	if r.Small != "" && text != "" {
+		text = ", " + text
+	}
+	r.Small += text
 }
 
 type folded struct {
@@ -281,8 +314,8 @@ func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 			at = u.at(c.at())
 		}
 		r := c.row(name, at)
-		if ran := c.ran(); full && ran != "" && (timed || c.Result == nil) { // the newest result has this with its versions
-			r.Small = strings.TrimPrefix(r.Small+", "+ran, ", ")
+		if full && (timed || c.Result == nil) { // the newest result has this with its versions
+			r.add(c.took(), c.Worker)
 		}
 		return r
 	}
@@ -305,7 +338,7 @@ func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 		if counts > 0 {
 			r := line(name+", earlier", scans[counts], true)
 			if waits {
-				r.Small += ", still used"
+				r.After = ", still used"
 			}
 			s.Rows = append(s.Rows, r)
 		}
@@ -315,7 +348,9 @@ func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 			}
 		}
 		if v := newest.versions(); v != "" {
-			versions = append(versions, row{Name: name, Text: v, Small: newest.ran()})
+			r := row{Name: name, Text: v}
+			r.add(newest.took(), newest.Worker)
+			versions = append(versions, r)
 		}
 	}
 	if named && len(s.Rows) == 1 && all[0].Result != nil {
@@ -323,6 +358,9 @@ func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 	}
 	if full && versions != nil {
 		s.Folded = append(s.Folded, folded{Name: "Scanner", Rows: versions})
+	}
+	if full {
+		u.showAttempts(s, all)
 	}
 	if full && earlier != nil {
 		s.Folded = append(s.Folded, folded{Name: "Earlier scans", Rows: earlier})
@@ -361,16 +399,37 @@ func (s scan) details() (rows []row) {
 	return rows
 }
 
-// ran says how long the scan took and which worker did it, as far as that is known.
-func (s scan) ran() string {
-	var parts []string
-	if s.Result != nil && !s.Result.StartedAt.IsZero() {
-		parts = append(parts, took(s.Result.FinishedAt.Sub(s.Result.StartedAt)))
+// took is how long the scan took, empty without a result.
+func (s scan) took() string {
+	if s.Result == nil || s.Result.StartedAt.IsZero() {
+		return ""
 	}
-	if s.Worker != nil {
-		parts = append(parts, "on "+s.Worker.String())
+	return took(s.Result.FinishedAt.Sub(s.Result.StartedAt))
+}
+
+// showAttempts adds the attempts that gave no result, the newest first in each scan. A single one says nothing new.
+func (u *ui) showAttempts(s *stop, scans []scan) {
+	var rows []row
+	for _, c := range scans {
+		if len(c.History) < 2 {
+			continue
+		}
+		for _, a := range slices.Backward(c.History) {
+			if a.EndedAt == nil || a.Outcome == "finished" {
+				continue
+			}
+			state := a.condition()
+			r := row{Name: visible(c.Scanner) + ", attempt " + strconv.Itoa(a.Number), State: &state, Small: u.at(*a.EndedAt)}
+			if why := a.Why(); why != "" {
+				r.add(why, nil)
+			}
+			r.add(a.Took(), a.Worker)
+			rows = append(rows, r)
+		}
 	}
-	return strings.Join(parts, " ")
+	if rows != nil {
+		s.Folded = append(s.Folded, folded{Name: "Attempts without a result", Rows: rows})
+	}
 }
 
 // took writes how long a scan took. Most take seconds.

@@ -34,6 +34,12 @@
 {{with .CustomError}}<span class="error" id="custom-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div>
 <div class="row"><button class="btn btn-primary" type="submit">Get join token</button><a class="btn" href="/workers" data-close>Back</a></div></form></dialog>{{end}}
 
+{{define "join-token"}}<dialog open id="question" aria-labelledby="question-h" data-from="{{.From}}" data-secret closedby="none"><div class="stack"><h2 id="question-h">Join token for {{visible .Name}}</h2>
+<div class="field"><p class="value token whole" id="secret">{{.Value}}</p><span class="help">Works once, within {{.Within}}, until {{until .End}}. Not shown again. Save it on the worker, in the file that <span class="value">PACKSTATION_WORKER_JOIN_TOKEN_FILE</span> points to</span></div>
+<div class="row"><button class="btn btn-primary" type="button" data-copies="secret" autofocus hidden><span aria-live="polite">Copy</span></button><a class="btn" href="{{.Back}}" data-close>Close</a></div></div></dialog>{{end}}
+
+{{define "signatures"}}{{$several := .Several}}{{range .Shown}}{{if .Age}}<span class="scanner{{if .Old}} t-wait{{end}}">{{if .Old}}{{template "icon" "warn"}} {{end}}{{if $several}}{{visible .Name}}: {{lower .Age}}{{else}}{{.Age}}{{end}}</span>{{end}}{{end}}{{end}}
+
 {{define "last-day"}}{{if .Expired}}<span class="state t-closed">{{template "icon" "clock"}}Expired, {{until .ExpiresAt}}</span>{{else if .ExpiresAt}}<span>{{until .ExpiresAt}}</span>{{else}}<span>No end</span>{{end}}{{end}}
 
 {{define "revoked-before"}}{{.}} {{if eq . 1}}entry was{{else}}entries were{{end}} already revoked{{end}}
