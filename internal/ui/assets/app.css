@@ -576,6 +576,8 @@ h1 .tag { margin-inline-start: var(--space-xs); vertical-align: middle; letter-s
   .one { grid-template-columns: minmax(0, 1fr); }
   .one > :nth-child(n+3) { grid-column: 1; }
   .age .pair .input { width: 3.5rem; }
+  .age input { appearance: textfield; } /* without the buttons of a number, three digits fit */
+  .age input::-webkit-inner-spin-button { display: none; }
   .age .pair select.input { width: 6.5rem; }
   .age > select.input { width: 7.5rem; }
 }

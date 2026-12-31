@@ -468,3 +468,39 @@ func TestFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestLongestRelease(t *testing.T) {
+	head := policy.First[:strings.Index(policy.First, "default:")] + "default: review\nexpireAfter: 1d\n"
+	never, month := age{Any: true}, age{N: 30, Unit: "d"}
+	for what, tt := range map[string]struct {
+		document string
+		to       age
+		want     string // empty: only as YAML
+	}{
+		"no limit already": {head, never, head},
+		"added":            {head + "releaseToSelf: true\n", month, head + "maxExpireAfter: 30d\nreleaseToSelf: true\n"},
+		"the same":         {head + "maxExpireAfter: '30d'\n", month, head + "maxExpireAfter: '30d'\n"},
+		"changed":          {head + "maxExpireAfter: \"2d\" # short\n", month, head + "maxExpireAfter: \"30d\" # short\n"},
+		"taken out":        {head + "maxExpireAfter: 2d\nreleaseToSelf: true\n", never, head + "releaseToSelf: true\n"},
+		"as the last line": {head + "maxExpireAfter: 2d", never, strings.TrimSuffix(head, "\n")},
+		"with a comment":   {head + "maxExpireAfter: 2d # short\n", never, head + "# short\n"},
+		"any":              {head + "maxExpireAfter: any\n", month, ""},
+		"empty":            {head + "maxExpireAfter:\n", never, ""},
+		"not a time":       {head + "maxExpireAfter: long\n", month, ""},
+		"a list":           {head + "maxExpireAfter: [2d]\n", never, ""},
+	} {
+		p := policyText(t, tt.document)
+		err := p.setLongest(tt.to)
+		if tt.want == "" {
+			if !errors.Is(err, errOnlyYAML) || p.String() != tt.document {
+				t.Errorf("%s: %v\n%s", what, err, p)
+			}
+			continue
+		}
+		if err != nil || p.String() != tt.want {
+			t.Errorf("%s: %v\n%s", what, err, p)
+		} else if got, err := policyText(t, p.String()).longest(); err != nil || got != tt.to {
+			t.Errorf("%s: read again: %v %v", what, got, err)
+		}
+	}
+}

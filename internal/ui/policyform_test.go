@@ -165,7 +165,7 @@ func TestShowPolicyAsSettings(t *testing.T) {
 		"passwords No worker scans with it. Files wait until one does. Add a worker A releaser decides: suspicious, not fully scanned, unsupported format",
 		"Checked first Counts if one of the recipients is in the rule. Releasers cannot overrule it A directory group counts only by its name or as a member of a Packstation group: another group with the same people is not rejected. Packstation groups also count for each other if they share a member. Single users are not checked for their groups never-external For /external Reject no-contractors From /contractors for anyone Reject Then the first match",
 		"builds From /build for /qa Release automatically Clean files only, without a releaser lab-results For /research or the uploader A releaser decides All other files A releaser decides",
-		"Releases last 1 day Unless the releaser chooses another day Releasers cannot release files to themselves Releasers cannot download files that they release to their own groups Other members of the group are not affected Show as YAML")
+		"Releases last 1 day Unless the releaser chooses another day Longest release No limit Releasers cannot release files to themselves Releasers cannot download files that they release to their own groups Other members of the group are not affected Show as YAML")
 	for value, times := range map[string]int{"deny": 2, "release": 1, "review": 2} { // text leaves them out
 		if got := strings.Count(page.Body.String(), `<code class="value api">`+value+`</code>`); got != times {
 			t.Errorf("%s stands %d times on the page, want %d", value, got, times)
@@ -243,6 +243,64 @@ func TestPolicyFormChangesOnlyItsLines(t *testing.T) {
 	}
 }
 
+func TestLongestReleaseInTheForm(t *testing.T) {
+	const line = "maxExpireAfter: 30d # agreed with the lab\n"
+	limited := threeScanners + line
+	h, _, _ := aForm(t, fullAdmin, threeScanners)
+	page := ask(h, "GET", editForm)
+	if in := filled(t, page, ""); in.Get("longest.kind") != "any" {
+		t.Errorf("without the setting: %v", in)
+	}
+	page = send(h, editForm, filled(t, page, "show", "longest.kind", "limit", "longest", "30", "longest.unit", "d"))
+	if got := drafted(t, page); got != threeScanners+"maxExpireAfter: 30d\n" {
+		t.Errorf("added: %s", got)
+	}
+	has(t, "added", text(page), "Changes Longest release: 30 days (was no limit) Preview")
+
+	h, _, _ = aForm(t, fullAdmin, limited)
+	has(t, "view", text(ask(h, "GET", "/policy")), "Longest release 30 days Releasers")
+	page = ask(h, "GET", editForm)
+	for what, tt := range map[string]struct {
+		fields        []string
+		want, changes string
+	}{
+		"same":     {nil, limited, ""},
+		"another":  {[]string{"longest", "48", "longest.unit", "h"}, strings.Replace(limited, "30d", "48h", 1), "Longest release: 48 hours (was 30 days)"},
+		"no limit": {[]string{"longest.kind", "any"}, threeScanners + "# agreed with the lab\n", "Longest release: no limit (was 30 days)"},
+		"wrong":    {[]string{"longest", "0"}, limited, "Longest release: not complete yet"},
+	} {
+		next := send(h, editForm, filled(t, page, "show", tt.fields...))
+		if got := drafted(t, next); got != tt.want {
+			t.Errorf("%s: %s", what, got)
+		}
+		has(t, what, text(next), tt.changes)
+	}
+
+	// The default has to be within the limit. Both are in the draft, and the preview says it at the field.
+	for what, tt := range map[string]struct {
+		fields []string
+		want   string
+	}{
+		"longer than the limit": {[]string{"lasts", "31"}, "Releases last: enter at most 30 days, the longest release"},
+		"as long as the limit":  {[]string{"lasts", "30"}, ""},
+		"another unit":          {[]string{"lasts", "720", "lasts.unit", "h"}, ""},
+		"one hour more":         {[]string{"lasts", "721", "lasts.unit", "h"}, "Releases last: enter at most 30 days, the longest release"},
+		"a shorter limit":       {[]string{"longest", "23", "longest.unit", "h"}, "Releases last: enter at most 23 hours, the longest release"},
+		"no limit":              {[]string{"lasts", "31", "longest.kind", "any"}, ""},
+		"a wrong limit":         {[]string{"lasts", "31", "longest", "0"}, "Longest release: enter 1 or more"},
+		"both":                  {[]string{"lasts", "0", "longest", "23", "longest.unit", "h"}, "Releases last: enter 1 or more"},
+	} {
+		w := send(h, editForm, filled(t, page, "preview", tt.fields...))
+		if got := strings.Contains(w.Body.String(), `aria-invalid="true"`); got != (tt.want != "") {
+			t.Errorf("%s: mistake %v", what, got)
+		}
+		has(t, what, text(w), tt.want)
+		if !strings.HasSuffix(tt.want, "enter 1 or more") && strings.Contains(text(w), "not complete yet") {
+			t.Errorf("%s: %s", what, text(w))
+		}
+	}
+}
+
 func TestFlagsInTheForm(t *testing.T) {
 	const (
 		self, group = "releaseToSelf", "releaserInGroupCanDownload"
@@ -268,7 +326,7 @@ func TestFlagsInTheForm(t *testing.T) {
 
 	both := threeScanners + self + ": true # for the lab\n" + group + ": true\n"
 	h, _, _ = aForm(t, fullAdmin, both)
-	has(t, "view", text(ask(h, "GET", "/policy")), "another day "+canSelf+" "+canGroup+" Show as YAML")
+	has(t, "view", text(ask(h, "GET", "/policy")), "another day Longest release No limit "+canSelf+" "+canGroup+" Show as YAML")
 	page = ask(h, "GET", editForm)
 	if in := filled(t, page, ""); !in.Has(self) || !in.Has(group) {
 		t.Errorf("not ticked: %v", in)
@@ -279,7 +337,23 @@ func TestFlagsInTheForm(t *testing.T) {
 	}
 	has(t, "off", text(page), "Changes Releasers cannot release files to themselves Preview")
 
+	// A form without this part changes nothing in it.
+	limited := both + "maxExpireAfter: 30d\n"
+	h, _, _ = aForm(t, fullAdmin, limited)
+	in := filled(t, ask(h, "GET", editForm), "preview")
+	for _, name := range []string{"flags", self, group, "longest", "longest.kind", "longest.unit"} {
+		if !in.Has(name) {
+			t.Errorf("no %s in the form", name)
+		}
+		in.Del(name)
+	}
+	page = send(h, editForm, in)
+	if got := drafted(t, page); got != limited || strings.Contains(page.Body.String(), `aria-invalid="true"`) {
+		t.Errorf("without the part: %s\n%s", got, text(page))
+	}
+
 	// The page with the YAML has no such fields. That does not turn them off.
+	h, _, _ = aForm(t, fullAdmin, both)
 	page = send(h, editForm, filled(t, ask(h, "GET", editForm), "yaml"))
 	if got := drafted(t, send(h, editForm, filled(t, page, "fields"))); got != both {
 		t.Errorf("after the YAML: %s", got)

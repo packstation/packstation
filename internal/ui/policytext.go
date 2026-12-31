@@ -267,6 +267,10 @@ func (p *policyDoc) setFlag(name string, on bool) error {
 		}
 		return p.become(p.with(line, from, to, word), means)
 	}
+	return p.addBelowExpireAfter(name+": "+word, means)
+}
+
+func (p *policyDoc) addBelowExpireAfter(text string, means func(map[string]any)) error {
 	block, at := p.entry("expireAfter")
 	if at < 0 || block.Style&yaml.FlowStyle != 0 {
 		return onlyYAML("no expireAfter in a line of its own")
@@ -275,7 +279,37 @@ func (p *policyDoc) setFlag(name string, on bool) error {
 	if err != nil {
 		return err
 	}
-	return p.become(slices.Insert(slices.Clone(p.lines), line+1, strings.Repeat(" ", block.Content[at].Column-1)+name+": "+word), means)
+	return p.become(slices.Insert(slices.Clone(p.lines), line+1, strings.Repeat(" ", block.Content[at].Column-1)+text), means)
+}
+
+const maxExpireAfter = "maxExpireAfter"
+
+// longest reads how long a release can last. Without the setting, that is any time.
+func (p *policyDoc) longest() (age, error) {
+	if p.node(maxExpireAfter) == nil {
+		return age{Any: true}, nil
+	}
+	a, known := readAge(p.get(maxExpireAfter))
+	if !known || a.Any {
+		return age{}, onlyYAML(maxExpireAfter + " is wrong")
+	}
+	return a, nil
+}
+
+// setLongest changes that, and takes the setting out for any time.
+func (p *policyDoc) setLongest(to age) error {
+	now, err := p.longest()
+	if err != nil || now == to {
+		return err
+	}
+	block, at := p.entry(maxExpireAfter)
+	switch {
+	case to.Any:
+		return p.takeOut(block, at, func(says map[string]any) { delete(says, maxExpireAfter) })
+	case at >= 0:
+		return p.set(to.String(), maxExpireAfter)
+	}
+	return p.addBelowExpireAfter(maxExpireAfter+": "+to.String(), func(says map[string]any) { says[maxExpireAfter] = to.String() })
 }
 
 const unsupported = "unsupported"
@@ -287,7 +321,7 @@ func (p *policyDoc) setUnsupported(scanner, value string) error {
 	case value == "" && at < 0:
 		return nil
 	case value == "":
-		return p.takeOut(scanner, block, at)
+		return p.takeOut(block, at, func(says map[string]any) { delete(settingsIn(says, scanner), unsupported) })
 	case at >= 0:
 		return p.set(value, "scanners", scanner, unsupported)
 	}
@@ -316,8 +350,8 @@ func settingsIn(says map[string]any, scanner string) map[string]any {
 	return one
 }
 
-// takeOut removes the setting unsupported. A comment behind it stays, on a line of its own.
-func (p *policyDoc) takeOut(scanner string, block *yaml.Node, at int) error {
+// takeOut removes a setting. A comment behind it stays, on a line of its own.
+func (p *policyDoc) takeOut(block *yaml.Node, at int, means func(map[string]any)) error {
 	line, from := p.place(block.Content[at])
 	last, _, to, err := p.written(block.Content[at+1])
 	if err != nil {
@@ -336,7 +370,7 @@ func (p *policyDoc) takeOut(scanner string, block *yaml.Node, at int) error {
 	default:
 		lines = slices.Delete(lines, line, line+1)
 	}
-	return p.become(lines, func(says map[string]any) { delete(settingsIn(says, scanner), unsupported) })
+	return p.become(lines, means)
 }
 
 // without returns the document without a setting in braces, and without its comma.

@@ -51,7 +51,7 @@
 {{with .Then}}{{template "then-rules"}}<ol class="fields">{{range .}}{{template "rule-row" .}}{{end}}</ol>{{end}}
 <p class="add"><button class="btn" name="do" value="add"{{if .AddFocus}} autofocus{{end}}>Add a rule</button></p>
 <fieldset class="part rest"><legend>All {{if .Rules}}other {{end}}files</legend><div class="part-body checks"><label class="check"><input type="radio" name="default" value="deny"{{if eq .Default "deny"}} checked{{end}}>{{template "action" (action "deny")}}</label><label class="check"><input type="radio" name="default" value="review"{{if eq .Default "review"}} checked{{end}}>{{template "action" (action "review")}}</label></div></fieldset></section>
-<section aria-labelledby="release"><h2 id="release">Release</h2><div class="set flat">{{template "age" .Lasts}}</div>
+<section aria-labelledby="release"><h2 id="release">Release</h2><div class="set flat">{{template "age" .Lasts}}{{template "age" .Longest}}</div>
 <div class="checks flags"><input type="hidden" name="flags" value="yes">{{range .Flags}}<label class="check"><input type="checkbox" name="{{.API}}" value="yes"{{if .On}} checked{{end}}{{if .Help}} aria-describedby="{{.API}}-help"{{end}}><span class="act"><span>{{.Yes}}</span> {{template "api" .}}</span>{{if .Help}}<span class="help" id="{{.API}}-help">{{.Help}}</span>{{end}}</label>{{end}}</div></section>{{end}}
 
 {{define "rule-row"}}{{$name := .Title}}<li{{if eq .Focus "row"}} tabindex="-1" autofocus{{end}}>{{if .Open}}<input type="hidden" name="rule" value="{{.N}}">{{end}}
