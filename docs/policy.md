@@ -91,7 +91,7 @@ rules:
 
 `action` is `release`, `review` or `deny`:
 
-- **`deny`** rejects the file. It matches if any part of the audience is in the rule. Two [Packstation groups](groups.md#packstation-groups) also match if they share a member. Packstation doesn't know who is in a directory group, so it only matches by name. A rule for `research/admins` stops neither a file for `research` nor one for a Packstation group with the same people, unless `research/admins` itself is a member of that group. Single users aren't checked for their groups. Without `to`, it matches every audience. Packstation checks these rules first, also when a releaser releases a file.
+- **`deny`** rejects the file. It matches if any part of the audience is in the rule. Two [Packstation groups](groups.md#packstation-groups) also match if they share a member. `local:everyone` contains all users, so it matches every group, and every group matches it. Packstation doesn't know who is in a directory group, so it only matches by name. A rule for `research/admins` stops neither a file for `research` nor one for a Packstation group with the same people, unless `research/admins` itself is a member of that group. Single users aren't checked for their groups. Without `to`, it matches every audience. Packstation checks these rules first, also when a releaser releases a file.
 - **`release`** releases the file without a releaser, and **`review`** lets a releaser decide. They match only if the rule lists the whole audience. The first one that matches applies. Both need an audience and `destinations` in `to`.
 
 `release` only applies to clean files. These files always need an approval:

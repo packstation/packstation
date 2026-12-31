@@ -15,7 +15,7 @@ Follow the steps of [Start Packstation](compose.md#start-packstation) with these
 
 - **Step 6:** the log of the worker is in `podman logs -f packstation-worker-packstation`.
 
-`compose.yaml` and `COMPOSE_FILE` have no effect here. For the other parts of this guide, use these commands. `play.sh` means `../deploy/kube/play.sh`:
+`compose.yaml` and `COMPOSE_FILE` have no effect here. For the steps in other guides, use these commands instead. `play.sh` means `../deploy/kube/play.sh`:
 
 | Compose | `podman kube play` |
 |---|---|

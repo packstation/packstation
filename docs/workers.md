@@ -21,7 +21,7 @@ You need the `admin` role, the [internal port](configuration.md#internal-port) a
 
 ## Register a worker
 
-**In the browser,** open **Administration > Workers** and select **Add a worker**. Enter a name and choose the scanner. For another scanner than ClamAV, choose **Custom** and enter its name as in the policy. Then copy the join token and [start the worker](#start-a-worker) with it. Packstation does not show it again.
+**In the browser,** open **Administration > Workers** and select **Add a worker**. Enter a name and choose the scanner. For another scanner than ClamAV, choose **Custom** and enter its name as in the policy. Then copy the join token and [start the worker](#start-a-worker-without-compose) with it. Packstation does not show it again.
 
 **With the API,** copy `value` of `join_token` from the response:
 
@@ -62,11 +62,9 @@ A worker without containers needs no gate. Let your firewall allow only the conn
 
 [deploy/compose/compose.worker.yaml](../deploy/compose/compose.worker.yaml) runs a worker, ClamAV and the updates of its signatures. See [Compose](compose.md#add-a-worker) for the steps.
 
-The rest of this page is for a worker without Compose.
+## Start a worker without Compose
 
-## Start a worker
-
-[Register the worker](#register-a-worker) first. Then start it with the join token:
+[Set up ClamAV](clamav.md#set-up-clamav) and [register the worker](#register-a-worker) first. Then start it with the join token:
 
 ```bash
 export PACKSTATION_WORKER_URL=https://packstation.internal:9443

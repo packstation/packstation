@@ -1,6 +1,6 @@
 # Kubernetes
 
-Install Packstation with the [Helm charts](https://github.com/packstation/charts). [Deployment](#install-packstation) contains the steps. The README of the charts contains the steps for a trial, and all settings.
+Install Packstation with the [Helm charts](https://github.com/packstation/charts). [Install Packstation](#install-packstation) contains the steps. The README of the charts contains the steps for a trial, and all settings.
 
 ## What you need
 

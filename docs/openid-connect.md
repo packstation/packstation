@@ -1,6 +1,6 @@
 # OpenID Connect
 
-For the steps in the admin console of Keycloak, see [Keycloak](keycloak.md).
+Connect an identity provider that supports OpenID Connect. For the settings in the provider, see [Keycloak](keycloak.md), [Entra ID](entra-id.md) or [Dex](dex.md).
 
 1. **Register Packstation** as an application or API with its own audience (`aud`). If other applications share the audience, their tokens are valid for Packstation too.
 2. **Issue access tokens as signed JWTs.** Opaque tokens are not supported.

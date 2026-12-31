@@ -4,6 +4,21 @@ Packstation uses an OpenID Connect provider such as Keycloak, Entra ID or Authen
 
 Packstation can also check passwords with an [LDAP directory](ldap.md) such as Active Directory. For users who are in neither of them, use [local users](local-users.md).
 
+## Which sign-in should I use?
+
+If you have an identity provider, use OpenID Connect.
+
+| | OpenID Connect | LDAP | Local users |
+|---|---|---|---|
+| Use it when | You have an identity provider such as Keycloak, Entra ID or Authentik | Your users are in Active Directory or another LDAP server, and no identity provider is connected to it | A user is in neither, for example an external partner, or you have no identity provider |
+| Second factor | If the provider requires it. Packstation doesn't check it | No | Always, a code from an authenticator app |
+| Password | Stays at the provider | Packstation sends it to the directory and doesn't store it | Packstation stores only its hash |
+| Own API access | Yes, with an access token from the provider | No, use a service account | No, use a service account |
+| A user leaves | Block the user. Without a block: browser access ends when the access token expires and the provider rejects the refresh (12 hours at the latest, see [`auth.session.max`](configuration.md#sign-in)), API access when the token expires | Block the user. Without a block, access ends after about 5 minutes, or up to 1 hour during an outage of the directory | Block the user. Access doesn't end without a block |
+| Several at once | Several providers | One directory | Any number of users |
+
+You can combine all three.
+
 ## Sign-in with a browser
 
 Users open `/sign-in` and sign in at the provider. The browser then has a session cookie, and the tokens stay on the server.

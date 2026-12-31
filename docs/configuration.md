@@ -213,6 +213,41 @@ The table shows the settings of the quarantine store. For the release store, use
 > [!WARNING]
 > Turn versioning off in both buckets. With versioning, a deleted file stays in the bucket. Packstation does not start if versioning is on.
 
+### Permissions of the access key
+
+The access key of a store needs these actions on its bucket. For the bucket `packstation-quarantine`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:ListBucketMultipartUploads",
+        "s3:GetBucketVersioning"
+      ],
+      "Resource": "arn:aws:s3:::packstation-quarantine"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": "arn:aws:s3:::packstation-quarantine/*"
+    }
+  ]
+}
+```
+
+The release store needs the same actions on its own bucket.
+
+Packstation stores objects directly in the bucket, without a prefix, and removes unfinished multipart uploads after 24 hours.
+
 ## Uploads
 
 | Setting | Variable | Default | Description |

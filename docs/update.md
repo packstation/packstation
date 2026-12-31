@@ -69,3 +69,11 @@ Always update Central Packstation first. A worker from the previous release keep
 
 > [!WARNING]
 > Don't use `helm rollback` after an update that changed the tables: the older version doesn't start. Restore the backup from step 1 instead.
+
+## Which versions can I update from?
+
+- **Skipping versions:** possible, unless the release notes say otherwise. `migrate` applies all missing changes to the tables, in order. If you skip versions, update the workers right away, too.
+- **Older versions:** if an update changed the tables, the older version doesn't start. It fails with `schema version 2 is newer than this version of packstation knows (1)`, with the numbers of your versions.
+- **Going back:** there is no command that reverts the tables. [Restore](backup.md#restore) the backup that you made before the update, with the old version. Changes made after the backup are lost.
+
+If `migrate` fails with `migration N`, the changes before `N` stay in the database. Fix the cause and run it again, or restore the backup.

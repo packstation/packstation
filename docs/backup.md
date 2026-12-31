@@ -1,6 +1,6 @@
 # Backup and restore
 
-Back up Packstation, restore it, move its database and update it. The steps use Compose. For Kubernetes, see [Back up](#back-up-on-kubernetes), [Restore](#restore-on-kubernetes) and [Update](update.md#update-on-kubernetes).
+Back up Packstation, restore it, or move its database. The steps use Compose. For Kubernetes, see [Back up](#back-up-on-kubernetes), [Restore](#restore-on-kubernetes) and [Update](update.md#update-on-kubernetes).
 
 Run the commands for Compose and `podman kube play` in the directory [`site`](compose.md#start-packstation), and those for Kubernetes in a copy of the [repository with the charts](https://github.com/packstation/charts).
 

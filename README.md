@@ -40,6 +40,8 @@ Read it at [packstation.github.io/packstation](https://packstation.github.io/pac
 - [Debugging](docs/debugging.md): open a shell next to a container.
 - [Trust model](docs/trust.md): what each part and each role can do.
 - [Security](docs/security.md): report a vulnerability, and check a release.
+- [Commands](docs/commands.md): all commands of `packstation`, and how to run them.
+- [Known limitations](docs/limitations.md)
 - [API](docs/api.md): Swagger UI and a mock server.
 - [Architecture](docs/architecture.md): the services, and the way of a file.
 - [Development](docs/development.md): build and test, where the code is, and how to change it.

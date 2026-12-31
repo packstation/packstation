@@ -51,4 +51,6 @@ The list of service accounts shows **Responsible user can't sign in** if a respo
 
 A block applies to one account. An account that gets its first email address is also blocked if this address belongs to a blocked account. This applies to new and to existing accounts. The page of the user and `blocked_for` in the API show which account has the same address, and the audit event `user.block` has its ID in `same_address_as`.
 
+Only connect identity providers where users can't enter an email address of their choice. Otherwise, a user can enter the address of a colleague. If you block this user, a new account of the colleague is blocked, too.
+
 An admin can unblock the account. It then stays unblocked, even if the other account is blocked again. If the only admin is blocked this way, run `packstation unblock-user` [on the host](commands.md).
