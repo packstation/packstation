@@ -9,7 +9,7 @@ A file that ended more than 30 days ago is under **Older files**. The search fin
 
 ## Track a file
 
-Open a file to see its status, its scan results and its history. A file is addressed to users, groups or everyone. Once it is **Released**, the page shows who can download it.
+Open a file to see its status, its scan results and its history. A file is addressed to users, groups or everyone. Once it is **Released**, the page shows who can download it, and until when. If you asked for another last day, it shows both.
 
 ## Withdraw a file
 
@@ -83,4 +83,3 @@ An admin can change the time with [`uploads.keepWaiting`](configuration.md#uploa
     ```
 
 - **Withdraw a file:** `POST /api/v1/submissions/{id}/cancel`. It works in the states `RECEIVING`, `QUARANTINED`, `INSPECTING`, `INSPECTION_FAILED` and `PENDING_RELEASE`.
-- **Upload a new version** for single users: only the API can address a file to them, so the button is missing on such a file. [Upload it with the API](uploads.md#upload-a-file-with-the-api).

@@ -251,6 +251,7 @@ type released struct {
 	release
 	For     string
 	Until   string     // empty once it is revoked
+	Wish    string     // of the uploader, if it does not end then
 	Where   []row      // empty unless it is active
 	Open    bool       // for a download now
 	Answers []answered // of the releaser
@@ -283,7 +284,7 @@ func (v *visit) released(f file) (*released, error) {
 		}
 	}
 	if r.Status != "revoked" {
-		out.Until = v.until(r.Ends)
+		out.Until, out.Wish = v.until(r.Ends), v.wish(f, r.Ends)
 	}
 	if out.Paused = r.Status == "paused"; out.Paused {
 		releaser := v.me.can("submissions:release")

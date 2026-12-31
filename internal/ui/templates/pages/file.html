@@ -21,13 +21,13 @@
 {{- with .Rows}}{{template "rows" .}}{{end}}{{range .Folded}}<details><summary>{{.Name}}</summary>{{template "rows" .Rows}}</details>{{end}}</div></li>
 {{end}}</ol></section>
 {{if .Form}}<div class="rule t-{{.Condition.Tone}}"></div>{{template "release" .}}
-{{else if .Open}}<div class="rule t-wait"></div><section class="request" aria-label="Release">{{with .Decided}}<dl class="facts">{{with .By}}<div><dt>Approved by</dt><dd>{{.}}</dd></div>{{end}}<div><dt>For</dt><dd>{{.For}}</dd></div><div><dt>Until</dt><dd>{{.Until}}</dd></div>{{with $.Page.Cancelled}}<div><dt>Waits until</dt><dd>{{until .}}, then cancelled</dd></div>{{end}}</dl>
+{{else if .Open}}<div class="rule t-wait"></div><section class="request" aria-label="Release">{{with .Decided}}<dl class="facts">{{with .By}}<div><dt>Approved by</dt><dd>{{.}}</dd></div>{{end}}<div><dt>For</dt><dd>{{.For}}</dd></div><div><dt>Until</dt><dd>{{.Until}}{{with .Wish}}<small>{{.}}</small>{{end}}</dd></div>{{with $.Page.Cancelled}}<div><dt>Waits until</dt><dd>{{until .}}, then cancelled</dd></div>{{end}}</dl>
 {{else}}<h2>Requested</h2><dl class="facts"><div><dt>For</dt><dd>{{with .Audience}}{{.}}{{else}}<span class="muted">Not named</span>{{end}}</dd></div>{{with .AskedUntil}}<div><dt>Until</dt><dd>{{until .}}</dd></div>{{end}}<div><dt>Download from</dt><dd>{{.Places}}</dd></div>{{with $.Page.Cancelled}}<div><dt>Waits until</dt><dd>{{until .}}, then cancelled</dd></div>{{end}}</dl>{{end}}
 {{if .Another}}{{template "another" .}}{{end}}{{with .Turn}}<div class="notice t-{{.Tone}}">{{template "icon" .Icon}}<div><strong>{{.Text}}</strong></div></div>{{end}}
 {{if or .Can .Again .Release .CanTurn}}<div class="row">{{template "decide" .}}
 {{- if .Can}}{{if .Upload}}<a class="btn btn-primary" href="{{.Address}}/upload">Choose the file</a>{{end}}<a data-asks class="btn btn-stop" id="withdraw" href="{{.Address}}?withdraw">Withdraw file</a>{{end}}</div>{{end}}
 {{template "earlier" .}}</section>
-{{else if .Released}}<div class="rule t-{{.Condition.Tone}}"></div><section class="request" aria-label="Release">{{with .Released}}<dl class="facts{{if .Answers}} answers{{end}}">{{with .For}}<div><dt>For</dt><dd>{{.}}</dd></div>{{end}}{{with .Until}}<div><dt>Until</dt><dd>{{.}}</dd></div>{{end}}
+{{else if .Released}}<div class="rule t-{{.Condition.Tone}}"></div><section class="request" aria-label="Release">{{with .Released}}<dl class="facts{{if .Answers}} answers{{end}}">{{with .For}}<div><dt>For</dt><dd>{{.}}</dd></div>{{end}}{{with .Until}}<div><dt>Until</dt><dd>{{.}}{{with $.Page.Released.Wish}}<small>{{.}}</small>{{end}}</dd></div>{{end}}
 {{- range .Answers}}<div><dt>{{visible .Label}}</dt><dd>{{with .Value}}{{.}}{{else}}<span class="muted">No answer</span>{{end}}</dd></div>{{end}}
 {{- with .Count}}<div><dt>Downloads</dt><dd class="value">{{.}}</dd></div>{{end}}</dl>
 {{template "rows" .Where}}
