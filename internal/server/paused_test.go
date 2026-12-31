@@ -274,7 +274,7 @@ func TestRestoreWithAWrongClock(t *testing.T) {
 		t.Errorf("paused and missing: %s, want 1 0", got)
 	}
 	expect(t, "download", call(t, s, "eve:staff", "GET", download(id), ""), 409, "release_paused")
-	expect(t, "confirm", call(t, s, "bob:leads", "POST", confirm(id), `{}`), 200, "")
+	expect(t, "confirm", call(t, s, "kim:leads", "POST", confirm(id), `{}`), 200, "") // the file is for bob
 }
 
 // The permission for own uploads ends while the request arrives.

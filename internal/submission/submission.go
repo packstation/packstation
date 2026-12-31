@@ -108,7 +108,11 @@ type Submission struct {
 	// RefusedBefore says that the same content was refused in another submission. It is left out if the caller cannot release the
 	// file, if this submission was refused too, and for an own upload: nobody can find out with a copy what happened to the file of
 	// somebody else.
-	RefusedBefore  *bool        `json:"refused_before,omitempty"`
+	RefusedBefore *bool `json:"refused_before,omitempty"`
+	// What the caller can do with a release of the file by them: name themselves as a user, and download it as a member of a group.
+	// Both are left out with OwnUpload.
+	ReleaseToSelf  *bool        `json:"release_to_self,omitempty"`
+	ReleaseByGroup *bool        `json:"releaser_in_group_can_download,omitempty"`
 	ReleaseID      *string      `json:"release_id"`
 	ReleasedTo     **ReleasedTo `json:"released_to,omitempty"` // of the newest release. Left out if the caller is not the uploader, null without a release.
 	ReleaseAgain   *time.Time   `json:"release_again_until"`
@@ -120,6 +124,7 @@ type Submission struct {
 	groups   []string
 	audience *workflow.Audience
 	released *workflow.Audience // only for the uploader
+	exempt   bool               // the caller can release this file to themselves, whatever the policy says
 }
 
 // Contact is a user with their email address, for those who may see it.
@@ -521,7 +526,27 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, ar
 	if err != nil {
 		return nil, fmt.Errorf("read submissions: %w", err)
 	}
+	if err := addSelf(ctx, db, all); err != nil {
+		return nil, err
+	}
 	return all, addNames(ctx, db, all)
+}
+
+// addSelf fills in what the policy in force lets the caller do with files that they can release.
+func addSelf(ctx context.Context, db querier, all []Submission) error {
+	if !slices.ContainsFunc(all, func(s Submission) bool { return s.OwnUpload != nil }) {
+		return nil
+	}
+	p, err := policy.Readable(ctx, db)
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		if s := &all[i]; s.OwnUpload != nil {
+			s.ReleaseToSelf, s.ReleaseByGroup = new(s.exempt || p.ReleaseToSelf), new(s.exempt || p.ReleaserInGroupCanDownload)
+		}
+	}
+	return nil
 }
 
 func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission, error) {
@@ -564,6 +589,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	if user.CanOn(file, access.SubmissionsRelease) {
 		why := user.WhyOwn(file)
 		s.OwnUpload = new(why != "")
+		s.exempt = why.Certain() && user.CanOn(file, access.SubmissionsReleaseOwn)
 		if why != "" {
 			s.OwnReason = &why
 		} else if s.State != workflow.Rejected && s.State != workflow.Revoked {

@@ -11,7 +11,9 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/storage"
+	"github.com/packstation/packstation/internal/workflow"
 )
 
 // lookTimeout is for looking whether one released file is there.
@@ -102,7 +104,7 @@ type Confirmation struct {
 }
 
 // Confirm makes a release active again that a restore has paused. It needs the same rights as a release, and the caller
-// has checked access.SubmissionsRelease. err can also be the result of Look, access.ErrNotPermitted, ErrOwnUpload,
+// has checked access.SubmissionsRelease. err can also be the result of Look, access.ErrNotPermitted, ErrOwnUpload, a *SelfError,
 // ErrOwnReason, ErrOtherRestore or database.ErrRestoring.
 func (m *Releases) Confirm(ctx context.Context, tx pgx.Tx, user access.User, c Confirmation, by audit.Source) error {
 	user, file, err := access.LockFile(ctx, tx, user, c.Submission)
@@ -123,12 +125,20 @@ func (m *Releases) Confirm(ctx context.Context, tx pgx.Tx, user access.User, c C
 		}
 	}
 	var digest string
-	err = tx.QueryRow(ctx, "SELECT o.digest FROM "+tables+" WHERE r.id = $1 AND "+status+" = 'paused'", c.Release).Scan(&digest)
+	var audience workflow.Audience
+	err = tx.QueryRow(ctx, "SELECT o.digest, v.audience FROM "+tables+" WHERE r.id = $1 AND "+status+" = 'paused'", c.Release).Scan(&digest, &audience)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotPaused
 	}
 	if err != nil {
 		return fmt.Errorf("confirm release: %w", err)
+	}
+	p, err := policy.Readable(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if err := toSelf(ctx, tx, p, user, file, audience); err != nil {
+		return err
 	}
 	if why != "" && c.Reason == "" {
 		return ErrOwnReason

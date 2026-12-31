@@ -308,6 +308,8 @@ func TestSaveOfTheSame(t *testing.T) {
 		{"a comment", strict + "# why\n", 2, 3, 2},
 		{"another comment", "# why\n" + strict, 3, 4, 2},
 		{"the settings of the first one", First, 4, 5, 5},
+		{"releases to oneself", First + "releaseToSelf: true\n", 5, 6, 6},
+		{"downloads in a group too", First + "releaseToSelf: true\nreleaserInGroupCanDownload: true\n", 6, 7, 7},
 	}
 	before := events()
 	for _, s := range steps {
@@ -315,13 +317,13 @@ func TestSaveOfTheSame(t *testing.T) {
 			t.Errorf("%s: %+v, %v", s.name, v, err)
 		}
 	}
-	if n := events() - before; n != 4 {
-		t.Errorf("%d events for 4 new versions", n)
+	if n := events() - before; n != 6 {
+		t.Errorf("%d events for 6 new versions", n)
 	}
 	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { _, _, err := Skip(t.Context(), tx, 100); return err }); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := Current(t.Context(), db); err != nil || v.Number != 105 || v.Settings != 105 {
+	if v, err := Current(t.Context(), db); err != nil || v.Number != 107 || v.Settings != 107 {
 		t.Errorf("after a restore: %+v, %v", v, err)
 	}
 }

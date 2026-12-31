@@ -111,7 +111,7 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 
 	err = a.once(w, r, c, body, http.StatusAccepted, func(tx pgx.Tx) (any, error) {
 		s, refused, err := a.Releases.Release(r.Context(), tx, c.User, c.upload, request, c.source)
-		denied, unknown, answers := (*release.DeniedError)(nil), (*submission.AudienceError)(nil), (*compliance.InvalidError)(nil)
+		self, denied, unknown, answers := (*release.SelfError)(nil), (*release.DeniedError)(nil), (*submission.AudienceError)(nil), (*compliance.InvalidError)(nil)
 		switch {
 		case errors.As(err, &unknown):
 			return nil, invalid(sent.unknown("audience", unknown)...)
@@ -140,6 +140,8 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 			return nil, formProblem(err, "")
 		case errors.As(refused, &denied):
 			return policyDenied(denied, sent), nil
+		case errors.As(refused, &self):
+			return toSelf(self, sent), nil
 		case refused != nil:
 			return outdated(), nil //nolint:nilerr // what the transaction did for the refusal is kept
 		}
@@ -176,6 +178,20 @@ func (a *api) refuseOwnUpload(r *http.Request, c caller, f access.File) error {
 
 func fileRemoved() *problem {
 	return &problem{status: http.StatusConflict, code: "file_removed", message: "The file is not in quarantine any more. Upload it again."}
+}
+
+// toSelf names the recipients that count as the releaser by their place in the request.
+func toSelf(no *release.SelfError, sent audience) *problem {
+	p := &problem{status: http.StatusUnprocessableEntity, code: "release_to_self", message: "The policy doesn't let you release a file to yourself."}
+	for i, u := range sent.Users {
+		if slices.Contains(no.Users, u) {
+			p.fields = append(p.fields, field{fmt.Sprintf("audience.users[%d]", i), "This is you, another account of yours, or a service account you are responsible for."})
+		}
+	}
+	if no.Uploader {
+		p.fields = append(p.fields, field{"audience.uploader", "The uploader is another account of yours, or a service account you are responsible for."})
+	}
+	return p
 }
 
 // policyDenied names what the policy denies by its place in the request.

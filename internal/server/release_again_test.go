@@ -96,7 +96,7 @@ func TestReleaseAgain(t *testing.T) {
 	expect(t, "the first one", call(t, s, "eve:staff", "GET", download(first), ""), 410, "release_inactive")
 	expect(t, "the second one", call(t, s, "eve:staff", "GET", download(second), ""), 404, "not_found")
 	expect(t, "details of the second one", call(t, s, "eve:staff", "GET", releases+"/"+second, ""), 404, "not_found")
-	if a := call(t, s, "bob:leads", "GET", download(second), ""); a.Code != 200 || a.Body.String() != "data" {
+	if a := call(t, s, "kim:leads", "GET", download(second), ""); a.Code != 200 || a.Body.String() != "data" {
 		t.Errorf("download: %d %s", a.Code, a.Body)
 	}
 	other, _ := s.publish("b", "other", toStaff, "")

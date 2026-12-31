@@ -46,6 +46,13 @@ func TestParse(t *testing.T) {
 	}; !reflect.DeepEqual(p.Rules, want) {
 		t.Errorf("got  %+v\nwant %+v", p.Rules, want)
 	}
+	for more, want := range map[string][2]bool{
+		"": {}, "releaseToSelf: false\nreleaserInGroupCanDownload: false\n": {}, "releaseToSelf: true\n": {true, false}, "releaserInGroupCanDownload: true\n": {false, true},
+	} {
+		if p := parse(t, head+more); p.ReleaseToSelf != want[0] || p.ReleaserInGroupCanDownload != want[1] {
+			t.Errorf("%q: to self %t, in a group %t", more, p.ReleaseToSelf, p.ReleaserInGroupCanDownload)
+		}
+	}
 	with := func(old, new string) string {
 		if !strings.Contains(head, old) {
 			t.Fatalf("%q is not in the document", old)
@@ -97,6 +104,9 @@ func TestParse(t *testing.T) {
 		with("expireAfter: 24h\n", ""):                                 "expireAfter: Use a time from 1h to 3650d",
 		with("24h", "59m"):                                             "expireAfter",
 		with("24h", "any"):                                             "expireAfter",
+		head + "releaseToSelf: maybe\n":                                "wrong kind of value: `maybe`",
+		head + "releaserInGroupCanDownload: 'true'\n":                  "wrong kind of value",
+		head + "releaseToSelf:\n":                                      "a value is missing",
 
 		rule("to: {group: [x]}, action: deny"):                                        "field group is not a setting here",
 		rule("from: {users: true}, action: deny"):                                     "field users is not a setting here",

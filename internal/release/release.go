@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -59,6 +60,32 @@ var ErrRemoved = errors.New("the file was removed from quarantine")
 // release, so without this name, a request from before the release could release the file a second time.
 var ErrOtherRelease = errors.New("the request does not follow the newest release")
 
+// SelfError means that the policy does not let releasers name themselves, and the audience does.
+type SelfError struct {
+	Users    []string // IDs, also of other accounts of the releaser
+	Uploader bool     // whether the uploader is one of them, and the audience has the uploader
+}
+
+func (e *SelfError) Error() string { return "the audience names the releaser" }
+
+// toSelf returns a *SelfError if the audience names the releaser as a user and the policy does not allow that. Groups do not
+// count here, see inspection.Authorization. Whoever may release an own upload can also have it, but not if the file only could
+// be theirs.
+func toSelf(ctx context.Context, db querier, p *policy.Policy, releaser access.User, file access.File, a workflow.Audience) error {
+	if p.ReleaseToSelf || releaser.WhyOwn(file).Certain() {
+		return nil
+	}
+	users, uploader := slices.Clone(a.Users), file.Uploader
+	if a.Uploader && !slices.Contains(users, uploader) {
+		users = append(users, uploader)
+	}
+	same, err := releaser.Among(ctx, db, users)
+	if err != nil || len(same) == 0 {
+		return err
+	}
+	return &SelfError{same, a.Uploader && slices.Contains(same, uploader)}
+}
+
 // DeniedError means that the policy does not allow the audience or the destination.
 type DeniedError struct {
 	Rule    string            // empty: no rule matched, and the policy denies by default
@@ -88,7 +115,7 @@ type Started struct {
 
 // Release authorizes the release of a submission and starts the copy.
 //
-// refused is ErrOutdated or a *DeniedError. What the transaction has done by then belongs to the refusal, so it has to be
+// refused is ErrOutdated, a *DeniedError or a *SelfError. What the transaction has done by then belongs to the refusal, so it has to be
 // committed. After err, it has to be rolled back. err can be access.ErrNotPermitted, workflow.ErrNotAllowed, a
 // *submission.AudienceError, ErrRemoved, ErrOtherRelease, one of compliance.Form.Declare or one of the first errors above.
 // ErrReason and a *compliance.InvalidError can come together.
@@ -171,13 +198,26 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 	case e.Outcome == policy.Deny || e.Outcome == policy.Indeterminate:
 		// Not because of the request, so the current evaluation cannot be right any more.
 		return s, ErrOutdated, again(ctx, tx, id, by.CorrelationID)
-	case e.NeedsReason() && r.Reason == "":
+	}
+	err = toSelf(ctx, tx, e.Policy, user, file, r.Audience)
+	if self := (*SelfError)(nil); errors.As(err, &self) {
+		details["release_to_self"] = self.Users
+		action, before, err := workflow.ReleaseEvent(ctx, tx, id)
+		if err == nil {
+			err = audit.Record(ctx, tx, audit.Event{Source: by, Action: action, Result: audit.Refused, SubmissionID: id, ReleaseID: before, EvaluationID: e.ID, Details: details})
+		}
+		return s, self, err
+	}
+	if err != nil {
+		return s, nil, err
+	}
+	if e.NeedsReason() && r.Reason == "" {
 		return s, nil, ErrScanReason
 	}
 
 	s = Started{Submission: id, State: workflow.Releasing}
 	s.Authorization, details["expires_at"], err = inspection.Authorize(ctx, tx, id, inspection.Authorization{
-		Evaluation: e.ID, Releaser: user.ID, OwnUpload: own, Reason: r.Reason, Declared: declared, ExpiresAt: r.ExpiresAt, ExpireAfter: e.Policy.ExpireAfter,
+		Evaluation: e.ID, Releaser: user.ID, OwnUpload: own, NotByGroup: !why.Certain() && !e.Policy.ReleaserInGroupCanDownload, Reason: r.Reason, Declared: declared, ExpiresAt: r.ExpiresAt, ExpireAfter: e.Policy.ExpireAfter,
 	})
 	if err != nil {
 		return s, nil, err

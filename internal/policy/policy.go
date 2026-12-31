@@ -4,6 +4,7 @@ package policy
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -43,6 +44,9 @@ type Policy struct {
 	Default  string
 
 	ExpireAfter time.Duration // when a release ends, unless its releaser says something else
+
+	ReleaseToSelf              bool // whether a releaser can name themselves as a user
+	ReleaserInGroupCanDownload bool // whether a group in the audience counts for the releaser too
 }
 
 type scanner struct {
@@ -70,6 +74,9 @@ type written struct {
 	Rules       []ruleEntry        `yaml:"rules"`
 	Default     string             `yaml:"default"`
 	ExpireAfter span               `yaml:"expireAfter"`
+
+	ReleaseToSelf              bool `yaml:"releaseToSelf"`
+	ReleaserInGroupCanDownload bool `yaml:"releaserInGroupCanDownload"`
 }
 
 // From and To are pointers, because an empty one is not the same as none: without them, a rule applies to everybody.
@@ -185,6 +192,19 @@ func (e *InvalidError) Error() string {
 	return strings.Join(all, "; ")
 }
 
+// Readable returns the policy in force, or an empty one if there is none or it is damaged. It is for the settings that allow
+// something: an empty policy allows nothing. It decides about no file.
+func Readable(ctx context.Context, db Reader) (*Policy, error) {
+	v, err := Current(ctx, db)
+	if err != nil && !errors.Is(err, ErrNone) {
+		return nil, err
+	}
+	if p, err := Parse(v.Document); err == nil {
+		return p, nil
+	}
+	return &Policy{}, nil
+}
+
 // Parse reads a policy document. The error is an *InvalidError with everything that is wrong with it.
 func Parse(document string) (*Policy, error) {
 	var root yaml.Node
@@ -275,7 +295,7 @@ func (d *written) policy(e *InvalidError) *Policy {
 			}
 		}
 	}
-	p := &Policy{Default: d.Default, ExpireAfter: time.Duration(d.ExpireAfter)}
+	p := &Policy{Default: d.Default, ExpireAfter: time.Duration(d.ExpireAfter), ReleaseToSelf: d.ReleaseToSelf, ReleaserInGroupCanDownload: d.ReleaserInGroupCanDownload}
 	if len(d.Scanners) == 0 {
 		e.add("scanners", "Name at least one scanner. Without one, files could be released unseen.")
 	}

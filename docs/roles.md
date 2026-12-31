@@ -172,10 +172,12 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 > - **Assign it to the same group** as `releaser`, or set a last day. If you assign it to a user directly, they can still release files after they leave the group.
 > - **Revoke both roles,** and `security_officer`, if a user must not release files any more.
 
+With this permission, they can also release their own uploads to themselves. Files of other users [can't be released to the releaser](policy.md#releases-to-the-releaser), unless the policy allows it.
+
 These files count as own uploads too:
 
 - Files from your [other accounts](sign-in.md#accounts-of-the-same-person), and from service accounts you are responsible for.
-- Files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](sign-in.md#change-the-address-of-the-provider).
+- Files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](sign-in.md#change-the-address-of-the-provider). They can belong to somebody else, so you can't release them to yourself.
 
 ### Automatic releases
 

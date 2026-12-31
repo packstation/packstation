@@ -240,6 +240,7 @@ func TestDownloadOfAnInactiveRelease(t *testing.T) {
 
 func TestListReleases(t *testing.T) {
 	s := newScanning(t)
+	s.policy(byHand + inGroupAllowed) // the releaser is in a group too
 	first, ofFirst := s.publish("first", "1", toStaff, "")
 	second, _ := s.publish("second", "2", `{"groups":["leads"]}`, "")
 	third, _ := s.publish("third", "3", `{"groups":["staff","leads"]}`, "")
@@ -304,6 +305,7 @@ func TestListReleases(t *testing.T) {
 
 func TestReceivedReleases(t *testing.T) {
 	s := newScanning(t)
+	s.policy(byHand + inGroupAllowed) // the releaser is in a group too
 	kim := s.user("kim:other")
 	set := func(id, release, authorization string) {
 		t.Helper()
@@ -620,8 +622,8 @@ func TestListAndDownloadAgree(t *testing.T) {
 		}
 	}
 
-	people := map[string]string{ // and how many audiences each one is in
-		"ada:staff": "5", "ada:other": "3", "eve:staff": "4", "eve:": "1", "kim:other": "3", "kim:staff": "5", "zoe:none": "3", "bob:leads": "2", "bob:board": "1", "eve:STAFF": "1", admin: "1", "zed:user": "1", "zed:" + kim: "1",
+	people := map[string]string{ // and how many audiences each one is in. Bob has released all of them.
+		"ada:staff": "5", "ada:other": "3", "eve:staff": "4", "eve:": "1", "kim:other": "3", "kim:staff": "5", "zoe:none": "3", "bob:leads": "0", "bob:board": "0", "eve:STAFF": "1", admin: "1", "zed:user": "1", "zed:" + kim: "1",
 	}
 	check := func(what string, blocked bool) {
 		t.Helper()
