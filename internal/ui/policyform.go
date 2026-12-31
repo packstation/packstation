@@ -16,6 +16,27 @@ type policySettings struct {
 	Rules   []ruleSettings
 	Default string
 	Lasts   age
+	On      [2]bool // policyFlags
+}
+
+// policyFlags are the settings that are true or false.
+var policyFlags = [2]policyFlag{
+	{API: "releaseToSelf", Yes: "Releasers can release files to themselves", No: "Releasers cannot release files to themselves"},
+	{API: "releaserInGroupCanDownload", Yes: "Releasers can download files that they release to their own groups",
+		No: "Releasers cannot download files that they release to their own groups", Help: "Other members of the group are not affected"},
+}
+
+type policyFlag struct {
+	API, Yes, No, Help string
+	On                 bool
+}
+
+func (s *policySettings) flags() []policyFlag {
+	all := policyFlags
+	for i := range all {
+		all[i].On = s.On[i]
+	}
+	return all[:]
 }
 
 func (p *policyDoc) all() (*policySettings, error) {
@@ -34,6 +55,11 @@ func (p *policyDoc) all() (*policySettings, error) {
 	var known bool
 	if s.Lasts, known = readAge(p.get("expireAfter")); !known || s.Lasts.Any || !slices.Contains([]string{"review", "deny"}, s.Default) {
 		return nil, onlyYAML("default or expireAfter is missing or wrong")
+	}
+	for i, f := range policyFlags {
+		if s.On[i], err = p.flag(f.API); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -303,6 +329,7 @@ func groupBox(name, label string, groups []string) picker {
 
 // policyForm is the draft as settings. The draft itself is the document: every request puts what the form says into it.
 type policyForm struct {
+	Flags         []policyFlag
 	Scanners      []*scannerRow
 	First, Then   []*ruleRow // rules that reject are checked first
 	Default       string
@@ -383,6 +410,11 @@ func (v *visit) takeForm(d *policyDraft, in url.Values, do string) (*typed, erro
 		f, to := readAgeField(in, "lasts", "Releases last", false, time.Hour)
 		if t.lasts = f; f.Error == "" && to != now {
 			try("Releases last", doc.set(to.String(), "expireAfter"))
+		}
+	}
+	for _, f := range policyFlags {
+		if in.Has("flags") {
+			try("Release", doc.setFlag(f.API, in.Has(f.API)))
 		}
 	}
 	try(t.press(doc, do, in["scanner"]))
@@ -607,7 +639,7 @@ func (v *visit) policyForm(d *policyDraft, t *typed) (*policyForm, error) {
 	if d.Effect != nil {
 		known, blind = d.Effect.Scanners, d.Effect.NoMalware
 	}
-	f := &policyForm{Default: s.Default, Lasts: t.lasts, AddFocus: t.add, Manages: v.me.can("components:manage")}
+	f := &policyForm{Default: s.Default, Flags: s.flags(), Lasts: t.lasts, AddFocus: t.add, Manages: v.me.can("components:manage")}
 	if f.Lasts == nil || f.Lasts.Error == "" {
 		f.Lasts = s.Lasts.field("lasts", "Releases last", false)
 	}
@@ -977,6 +1009,11 @@ func (s *policySettings) compare(to *policySettings, unfinished ...int) []string
 	}
 	differs(others, outcomes[s.Default], outcomes[to.Default])
 	differs("Releases last", s.Lasts.words(), to.Lasts.words())
+	for i, f := range policyFlags {
+		if s.On[i] != to.On[i] {
+			add(map[bool]string{true: f.Yes, false: f.No}[to.On[i]])
+		}
+	}
 	return all
 }
 

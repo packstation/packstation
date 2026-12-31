@@ -165,7 +165,7 @@ func TestShowPolicyAsSettings(t *testing.T) {
 		"passwords No worker scans with it. Files wait until one does. Add a worker A releaser decides: suspicious, not fully scanned, unsupported format",
 		"Checked first Counts if one of the recipients is in the rule. Releasers cannot overrule it A directory group counts only by its name or as a member of a Packstation group: another group with the same people is not rejected. Packstation groups also count for each other if they share a member. Single users are not checked for their groups never-external For /external Reject no-contractors From /contractors for anyone Reject Then the first match",
 		"builds From /build for /qa Release automatically Clean files only, without a releaser lab-results For /research or the uploader A releaser decides All other files A releaser decides",
-		"Releases last 1 day Unless the releaser chooses another day Show as YAML")
+		"Releases last 1 day Unless the releaser chooses another day Releasers cannot release files to themselves Releasers cannot download files that they release to their own groups Other members of the group are not affected Show as YAML")
 	for value, times := range map[string]int{"deny": 2, "release": 1, "review": 2} { // text leaves them out
 		if got := strings.Count(page.Body.String(), `<code class="value api">`+value+`</code>`); got != times {
 			t.Errorf("%s stands %d times on the page, want %d", value, got, times)
@@ -240,6 +240,49 @@ func TestPolicyFormChangesOnlyItsLines(t *testing.T) {
 		}
 		has(t, name, text(w), "Changes "+tt.says)
 		hasNot(t, name, text(w), "Nothing has changed yet")
+	}
+}
+
+func TestFlagsInTheForm(t *testing.T) {
+	const (
+		self, group = "releaseToSelf", "releaserInGroupCanDownload"
+		canSelf     = "Releasers can release files to themselves"
+		canGroup    = "Releasers can download files that they release to their own groups"
+	)
+	h, _, _ := aForm(t, fullAdmin, threeScanners)
+	page := ask(h, "GET", editForm)
+	if in := filled(t, page, ""); in.Has(self) || in.Has(group) {
+		t.Errorf("ticked: %v", in)
+	}
+	page = send(h, editForm, filled(t, page, "show", "default", "deny")) // without them, they stay out of the document
+	if got, want := drafted(t, page), strings.Replace(threeScanners, "default: review", "default: deny", 1); got != want {
+		t.Errorf("another field: %s", got)
+	}
+	page = send(h, editForm, filled(t, ask(h, "GET", editForm), "show", group, "true"))
+	if got := drafted(t, page); got != threeScanners+group+": true\n" {
+		t.Errorf("one: %s", got)
+	}
+	has(t, "one", text(page), "Changes "+canGroup+" Preview")
+	page = send(h, editForm, filled(t, page, "show", self, "true"))
+	has(t, "both", text(page), "Changes "+canSelf+" "+canGroup+" Preview")
+
+	both := threeScanners + self + ": true # for the lab\n" + group + ": true\n"
+	h, _, _ = aForm(t, fullAdmin, both)
+	has(t, "view", text(ask(h, "GET", "/policy")), "another day "+canSelf+" "+canGroup+" Show as YAML")
+	page = ask(h, "GET", editForm)
+	if in := filled(t, page, ""); !in.Has(self) || !in.Has(group) {
+		t.Errorf("not ticked: %v", in)
+	}
+	page = send(h, editForm, filled(t, page, "show", self, ""))
+	if got, want := drafted(t, page), strings.Replace(both, "true #", "false #", 1); got != want {
+		t.Errorf("off: %s", got)
+	}
+	has(t, "off", text(page), "Changes Releasers cannot release files to themselves Preview")
+
+	// The page with the YAML has no such fields. That does not turn them off.
+	page = send(h, editForm, filled(t, ask(h, "GET", editForm), "yaml"))
+	if got := drafted(t, send(h, editForm, filled(t, page, "fields"))); got != both {
+		t.Errorf("after the YAML: %s", got)
 	}
 }
 

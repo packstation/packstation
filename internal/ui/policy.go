@@ -171,7 +171,7 @@ func (u *ui) showPolicy(v *visit) error {
 	}
 	_, s, err := settingsOf(p.Document)
 	if p.Only = err != nil; !p.Only && v.r.URL.Query().Get("as") != "yaml" {
-		p.Form = &policyForm{Default: s.Default, Scanners: v.scannerRows(s, nil, p.Scanners, p.NoMalware, false)}
+		p.Form = &policyForm{Default: s.Default, Flags: s.flags(), Scanners: v.scannerRows(s, nil, p.Scanners, p.NoMalware, false)}
 		p.Form.First, p.Form.Then = ruleRows(s.Rules)
 	}
 	return v.show(http.StatusOK, "policy", "Policy", p)
