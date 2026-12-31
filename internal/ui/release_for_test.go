@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,7 @@ func TestReleaseForWhom(t *testing.T) {
 		"removed, found again":      {[]string{bo, `{"id":"usr_1","title":"Ada","kind":"Uploader","uploader":true}`}, "", noGrants, `{"groups":[],"uploader":true,"users":["usr_3"]}`},
 		"removed, typed again":      {[]string{bo}, "ada", found, `{"groups":[],"uploader":true,"users":["usr_3"]}`},
 		"typed, not in the search":  {nil, "Ada", noGrants, `{"groups":[],"uploader":true,"users":[]}`},
+		"typed, the address":        {nil, "Ada@Example.org", noGrants, `{"groups":[],"uploader":true,"users":[]}`},
 		"typed, the ID":             {nil, "usr_1", noGrants, `{"groups":[],"uploader":true,"users":[]}`},
 		"kept and typed":            {[]string{theUploader}, "Ada", found, `{"groups":[],"uploader":true,"users":[]}`},
 		"only the uploader":         {[]string{theUploader}, "", noGrants, `{"groups":[],"uploader":true,"users":[]}`},
@@ -35,6 +37,7 @@ func TestReleaseForWhom(t *testing.T) {
 		"typed, another of the name, the uploader not in the search": {nil, "Ada", grants(`{"id":"usr_7","name":"Ada","source":"https://b"}`), ""},
 	} {
 		answers := releaseAnswers()
+		answers[oneFile] = judged("evl_1", "default", "policy-17", `,"uploader":{"id":"usr_1","name":"Ada","email":"ada@example.org","source":"https://sso"}`)
 		answers[findGroups], answers[findUsers] = noGrants, c.users
 		h, f, _ := newUI(t, answers)
 		in := aRelease(map[string]string{"audience": c.typed})
@@ -126,24 +129,33 @@ func TestFindUploader(t *testing.T) {
 	if w := ask(h, "GET", "/access/find?in=readers&file=sub_1&q="); w.Code != http.StatusNotFound {
 		t.Errorf("a file that this person must not see: status %d", w.Code)
 	}
-	ask(h, "GET", "/access/find?"+url.Values{"in": {"readers"}, "file": {"../users/usr_1"}, "q": {""}}.Encode()) // must not reach another address, the fake API would fail
+	for id, want := range map[string]string{"sub_1?x=1": "/api/v1/submissions/sub_1%3Fx=1", "../users/usr_1": "/api/v1/submissions/..%2Fusers%2Fusr_1"} {
+		h, f, _ := newUI(t, releaseAnswers())
+		ask(h, "GET", "/access/find?"+url.Values{"in": {"readers"}, "file": {id}, "q": {""}}.Encode())
+		if !slices.ContainsFunc(f.got, func(r *http.Request) bool { return r.URL.RequestURI() == want }) {
+			t.Errorf("%s: the API was not asked for %s", id, want)
+		}
+	}
 }
 
 // Whoever may release their own upload is called as on Upload.
 func TestReleaseForMe(t *testing.T) {
 	answers := releaseAnswers()
 	answers["GET /api/v1/me"] = `200 {"id":"usr_1","name":"Ada","username":"ada.l","source":"https://sso","groups":[],"permissions":["submissions:read","submissions:release","submissions:release-own"],"limits":[]}`
-	answers[oneFile] = "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", evaluated("evl_1", "default", "policy-17")+askedFor+`,"own_upload":true,"own_upload_reason":"account","release_to_self":true`)
+	answers[oneFile] = "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", evaluated("evl_1", "default", "policy-17")+askedFor+`,"uploader":{"id":"usr_1","name":"Ada","username":"ada.l","email":"ada@example.org","source":"https://sso"},"own_upload":true,"own_upload_reason":"account","release_to_self":true`)
 	answers[findGroups], answers[findUsers] = noGrants, noGrants
-	h, f, _ := newUI(t, answers)
+	h, _, _ := newUI(t, answers)
 	has(t, "form", ask(h, "GET", "/files/sub_1?release").Body.String(), `<li data-title="Me" data-full="Me" data-uploader><div>Me<small>Uploader</small></div>`)
 	has(t, "list", ask(h, "GET", "/access/find?in=readers&file=sub_1&q=ada").Body.String(), `data-called="Ada" data-signs="ada.l"`, `data-title="Me" data-full="Me" data-uploader>`)
-	in := aRelease(map[string]string{"audience": "Ada", "reason": "x"})
-	in["audience_chosen"] = nil
-	if w := send(h, "/files/sub_1/release", in); w.Code != http.StatusSeeOther {
-		t.Fatalf("%d: %s", w.Code, text(w))
-	}
-	if got, _ := json.Marshal(sent(t, f, releaseIt)["audience"]); string(got) != `{"groups":[],"uploader":true,"users":[]}` {
-		t.Errorf("sent %s", got)
+	for _, typed := range []string{"Ada", "ada.l", "me", "usr_1", "ADA@example.org"} {
+		h, f, _ := newUI(t, answers)
+		w := send(h, "/files/sub_1/release", aRelease(map[string]string{"audience": typed, "audience_chosen": "", "reason": "x"}))
+		if w.Code != http.StatusSeeOther {
+			t.Errorf("%s: %d: %s", typed, w.Code, text(w))
+			continue
+		}
+		if got, _ := json.Marshal(sent(t, f, releaseIt)["audience"]); string(got) != `{"groups":[],"uploader":true,"users":[]}` {
+			t.Errorf("%s: sent %s", typed, got)
+		}
 	}
 }

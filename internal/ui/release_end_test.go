@@ -67,6 +67,7 @@ func TestReleaseEndForm(t *testing.T) {
 		"over midnight":       {"2026-12-27", "2026-12-27", today, today, "filled", false},
 		"another day":         {"2026-12-30", today, "2026-12-30", today, "day", true},
 		"chosen, now default": {today, "2026-12-27", today, "2026-12-27", "day", false},
+		"after all years":     {"9999-12-31", today, "9999-12-31", today, "day", false},
 		"not a day":           {"soon", today, "soon", today, "day", false},
 		"passed":              {"2026-12-26", today, "2026-12-26", today, "day", false},
 	} {
@@ -79,6 +80,15 @@ func TestReleaseEndForm(t *testing.T) {
 		if got := strings.Contains(w.Body.String(), longer); got != c.longer {
 			t.Errorf("%s: warns that it is longer: %v", name, got)
 		}
+	}
+
+	// The form comes back without knowing the default any more. A day that was filled in goes, a chosen one stays.
+	for until, want := range map[string]string{today: "", "2026-12-30": "2026-12-30"} {
+		answers := lasts("5400")
+		answers[oneFile] = strings.Replace(answers[oneFile], `,"default_expires_after":5400`, "", 1)
+		h, _, _ := newUI(t, answers)
+		page := send(h, "/files/sub_1/release", aRelease(map[string]string{"audience_chosen": "", "until": until, "filled": today})).Body.String()
+		has(t, "default is gone", page, field+want+`"`, `data-ends="day"`)
 	}
 
 	// Nobody says how long it would last: nothing is filled in.

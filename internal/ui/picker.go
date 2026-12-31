@@ -405,7 +405,7 @@ func (f file) uploaderEntry(m *me) *entry {
 	e := f.Uploader.entry()
 	e.Email, e.Kind, e.Uploader = visible(f.Uploader.Email), "Uploader", true
 	if e.ID == m.ID {
-		e = entry{ID: e.ID, Title: "Me", Called: e.Title, Login: m.Username, Kind: e.Kind, Uploader: true} // as on Upload
+		e = entry{ID: e.ID, Title: "Me", Called: e.Title, Login: m.Username, Email: e.Email, Kind: e.Kind, Uploader: true} // as on Upload
 	}
 	return &e
 }

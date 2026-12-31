@@ -310,7 +310,9 @@ func (u *ui) lastDay(day string) (end *time.Time, mistake string) {
 	if err != nil {
 		return nil, "Enter a day such as 2026-12-31"
 	}
-	t = t.AddDate(0, 0, 1) // the last day counts as a whole
+	if t = t.AddDate(0, 0, 1); t.Year() > 9999 { // the last day counts as a whole, and the API reads four digits
+		return nil, "Enter a day such as 2026-12-31"
+	}
 	if !t.After(u.Now()) {
 		return nil, "This day has passed"
 	}
