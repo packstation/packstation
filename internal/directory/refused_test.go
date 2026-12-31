@@ -68,6 +68,14 @@ func acceptsOnly(s *server, want string) {
 	})
 }
 
+// inADay reports whether the error says that the password is tried again in about 24 hours.
+func inADay(err error) bool {
+	_, at, _ := strings.Cut(err.Error(), "tried again at ")
+	at, _, _ = strings.Cut(at, " or ")
+	next, parseErr := time.Parse("2006-01-02 15:04 UTC", at)
+	return parseErr == nil && (time.Until(next)-24*time.Hour).Abs() < 5*time.Minute
+}
+
 func TestARestartWithARefusedPassword(t *testing.T) {
 	for _, n := range []int{1, 3} {
 		t.Run(fmt.Sprint(n, " servers"), func(t *testing.T) {
@@ -83,7 +91,7 @@ func TestARestartWithARefusedPassword(t *testing.T) {
 				for range 5 {
 					wait.Go(func() {
 						_, err := d.Find(t.Context(), "jane")
-						if !errors.Is(err, directory.ErrSearchAccount) || !strings.Contains(err.Error(), "tried again at "+time.Now().UTC().Format("2006-")) || strings.Contains(err.Error(), "old password") {
+						if !errors.Is(err, directory.ErrSearchAccount) || !inADay(err) || strings.Contains(err.Error(), "old password") {
 							t.Errorf("start %d: %v", i, err)
 						}
 					})
