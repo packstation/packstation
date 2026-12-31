@@ -43,7 +43,7 @@ func TestReleaseEndForm(t *testing.T) {
 	h, _, _ := newUI(t, lasts("5400"))
 	page := ask(h, "GET", "/files/sub_1?release").Body.String()
 	has(t, "start", page, field+today+`"`, filled+today+`"`, `data-ends="filled"`)
-	has(t, "start", page, `min="`+today+`"`, `data-lasts="90 minutes"`)
+	has(t, "start", page, `min="`+today+`"`, `data-lasts="for 90 minutes"`)
 	hasNot(t, "start", page, late, longer, "Last day, optional")
 	// Over midnight in this time zone, not in UTC.
 	h, _, _ = newUI(t, lasts("39600"))
@@ -89,7 +89,7 @@ func TestReleaseEndForm(t *testing.T) {
 		answers[oneFile] = strings.Replace(answers[oneFile], `,"default_expires_after":5400`, "", 1)
 		h, _, _ := newUI(t, answers)
 		page := send(h, "/files/sub_1/release", aRelease(map[string]string{"audience_chosen": "", "until": until, "filled": today})).Body.String()
-		has(t, "default is gone", page, field+want+`"`, `data-ends="day"`)
+		has(t, "default is gone", page, field+want+`"`, filled+`"`, `data-ends="day"`)
 	}
 
 	// Nobody says how long it would last: nothing is filled in.

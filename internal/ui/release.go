@@ -22,6 +22,10 @@ type releaseForm struct {
 	Filled      string // the day that the form has filled in
 	FilledFrom  string // where this day comes from
 	FilledLate  bool   // see TooLate, for this day
+	ByUploader  bool   // it is the day that the uploader has asked for
+	FilledUntil string // and the exact time
+	Over        string // what to say if that end is over, so that somebody has to choose another day
+	Asks        string // what the uploader has asked for, if it was not filled in
 	Default     string // how long a release lasts by the policy
 	DefaultDay  string // on which it would end
 	Limit       string // how long a release can last at most, if the policy says it
@@ -61,31 +65,80 @@ func (f *releaseForm) TooLate() bool {
 	return f.UntilError == "" && f.Until >= f.Late
 }
 
-// within sets the last day that can be chosen. It ends as a whole within this time. The day that is filled in is always possible,
-// because that release ends after the exact time of the policy.
-func (f *releaseForm) within(now time.Time, lasts time.Duration) {
-	f.Limit = period(lasts)
-	last := now.Add(lasts).AddDate(0, 0, -1).Format(time.DateOnly)
-	f.OnlyFilled = last < now.Format(time.DateOnly)
-	f.Last = max(last, f.DefaultDay)
-}
-
 // Longer reports whether somebody has chosen a later day than the one of the policy.
 func (f *releaseForm) Longer() bool {
 	return f.Default != "" && !f.Untouched() && f.UntilError == "" && f.Until > f.DefaultDay
 }
 
-// Untouched reports whether nobody has chosen another day than the one that was filled in. Then the release ends after the exact
-// time of the policy, which is earlier than the end of that day.
+// Untouched reports whether nobody has chosen another day than the one that was filled in. Then the release ends at the exact time of
+// the policy or of the uploader, which can be earlier than the end of that day.
 func (f *releaseForm) Untouched() bool { return f.Until == "" || f.Until == f.Filled }
 
-// fill sets the day on which the release ends if nobody chooses another one, and says where it comes from. A day that somebody has chosen stays, together with
-// the one that was filled in then: the default can have become the same day since.
+// fill sets the day on which the release ends if nobody chooses another one, and says where it comes from. A day that somebody has
+// chosen stays. If the default has become the same day since, the form still knows that it was chosen.
 func (f *releaseForm) fill(day, from string, late bool) {
 	f.FilledFrom, f.FilledLate = from, late
-	if f.Untouched() {
+	switch {
+	case f.Untouched():
 		f.Until, f.Filled = day, day
+	case f.Until != day:
+		f.Filled = day
 	}
+}
+
+const overDay = "This day is over. Choose another one"
+
+// Correct says what is wrong with the last day, also before the form was sent.
+func (f *releaseForm) Correct() string {
+	if f.UntilError == "" && f.Untouched() {
+		return f.Over
+	}
+	return f.UntilError
+}
+
+// lastOf is the day at whose end, or during which, something stops.
+func (u *ui) lastOf(end time.Time) string {
+	return end.Add(-time.Nanosecond).In(u.Zone).Format(time.DateOnly)
+}
+
+// ends fills in the last day. What the uploader has asked for counts if it is earlier than the end by the policy. Only a person
+// makes a release longer than that.
+func (u *ui) ends(form *releaseForm, f file) {
+	now, asked := u.Now().In(u.Zone), f.AskedUntil
+	form.Over, form.ByUploader, form.Asks = "", false, ""
+	if f.Evaluation.EndsAfter <= 0 {
+		form.fill("", "", false) // a day that is not sent must not stand there
+		return
+	}
+	lasts := time.Duration(f.Evaluation.EndsAfter) * time.Second
+	form.Default, form.DefaultDay = period(lasts), now.Add(lasts).Format(time.DateOnly)
+	last := form.Last
+	if longest := f.Evaluation.LongestEnd; longest != nil {
+		limit := time.Duration(*longest) * time.Second
+		form.Limit, last = period(limit), now.Add(limit).AddDate(0, 0, -1).Format(time.DateOnly) // it ends as a whole within the limit
+	}
+	form.OnlyFilled = last < now.Format(time.DateOnly)
+	switch {
+	case asked != nil && !asked.After(now) && !form.OnlyFilled:
+		form.Over = overDay
+		if day := u.lastOf(*asked); day == now.Format(time.DateOnly) {
+			form.Over = "The uploader asked for " + asked.In(u.Zone).Format(clockFormat) + ", which is over. Choose another day"
+		}
+		form.fill(u.lastOf(*asked), "", false)
+	case asked != nil && asked.After(now) && asked.Before(now.Add(lasts)):
+		form.ByUploader, form.FilledUntil = true, u.until(*asked)
+		from := "Requested by the uploader"
+		if !u.wholeDay(*asked) { // the field only shows the day
+			from += ", until " + asked.In(u.Zone).Format(clockFormat)
+		}
+		form.fill(u.lastOf(*asked), from, !asked.Before(now.Add(u.KeepFinished)))
+	default:
+		if asked != nil && !asked.Equal(now.Add(lasts)) {
+			form.Asks = u.until(*asked)
+		}
+		form.fill(form.DefaultDay, form.Default+" after the release, from the policy", lasts >= u.KeepFinished)
+	}
+	form.Last = max(last, form.Filled) // the day that is filled in is always possible, because its exact time is sent
 }
 
 func (u *ui) newReleaseForm(v *visit) *releaseForm {
@@ -371,9 +424,18 @@ func (u *ui) releaseFile(v *visit) error {
 	if len(f.People.Chosen) == 0 && f.People.Error == "" {
 		f.People.Error = "Name a person or group"
 	}
+	shown := in.Get("filled_from")
+	u.ends(f, now)
 	var end *time.Time
-	if !f.Untouched() {
+	switch {
+	case !f.Untouched():
 		end, f.UntilError = u.lastDay(f.Until)
+	case f.Over != "":
+		f.UntilError = f.Over
+	case shown == "uploader" && !f.ByUploader:
+		f.UntilError = overDay
+	case shown == "uploader" && f.ByUploader:
+		end = now.AskedUntil
 	}
 	if f.NeedsReason && f.Reason == "" {
 		f.ReasonError = "Enter a reason"
@@ -512,6 +574,10 @@ func (f *releaseForm) invalid(no *refusal) {
 			}
 		case wrong.Field == "expires_at":
 			f.UntilError = wrong.Message
+			if last, err := time.Parse(time.DateOnly, f.Last); err == nil && f.Limit != "" && f.Until > f.Last {
+				// A day counts as a whole, so the day in 7 days is not within 7 days.
+				f.UntilError = "The policy allows at most " + f.Limit + ", so the latest day is " + last.Format(dayFormat)
+			}
 		case wrong.Field == "reason":
 			f.NeedsReason, f.ReasonError = true, wrong.Message
 		default:

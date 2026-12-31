@@ -264,18 +264,23 @@ func fours(s string) []string {
 	return all
 }
 
-const dayFormat = "2 Jan 2006"
+const dayFormat, clockFormat = "2 Jan 2006", "15:04 MST"
 
 func (u *ui) day(t time.Time) string { return t.In(u.Zone).Format(dayFormat) }
 
 // until writes when something ends. A day counts as a whole, so the end of 31 December is midnight on 1 January.
 func (u *ui) until(t time.Time) string {
 	t = t.In(u.Zone)
-	before := t.Add(-time.Nanosecond)
-	if y, m, d := t.Date(); t.Equal(time.Date(y, m, d, 0, 0, 0, 0, u.Zone)) {
-		return before.Format(dayFormat)
+	if u.wholeDay(t) {
+		return t.Add(-time.Nanosecond).Format(dayFormat)
 	}
-	return t.Format(dayFormat + ", 15:04 MST")
+	return t.Format(dayFormat + ", " + clockFormat)
+}
+
+// wholeDay reports whether t is the end of a day.
+func (u *ui) wholeDay(t time.Time) bool {
+	y, m, d := t.In(u.Zone).Date()
+	return t.Equal(time.Date(y, m, d, 0, 0, 0, 0, u.Zone))
 }
 
 // visit is one request for a page.

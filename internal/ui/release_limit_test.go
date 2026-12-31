@@ -50,5 +50,10 @@ func TestReleaseLimit(t *testing.T) {
 		t.Errorf("status %d", w.Code)
 	}
 	has(t, "too late", w.Body.String(), `value="2027-01-27"`, `max="2027-01-26"`, `aria-invalid="true"`, `id="until-error"`)
-	has(t, "too late", text(w), "Not released The policy allows at most 30 days")
+	has(t, "too late", text(w), "Not released The policy allows at most 30 days, so the latest day is 26 Jan 2027")
+
+	// The day fits by now, or it is about something else: then only the server knows why.
+	w = send(h, "/files/sub_1/release", aRelease(map[string]string{"until": "2027-01-26", "filled": "2026-12-28"}))
+	has(t, "in time", text(w), "Not released The policy allows at most 30 days.")
+	hasNot(t, "in time", text(w), "latest day")
 }

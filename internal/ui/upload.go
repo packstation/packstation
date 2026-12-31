@@ -6,16 +6,19 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // uploadForm creates a submission. The file is sent afterwards, by the script of the page.
 type uploadForm struct {
-	Name      string // of the file
-	FileError string
-	For       picker // "Me" is the entry that is no group
-	Asked     *askedForm
-	Max       string
-	Taken     *taken
+	Name                          string // of the file
+	FileError                     string
+	For                           picker // "Me" is the entry that is no group
+	Until                         string // the last day for which somebody needs it, empty if they did not say
+	UntilError, First, Last, Zone string
+	Asked                         *askedForm
+	Max                           string
+	Taken                         *taken
 }
 
 // taken says that a user has as many open submissions as possible.
@@ -23,7 +26,7 @@ type taken struct{ Used, Max int64 }
 
 func (f *uploadForm) Mistakes() []Mistake {
 	var all []Mistake
-	for _, m := range []Mistake{{"file", f.FileError}, {f.For.Name, f.For.Error}} {
+	for _, m := range []Mistake{{"file", f.FileError}, {f.For.Name, f.For.Error}, {"until", f.UntilError}} {
 		if m.Text != "" {
 			all = append(all, m)
 		}
@@ -33,7 +36,8 @@ func (f *uploadForm) Mistakes() []Mistake {
 
 func (u *ui) newUploadForm(v *visit) (*uploadForm, error) {
 	asked, err := v.asked(parcelForm)
-	return &uploadForm{Asked: asked, Max: round(u.MaxBytes), For: picker{Name: "for", Label: "For", Finds: "audience", Hint: "Search for a person or group", Offers: true}}, err
+	today := u.Now().In(u.Zone)
+	return &uploadForm{First: today.Format(time.DateOnly), Last: today.AddDate(maxYears, 0, -1).Format(time.DateOnly), Zone: u.Zone.String(), Asked: asked, Max: round(u.MaxBytes), For: picker{Name: "for", Label: "For", Finds: "audience", Hint: "Search for a person or group", Offers: true}}, err
 }
 
 // round is the size without zeros at the end. Limits are round numbers.
@@ -49,24 +53,28 @@ func (u *ui) showUploadForm(v *visit) error {
 	if err != nil {
 		return err
 	}
-	if f.For.Chosen, err = v.audience(v.r.URL.Query().Get("from")); err != nil {
+	if err = v.asBefore(f, v.r.URL.Query().Get("from")); err != nil {
 		return err
 	}
 	return v.show(http.StatusOK, "upload-new", uploadTitle, f)
 }
 
-// audience is who the file with this ID was for, or only the person who asks.
-func (v *visit) audience(from string) ([]entry, error) {
+// asBefore fills in what was requested for the file with this ID. Without one, it is for the person who asks.
+func (v *visit) asBefore(f *uploadForm, from string) error {
 	mine := v.audienceOfMine()
+	f.For.Chosen = mine[:1]
 	if from == "" {
-		return mine[:1], nil
+		return nil
 	}
 	var old file
 	if err := v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(from), nil, &old); err != nil {
-		return nil, err
+		return err
+	}
+	if end := old.AskedUntil; end != nil && end.After(v.Now()) {
+		f.Until = v.lastOf(*end)
 	}
 	if old.Audience == nil {
-		return mine[:1], nil
+		return nil
 	}
 	var all []entry
 	if old.Audience.Uploader {
@@ -78,7 +86,8 @@ func (v *visit) audience(from string) ([]entry, error) {
 	for _, p := range old.Audience.Users { // the form checks them when it is sent
 		all = append(all, p.entry())
 	}
-	return all, nil
+	f.For.Chosen = all
+	return nil
 }
 
 func (u *ui) createFile(v *visit) error {
@@ -91,7 +100,9 @@ func (u *ui) createFile(v *visit) error {
 		return err
 	}
 	f.Asked.read(in)
-	f.Name = in.Get("filename")
+	f.Name, f.Until = in.Get("filename"), in.Get("until")
+	end, mistake := u.lastDay(f.Until)
+	f.UntilError = mistake
 	if err := v.readPicker(&f.For); err != nil {
 		return err
 	}
@@ -125,7 +136,7 @@ func (u *ui) createFile(v *visit) error {
 	var created file
 	err = v.call(http.MethodPost, "/api/v1/submissions", map[string]any{
 		"filename": f.Name, "requested_audience": map[string]any{"uploader": self, "users": users, "groups": groups},
-		"compliance": f.Asked.request(),
+		"requested_expires_at": end, "compliance": f.Asked.request(),
 	}, &created)
 	if err == nil {
 		return v.goTo(created.Address() + "/upload")
@@ -149,6 +160,8 @@ func (u *ui) createFile(v *visit) error {
 			f.FileError = "Rename the file. " + text
 		case strings.HasPrefix(name, "requested_audience"):
 			f.For.Error = text
+		case name == "requested_expires_at":
+			f.UntilError = text
 		}
 	}
 	if len(f.Mistakes()) == 0 {

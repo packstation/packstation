@@ -91,19 +91,23 @@ func TestCreateFile(t *testing.T) {
 		status       int
 		want         string // in the request if it worked, else on the page
 	}{
-		"for the uploader":    {file + "&for_chosen=" + meChosen, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]}}`},
-		"for a group":         {file + "&for_chosen=" + research, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false,"users":[]}}`},
-		"both, one twice":     {file + "&for_chosen=" + research + "&for_chosen=" + meChosen + "&for_chosen=" + research, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":true,"users":[]}}`},
-		"typed me":            {file + "&for=me", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]}}`},
-		"typed own name":      {file + "&for=Ada", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]}}`},
+		"for the uploader":    {file + "&for_chosen=" + meChosen, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]},"requested_expires_at":null}`},
+		"for a group":         {file + "&for_chosen=" + research, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false,"users":[]},"requested_expires_at":null}`},
+		"both, one twice":     {file + "&for_chosen=" + research + "&for_chosen=" + meChosen + "&for_chosen=" + research, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":true,"users":[]},"requested_expires_at":null}`},
+		"typed me":            {file + "&for=me", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]},"requested_expires_at":null}`},
+		"typed own name":      {file + "&for=Ada", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]},"requested_expires_at":null}`},
 		"another user":        {file + `&for_chosen={"id":"usr_9","title":"Me"}`, "", 422, `Not uploaded Not found: &#34;Me&#34;`},
-		"typed group":         {file + "&for=Research", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false,"users":[]}}`},
+		"typed group":         {file + "&for=Research", "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":["research"],"uploader":false,"users":[]},"requested_expires_at":null}`},
 		"nothing":             {"form_version=form-1", "", 422, "Not uploaded Choose a file Choose a person or a group"},
 		"too large":           {"form_version=form-1&filename=data.zip&size=3400000000&for_chosen=" + meChosen, "", 422, "3.40 GB is too large"},
 		"unknown group":       {file + "&for=nope", "", 422, `Not found: &#34;nope&#34;`},
 		"filename":            {file + "&for_chosen=" + meChosen, `422 {"code":"invalid","fields":[{"field":"filename","message":"No <b>."}]}`, 422, "Rename the file. No &lt;b&gt;."},
 		"group is gone":       {file + "&for_chosen=" + research, `422 {"code":"invalid","fields":[{"field":"requested_audience.groups[0]","message":"There is no such group."}]}`, 422, "There is no such group."},
 		"too many open files": {file + "&for_chosen=" + meChosen, `409 {"code":"limit_reached","limit":{"name":"open_submissions","max":20,"used":20}}`, 409, "Not uploaded, 20 of your 20 places are taken"},
+		"last day":            {file + "&until=2026-12-31&for_chosen=" + meChosen, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]},"requested_expires_at":"2027-01-01T00:00:00+01:00"}`},
+		"last day is over":    {file + "&until=2026-12-27&for_chosen=" + meChosen, "", 422, "Not uploaded This day has passed"},
+		"no day":              {file + "&until=soon&for_chosen=" + meChosen, "", 422, "Not uploaded Enter a day such as 2026-12-31"},
+		"above the limit":     {file + "&until=2027-12-31&for_chosen=" + meChosen, `422 {"code":"invalid","fields":[{"field":"requested_expires_at","message":"The policy allows at most 30 days."}]}`, 422, "Not uploaded The policy allows at most 30 days."},
 		"no permission":       {file + "&for_chosen=" + meChosen, "403 " + refused, 403, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
