@@ -45,10 +45,10 @@ func TestShowPolicy(t *testing.T) {
 		answer    string
 		want, not []string
 	}{
-		"idle":              {inForce(t, "policy-17", first17+"# \u202e", byElif, idle), []string{"Policy Edit policy-17, saved by Elif on 27 Dec 2026, 09:30 CET suspicious: deny default: review # [U&#43;202E] Policy does not look"}, []string{"Waiting files"}},
+		"idle":              {inForce(t, "policy-17", first17+"# \u202e", byElif, idle), []string{"Policy Edit policy-17, saved by Elif on 27 Dec 2026, 09:30 CET suspicious: deny default: review # [U&#43;202E] The policy ignores"}, []string{"Waiting files"}},
 		"from installation": {inForce(t, "policy-1", first17, "null", idle), []string{"policy-1, from the installation"}, []string{"saved"}},
 		"after a restore":   {inForce(t, "policy-2001", first17, "null", idle), []string{"policy-2001, saved on 27 Dec 2026, 09:30"}, []string{"installation"}},
-		"at work":           {inForce(t, "policy-18", first17, byElif, `,"files_to_evaluate":1240,"files_to_scan":86`), []string{"Waiting files Still to check with policy-18 Cannot be released before that 1240 Wait for a new scan After all new uploads 86"}, nil},
+		"at work":           {inForce(t, "policy-18", first17, byElif, `,"files_to_evaluate":1240,"files_to_scan":86`), []string{"Waiting files Still to check with policy-18 Cannot be released until then 1240 Wait for a new scan New uploads are scanned first 86"}, nil},
 		"scans only":        {inForce(t, "policy-18", first17, byElif, `,"files_to_evaluate":0,"files_to_scan":86`), []string{"Waiting files Wait for a new scan"}, []string{"Still to check"}},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: tt.answer})

@@ -135,7 +135,7 @@ func TestEditCustomRole(t *testing.T) {
 
 	// Somebody else has changed the role.
 	w = save(night("version", "2", "name", "Late shift", "revoke", "g-2"))
-	if has(t, "outdated", text(w), "Not saved, Night shift was changed by Jane Miller (Local) The question before saving shows the difference to the new version"); api.changes() != "" || w.Code != 409 {
+	if has(t, "outdated", text(w), "Not saved, Night shift was changed by Jane Miller (Local) You can compare the versions before you save"); api.changes() != "" || w.Code != 409 {
 		t.Errorf("outdated: %d %s", w.Code, api.changes())
 	}
 	has(t, "outdated", w.Body.String(), `value="Late shift"`, `name="version" value="3"`)
@@ -296,7 +296,7 @@ func TestMergeRole(t *testing.T) {
 			"Late", "Rejects files", reject + ",audit:read", "", "immediately Permissions added Read the audit events Save"},
 		// These values come from the browser. Whatever they are, the question says all that Save changes.
 		"no values": {nil, []string{"can", reject + ",audit:read"}, `"name":"Late","description":"Other","permissions":["submissions:read","submissions:reject","submissions:retry"]`,
-			"Night shift", "Rejects files", reject + ",audit:read", "The question before saving shows the difference to the new version", "New name Night shift New description Rejects files Permissions added Read the audit events Permissions removed Scan again Save"},
+			"Night shift", "Rejects files", reject + ",audit:read", "You can compare the versions before you save", "New name Night shift New description Rejects files Permissions added Read the audit events Permissions removed Scan again Save"},
 		"wrong values": {was("Wrong", "Wrong", "audit:read,policy:manage"), []string{"can", reject + ",audit:read"}, `"name":"Late","description":"Other","permissions":["submissions:read","policy:manage"]`,
 			"Night shift", "Rejects files", reject, "", "New name Night shift New description Rejects files Permissions added Reject files Permissions removed Change the policy Save"},
 		"wrong values, as typed": {was("Mine", "", "audit:read"), []string{"name", "Mine", "can", "submissions:read,audit:read"}, `"name":"Late","description":"Other","permissions":["submissions:read","submissions:reject"]`,

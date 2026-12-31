@@ -207,7 +207,7 @@ func TestReleaseNeedsAReason(t *testing.T) {
 	answers := releaseAnswers()
 	answers[theApproval] = `200 {"version":"approval-2","reason_required":true,"fields":[]}`
 	h, f, _ := newUI(t, answers)
-	has(t, "form", ask(h, "GET", "/files/sub_1?release").Body.String(), `<textarea class="input" id="reason"`, `aria-describedby="reason-help"`, `id="reason-help">Releasers and auditors can read this<`)
+	has(t, "form", ask(h, "GET", "/files/sub_1?release").Body.String(), `<textarea class="input" id="reason"`, `aria-describedby="reason-help"`, `id="reason-help">Visible to releasers and auditors<`)
 
 	w := send(h, "/files/sub_1/release", aRelease(nil))
 	if w.Code != http.StatusUnprocessableEntity || sent(t, f, releaseIt) != nil {
@@ -399,7 +399,7 @@ func TestReleaseTooLate(t *testing.T) {
 func TestRejectFile(t *testing.T) {
 	answers := releaseAnswers()
 	h, f, _ := newUI(t, answers)
-	has(t, "question", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file? a.bin This cannot be undone Reason The uploader reads this Reject Keep")
+	has(t, "question", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file? a.bin This cannot be undone Reason Visible to the uploader Reject Keep")
 
 	w := send(h, "/files/sub_1/reject", url.Values{"reason": {" "}})
 	if w.Code != http.StatusUnprocessableEntity || sent(t, f, rejectIt) != nil {

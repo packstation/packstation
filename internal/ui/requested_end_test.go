@@ -10,7 +10,7 @@ import (
 
 // The uploader has asked for a last day. It is 28 December, 13:00 in Berlin, and a release lasts 3 days by the policy.
 func TestRequestedEnd(t *testing.T) {
-	const field, over = `name="until" type="date" value="`, "This day is over. Choose another one"
+	const field, over = `name="until" type="date" value="`, "This day has passed. Choose another day"
 	const byPolicy, byUploader = "3 days after the release, from the policy", "Requested by the uploader"
 	const today = "This time is over. Choose a day"
 	asked := func(end, limit string) map[string]string {

@@ -324,7 +324,7 @@ func (r role) version() string {
 // outdated says that somebody else has changed the role. The next question then compares with the new version.
 func (d *roleDraft) outdated(merged bool) {
 	d.Outdated, d.Form.Version = true, d.version()
-	d.Failed, d.Why = "Not saved, "+d.Name+" has changed", "The question before saving shows the difference to the new version"
+	d.Failed, d.Why = "Not saved, "+d.Name+" has changed", "You can compare the versions before you save"
 	if merged {
 		if d.Why = "Your changes are kept"; d.Form.Back {
 			d.Why = "Your other changes are kept"

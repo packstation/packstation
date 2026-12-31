@@ -21,8 +21,8 @@ type formOf struct {
 }
 
 var (
-	parcelForm   = &formOf{Title: "Parcel Form", Path: "/compliance", api: "/api/v1/compliance-form", version: "form-", Note: "Policy does not look at the answers, also when it releases a file on its own."}
-	approvalForm = &formOf{Title: "Approval Form", Path: "/approval", api: "/api/v1/approval-form", version: "approval-", Note: "Automatic releases ask nobody", Reason: true}
+	parcelForm   = &formOf{Title: "Parcel Form", Path: "/compliance", api: "/api/v1/compliance-form", version: "form-", Note: "The policy ignores the answers, also for automatic releases."}
+	approvalForm = &formOf{Title: "Approval Form", Path: "/approval", api: "/api/v1/approval-form", version: "approval-", Note: "Automatic releases skip this form", Reason: true}
 )
 
 // askedForm has the questions that an uploader answers about a file, or a releaser about a release.

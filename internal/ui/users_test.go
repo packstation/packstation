@@ -147,7 +147,7 @@ func TestShowUser(t *testing.T) {
 		return text(w), w.Body.String()
 	}
 	says, body := page(`,"email":"j@example.org"`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Add to Group Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same email address Ada No account can release what another one uploads Groups Team Last used 28 Dec 2026, 11:05 Show in Audit")
+	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Add to Group Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same email address Ada These accounts cannot release each other's files Groups Team Last used 28 Dec 2026, 11:05 Show in Audit")
 	has(t, "user", body, `href="/access/users/usr_7?revoke=g-2" aria-label="Revoke Auditor from Jane"`, `href="/access/roles/auditor?entry=g-2#g-2">Auditor</a>`, `href="/access/new?user=usr_7"`, `href="/access/users/u-1"`, `href="/access/groups/grp_1">Team</a>`, `actor_id=usr_7`)
 	hasNot(t, "a role through a group", body, "revoke=g-1")
 	hasNot(t, "user", body, "<dialog", "notice")
@@ -159,10 +159,10 @@ func TestShowUser(t *testing.T) {
 	says, _ = page("", bothWays, "?code")
 	has(t, "new code", says, "New setup code? The password and the authenticator app stop working at once, and all sessions end")
 	says, _ = page("", bothWays, "?block")
-	has(t, "block", says, "Block Jane[U&#43;202E] (jane) Local ? All sessions end at once Same email address Not blocked by this: Ada Block Back")
+	has(t, "block", says, "Block Jane[U&#43;202E] (jane) Local ? All sessions end at once Same email address This does not block Ada Block Back")
 	more = "true"
 	says, _ = page("", bothWays, "?block")
-	has(t, "block one of many", says, "Same email address Not blocked by this: Ada and more Block Back", "Same email address Ada and more No account")
+	has(t, "block one of many", says, "Same email address This does not block Ada and more Block Back", "Same email address Ada and more These accounts")
 	_, body = page("", noLocal, "?code")
 	hasNot(t, "turned off", body, "<dialog", "New setup code")
 	has(t, "turned off", body, "?block")
@@ -368,10 +368,10 @@ func TestFailedSignIns(t *testing.T) {
 	has(t, "done", page(user(0, today, "possible", "false"), "?done"), "Failed sign-ins reset Roles")
 	hasNot(t, "failed again", page(user(3, today, "impossible", "false"), "?done"), "Failed sign-ins reset")
 	hasNot(t, "blocked", page(user(3, today, "impossible", "true"), "?reset"), "failed sign-in", "Reset")
-	has(t, "question", page(user(3, today, "impossible", "false"), "?reset"), "Reset the failed sign-ins of Rolf? Rolf can sign in again. Where they tried too often, they may have to wait up to 15 minutes. More failed sign-ins can lock the account in the directory. Reset Back")
+	has(t, "question", page(user(3, today, "impossible", "false"), "?reset"), "Reset the failed sign-ins of Rolf? Rolf can sign in again. After too many attempts from the same network, they may have to wait up to 15 minutes. More failed sign-ins can lock the account in the directory. Reset Back")
 
 	from = strings.Replace(from, `"threshold":5`, `"threshold":0`, 1)
-	has(t, "never locks", page(user(3, today, "impossible", "false"), "?reset"), "Rolf can sign in again. Where they tried too often, they may have to wait up to 15 minutes. Reset Back")
+	has(t, "never locks", page(user(3, today, "impossible", "false"), "?reset"), "Rolf can sign in again. After too many attempts from the same network, they may have to wait up to 15 minutes. Reset Back")
 
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, reset: `200 {}`})
 	if w := send(h, path+"/reset", url.Values{}); w.Header().Get("Location") != path+"?done" || f.changes() != reset {

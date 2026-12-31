@@ -215,7 +215,7 @@ func (f *accountForm) Mistakes() []Mistake {
 func newAccountForm(roles []role) *accountForm {
 	return &accountForm{firstRole: firstRole{Roles: roles}, Responsible: picker{
 		Name: "responsible", Label: "Responsible", Finds: "people", Offers: true,
-		Help: "Users or groups. They cannot release what this account uploads, as with their own uploads.",
+		Help: "Users or groups. They cannot release files that this account uploads.",
 	}}
 }
 
@@ -230,7 +230,7 @@ func (u *ui) showAccountForm(v *visit) error {
 func changeAccountForm(a *account) *accountForm {
 	f := newAccountForm(nil)
 	f.Of, f.Name, f.Description = a, a.Name, a.Description
-	f.Responsible.Help = "Users or groups. They cannot release what this account uploads."
+	f.Responsible.Help = "Users or groups. They cannot release files that this account uploads."
 	was, _ := json.Marshal(a.responsible())
 	f.CanRevoke, f.Was = a.NextExpiry != nil, string(was)
 	return f

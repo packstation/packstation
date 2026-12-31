@@ -130,7 +130,7 @@ func (u *ui) ends(form *releaseForm, f file) {
 	switch {
 	case asked != nil && !asked.After(now) && !form.OnlyFilled:
 		day := u.lastOf(*asked)
-		form.Over, form.Asks = "This day is over. Choose another one", u.until(*asked)
+		form.Over, form.Asks = "This day has passed. Choose another day", u.until(*asked)
 		if day == now.Format(time.DateOnly) { // its end is still possible, so it must count as chosen
 			form.Over, day = "This time is over. Choose a day", ""
 		}

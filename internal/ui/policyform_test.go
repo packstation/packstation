@@ -704,7 +704,7 @@ func TestVerdict(t *testing.T) {
 }
 
 func TestNoteAboutGroupsInRulesThatReject(t *testing.T) {
-	const note, choice = "A directory group is only compared by name", "Checked first, one recipient is enough"
+	const note, choice = "A directory group is only compared by name", "Checked first. Applies as soon as one recipient is in the rule"
 	h, _, _ := aForm(t, fullAdmin, threeScanners)
 	page := ask(h, "GET", editForm)
 	for button, want := range map[string][2]int{"show": {1, 0}, "edit.0": {1, 0}, "edit.1": {2, 1}, "edit.2": {2, 1}} { // the note, and that of the choice

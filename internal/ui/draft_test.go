@@ -46,7 +46,7 @@ func TestShowForm(t *testing.T) {
 		t.Errorf("start page: %q", w.Header().Get("Location"))
 	}
 	page := text(ask(h, "GET", "/compliance"))
-	has(t, "in force", page, "Change the form", "form-4, saved by Nadia on 12 Dec 2026, 09:14", "Classification One of Public, Internal, required", "Personal data? Yes or no, required", "Ticket Text, optional", "Preview", "Ticket, optional", "Policy does not look at the answers")
+	has(t, "in force", page, "Change the form", "form-4, saved by Nadia on 12 Dec 2026, 09:14", "Classification One of Public, Internal, required", "Personal data? Yes or no, required", "Ticket Text, optional", "Preview", "Ticket, optional", "The policy ignores the answers")
 
 	page = ask(h, "GET", "/compliance/edit").Body.String()
 	has(t, "draft", page, `name="base" value="form-4"`, "None yet", "Save as form-5", `value="up.0" aria-label="Move Classification up" disabled`, `value="down.2" aria-label="Move Ticket down" disabled`, `<textarea name="choices.0" hidden>Public`+"\nInternal</textarea>")
@@ -75,7 +75,7 @@ func TestApprovalForm(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": anOfficer, theApproval: inForce("true"), save + "?replaces=approval-4": "200 {}"}
 	h, f, _ := newUI(t, answers)
 	page := ask(h, "GET", "/approval")
-	has(t, "in force", text(page), "approval-4, saved by Nadia", "Reason Text, required", "Preview Reason", "Automatic releases ask nobody")
+	has(t, "in force", text(page), "approval-4, saved by Nadia", "Reason Text, required", "Preview Reason", "Automatic releases skip this form")
 	has(t, "in force", page.Body.String(), `<a href="/approval" aria-current="page">Approval Form</a>`, `href="/approval/edit"`)
 	page = ask(h, "GET", "/approval/edit")
 	has(t, "draft", page.Body.String(), `action="/approval/edit"`, `name="reason_required" value="yes" checked`, "Save as approval-5", "None yet", `href="/approval">Discard draft`)
@@ -151,7 +151,7 @@ func TestDraft(t *testing.T) {
 		rows[i] = strconv.Itoa(i)
 	}
 	page := text(send(h, "/compliance/edit", aDraft("add", map[string]string{"row": strings.Join(rows, "|")})))
-	has(t, "full", page, "50 questions are the most")
+	has(t, "full", page, "A form can have up to 50 questions")
 	hasNot(t, "full", page, "Add a question")
 }
 
@@ -250,7 +250,7 @@ func TestSaveForm(t *testing.T) {
 	// Somebody else has saved form-5 without the ticket. What the page compares, and replaces next, is that one.
 	theirs := formInForce("form-5", strings.NewReplacer("Nadia", "Sam", "usr_7", "usr_8").Replace(saved4), class, personal)
 	check := func(what, title string, w int, page string) {
-		if has(t, what, page, title+"Sam has changed the form Saving replaces their form-5 with your draft. Changes compares the two", "Changes New question ticket", "Save as form-6"); w != http.StatusConflict {
+		if has(t, what, page, title+"Sam has changed the form Saving replaces their form-5 with your draft. See the differences under Changes", "Changes New question ticket", "Save as form-6"); w != http.StatusConflict {
 			t.Errorf("%s: %d", what, w)
 		}
 	}

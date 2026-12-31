@@ -70,7 +70,7 @@
 
 {{define "about"}}<section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts">{{with .Email}}<div><dt>Email</dt><dd>{{visible .}}</dd></div>{{end}}
 {{with .Earlier}}<div><dt>Earlier addresses</dt><dd>{{range .}}<span class="line">{{visible .}}</span>{{end}}</dd></div>{{end}}
-{{with .Others}}<div><dt>Same email address</dt><dd>{{range .}}<span class="line"><a class="name" href="/access/users/{{.ID}}">{{visible .Name}}{{with .Login}} ({{.}}){{end}}</a>{{template "mark" .}}</span>{{end}}{{if $.More}}<span class="line">and more</span>{{end}}<small>No account can release what another one uploads</small></dd></div>{{end}}
+{{with .Others}}<div><dt>Same email address</dt><dd>{{range .}}<span class="line"><a class="name" href="/access/users/{{.ID}}">{{visible .Name}}{{with .Login}} ({{.}}){{end}}</a>{{template "mark" .}}</span>{{end}}{{if $.More}}<span class="line">and more</span>{{end}}<small>These accounts cannot release each other's files</small></dd></div>{{end}}
 <div><dt>Groups</dt><dd>{{range .Named}}{{if .Address}}<a class="line name" href="{{.Address}}">{{.Title}}</a>{{else}}<span class="line">{{.Title}}</span>{{end}}{{else}}<span class="muted">None</span>{{end}}{{with .GroupsAt}}<small>{{if $.Looked}}Directory{{else}}Single sign-on{{end}} groups as of {{until .}}</small>{{end}}</dd></div>
 <div><dt>Last used</dt><dd>{{with .LastUsed}}{{at .}}{{else}}<span class="muted">Never</span>{{end}}</dd></div></dl>{{with .Events}}<a href="{{.}}">Show in Audit</a>{{end}}</section>{{end}}
 
