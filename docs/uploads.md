@@ -58,7 +58,7 @@ curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v
 curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/groups?q=finance' | jq
 ```
 
-Use the `id` of a user and the `name` of a group. Users are only found after their first sign-in. If a user is missing, use one of their groups.
+Use the `id` of a user and the `name` of a group. Users of an identity provider or LDAP directory are only found after their first sign-in. If a user is missing, use one of their groups.
 
 With only the `submitter` role, the search for users returns at most 10 results and shows no email addresses. It searches usernames and names. If a name contains an `@`, it can be an email address: the search ignores it and shows the username instead. A username is always shown, even if it looks like an email address.
 

@@ -1,6 +1,6 @@
 # Downloads
 
-Open **My Parcels > Received** and select **Download** next to the file. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser), but no role.
+Open **My Parcels** and select **Download** next to the file. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser), but no role. If you can also upload files, they are under **Received**.
 
 You can download a file until the day in the list, unless its release is revoked earlier. If a download is interrupted, delete the file and start again.
 
