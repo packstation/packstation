@@ -2,6 +2,7 @@ version: 2
 updates:
   - package-ecosystem: gomod
     directory: /
+    commit-message: {prefix: fix, include: scope} # part of the program, so an update leads to a release
     cooldown:
       default-days: 7 # let a bad release get yanked before we take it
     schedule:
@@ -12,6 +13,7 @@ updates:
 
   - package-ecosystem: npm
     directory: /website
+    commit-message: {prefix: chore, include: scope} # releases nothing
     cooldown:
       default-days: 7 # let a bad release get yanked before we take it
     schedule:
@@ -22,6 +24,7 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
+    commit-message: {prefix: ci, include: scope}
     cooldown:
       default-days: 7 # let a bad release get yanked before we take it
     schedule:
@@ -33,6 +36,7 @@ updates:
   # The base images in Containerfile.
   - package-ecosystem: docker
     directory: /
+    commit-message: {prefix: fix, include: scope}
     cooldown:
       default-days: 7 # let a bad release get yanked before we take it
     schedule:
@@ -44,6 +48,7 @@ updates:
   # It finds files with names such as compose.central.yaml, and cannot update an image behind a YAML anchor.
   - package-ecosystem: docker-compose
     directory: /deploy/compose
+    commit-message: {prefix: fix, include: scope} # an installation gets these files only from a release
     cooldown:
       default-days: 7 # let a bad release get yanked before we take it
     schedule:
@@ -60,6 +65,7 @@ updates:
 
   - package-ecosystem: npm
     directory: /.github/release
+    commit-message: {prefix: chore, include: scope}
     cooldown:
       default-days: 7 # let a bad release get yanked before we take it
     schedule:
