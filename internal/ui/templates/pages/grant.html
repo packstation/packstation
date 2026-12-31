@@ -16,11 +16,12 @@
 </div></fieldset>
 <fieldset class="part for-limited"><legend>Uploads from</legend><div class="part-body">
   <div class="checks across"><label class="check"><input type="radio" name="limit" value="all"{{if not .Limited}} checked{{end}}><span>Everyone</span></label><label class="check"><input type="radio" name="limit" value="some"{{if .Limited}} checked{{end}}><span>Only these</span></label></div>
-  <div class="for-some">{{template "picker" .From}}<div class="notice t-wait" id="not-limited" role="status" hidden>{{template "icon" "warn"}}<div><strong>Not limited</strong><ul></ul></div></div></div>
+  <div class="for-some">{{template "picker" .From}}<div class="notice t-wait" id="not-limited" role="status" hidden>{{template "icon" "warn"}}<div><strong>Not limited</strong><ul></ul></div></div>
+  {{with .Unlimited}}<div class="notice t-wait gap-over" id="unlimited">{{template "icon" "warn"}}<div><strong>Already assigned without a limit</strong><ul>{{range .}}<li>{{.Terms}}. <a href="{{.Address}}">Revoke<span class="vh"> {{.Role}}</span></a><input type="hidden" name="unlimited" value="{{.ID}}"></li>{{end}}</ul></div></div>{{end}}</div>
 </div></fieldset>
 <div class="part"><label for="until">Last day<span id="for-all"> for all chosen roles</span>, optional</label><div class="field"><input class="input short" id="until" name="until" type="date" value="{{.Until}}" aria-describedby="until-zone{{if .UntilError}} until-error{{end}}"{{if .UntilError}} aria-invalid="true"{{end}}><span class="help" id="until-zone">Until the end of the day, {{.Zone}}</span>
   {{with .UntilError}}<span class="error" id="until-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
-<div class="row part-end"><button class="btn btn-primary" type="submit">{{if .Partly}}Retry{{else}}Assign Role{{end}}</button><a class="btn" href="{{.Back}}">Back</a></div>
+<div class="row part-end"><button class="btn btn-primary" type="submit">{{if .Partly}}Retry{{else if .Asks}}Assign Anyway{{else}}Assign Role{{end}}</button><a class="btn" href="{{.Back}}">Back</a></div>
 </form></div>{{end}}{{end}}
 {{define "choose-role"}}<label class="check"><input type="checkbox" name="role" value="{{.ID}}"{{if .Chosen}} checked{{end}}{{if .Limitable}} data-limitable{{end}}{{with .Unlimited}} data-unlimited="{{.}}"{{end}}><span>{{.Name}}</span>{{with .Does}}<span class="help">{{.}}</span>{{end}}{{with .Allows}}<span class="help">{{.}}</span>{{end}}
 {{with .NotForService}}<span class="help for-service">Service accounts can't {{.}}</span>{{end}}{{if .Unlimited}}<span class="help if-limited">Not limited{{if .Limitable}}: {{.NotLimited}}{{end}}</span>{{end}}{{range .Risks}}<span class="help"><span class="state t-wait">{{template "icon" "warn"}}{{.Text}}</span></span>{{end}}</label>{{if .Custom}}<input type="hidden" name="version.{{.ID}}" value="{{with .Version}}{{.}}{{end}}">{{end}}

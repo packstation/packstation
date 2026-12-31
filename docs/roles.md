@@ -88,7 +88,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 Members of `finance-leads` can only view and release files that a member of `finance` uploaded. For all other files, they get `404`.
 
 - Packstation uses the groups that the uploader had at the time of the upload.
-- With several grants, a user can view and release the files that any of them covers.
+- With several grants, a user can view and release the files that any of them covers. A grant with a limit doesn't limit a user or group that also has the role without one, so revoke that grant.
 - Of the default roles, `releaser` and `security_officer` can be limited. A security officer with a limit can still change the policy and the forms, and both apply to all files. A [custom role](#custom-roles) can be limited if it has a permission for files of other users.
 - Permissions that aren't about files, for example `audit:read`, apply without the limit.
 - [Shipments](shipments.md) shows the limit next to its title.

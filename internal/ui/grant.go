@@ -20,6 +20,7 @@ type grantForm struct {
 	Of            origin
 	Limited       bool
 	From          picker
+	Unlimited     []unlimited // what makes the limit of this form useless
 	Until         string
 	Zone          string
 	Changed       []role // somebody has changed them since the form was opened
@@ -38,6 +39,12 @@ type origin struct{ ID, Name, Address string } // ID is "auditor", "user:ID" or 
 // Mistake is one line of the summary, with a link to the field.
 type Mistake struct{ Field, Text string }
 
+// unlimited is a role that the user or group has already for all uploads. It stays in force next to the same role with a limit.
+type unlimited struct {
+	ID, Role, Terms, Address string // Address is Edit of the role, where this one is marked to be revoked
+	Text                     string // for the summary, empty if this person has seen it
+}
+
 func (f *grantForm) who() *picker {
 	if f.User {
 		return &f.Users
@@ -51,7 +58,11 @@ func (f *grantForm) Mistakes() []Mistake {
 	for _, r := range f.Changed {
 		all = append(all, Mistake{"role", r.nowAllows()})
 	}
-	all = append(all, Mistake{"role", f.RoleError}, Mistake{f.From.Name, f.From.Error}, Mistake{"until", f.UntilError})
+	all = append(all, Mistake{"role", f.RoleError}, Mistake{f.From.Name, f.From.Error})
+	for _, has := range f.Unlimited {
+		all = append(all, Mistake{"unlimited", has.Text})
+	}
+	all = append(all, Mistake{"until", f.UntilError})
 	return slices.DeleteFunc(all, func(m Mistake) bool { return m.Text == "" })
 }
 
@@ -359,6 +370,7 @@ func (u *ui) giveRole(v *visit) error {
 	if f.Limited && len(f.From.Chosen) == 0 && f.From.Error == "" {
 		f.From.Error = "Name a group or a user"
 	}
+	f.checkLimit(u, holder, grants)
 	var request grantRequest
 	request.ExpiresAt, f.UntilError = u.lastDay(f.Until)
 	if len(f.Mistakes()) > 0 {
@@ -413,6 +425,35 @@ func (f *grantForm) checkRoles(holder entry) {
 	if len(not) > 0 && f.RoleError == "" {
 		f.RoleError = group{Name: everyone}.title() + " cannot get " + not.roles()
 	}
+}
+
+// checkLimit finds the chosen roles that the user or group has without a limit. The form comes back once for each of these grants: nobody
+// can change one, so its ID says whose it is, for which role and until when.
+func (f *grantForm) checkLimit(u *ui, holder entry, grants []grant) {
+	f.Unlimited = nil
+	if !f.Limited {
+		return
+	}
+	for _, r := range f.missing() {
+		g := had(grants, holder, r.ID, nil)
+		if g == nil || !r.Limitable {
+			continue
+		}
+		has := unlimited{ID: g.ID, Role: r.Name, Terms: u.terms(*g), Address: roleAddress(r.ID) + "/edit?" + url.Values{"revoke": {g.ID}}.Encode() + "#" + url.PathEscape(g.ID)}
+		if !slices.Contains(f.in["unlimited"], g.ID) {
+			it := "them"
+			if holder.Group || holder.Source.ID == service {
+				it = "it"
+			}
+			has.Text = holder.Full() + " already has " + has.Terms + ". Both count, so this does not limit " + it
+		}
+		f.Unlimited = append(f.Unlimited, has)
+	}
+}
+
+// Asks reports whether the next press assigns a role although the limit changes nothing.
+func (f *grantForm) Asks() bool {
+	return slices.ContainsFunc(f.Unlimited, func(has unlimited) bool { return has.Text != "" })
 }
 
 // roles names roles in a sentence.
