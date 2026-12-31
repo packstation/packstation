@@ -864,7 +864,24 @@ await told('/queue/paused');
 if (!await run(`document.activeElement.matches('.notice') && /^\\d+ confirmed/.test(document.activeElement.textContent.trim())`)) problem('does not say what was confirmed', here);
 await look('ada: all releases confirmed');
 
-// The last Save stores a new version, also behind a question. At the end, because it changes what the pages above show.
+// A security officer is a releaser who can also change the policy and both forms, and nothing else in Administration.
+await open('/access/users');
+await loads(() => run(`[...document.querySelectorAll('main td a')].find((a) => a.textContent.includes('Uma Example')).click()`));
+await loads(() => run(`document.querySelector('a[href^="/access/new"]').click()`));
+await run(`document.querySelector('[name=role][value=security_officer]').click()`);
+await loads(() => run(`document.querySelector('main form').requestSubmit()`));
+await signIn('uma');
+await open('/policy');
+const officers = await run(`[...document.querySelectorAll('nav.side a')].map((a) => a.textContent.trim()).join(', ')`);
+if (officers !== 'Policy, Parcel Form, Approval Form') problem('Administration of a security officer', officers);
+await open('/queue');
+if (!await run(`!!document.querySelector('.row-link')`)) problem('a security officer sees no shipments', here);
+for (const path of ['/policy', '/policy/edit', '/compliance/edit', '/approval/edit', '/access', '/workers']) {
+  await open(path);
+  await look(`uma as security officer: ${path}`);
+}
+
+// The last Save stores a new version, also behind a question. The officer does it, at the end, because it changes what the pages above show.
 for (const path of ['/policy', '/compliance', '/approval']) {
   await open(`${path}/edit`);
   if (path === '/policy') {
@@ -877,6 +894,7 @@ for (const path of ['/policy', '/compliance', '/approval']) {
   const next = await run(`document.querySelector('button[value=save]').textContent.replace('Save as ', '')`);
   if (path === '/policy') {
     await stay('save');
+    if (!await run(`!!document.querySelector('dialog .affected a')`)) problem('Save does not name the files that it rejects', here);
     await new Promise((done) => setTimeout(done, 600)); // a click right after the question came does not count
   }
   await loads(() => run(`document.querySelector('${path === '/policy' ? 'dialog button[value=sure]' : 'button[value=save]'}').click()`));
