@@ -294,7 +294,7 @@ func (v *visit) released(f file) (*released, error) {
 		case r.Audience.has(v.me):
 			out.NotToMe = "Another releaser has to confirm a release to you"
 		case !r.Confirmable && v.me.covers("submissions:release", f): // for example another account of theirs
-			out.NotToMe = "Somebody in this release counts as you, so another releaser has to confirm it"
+			out.NotToMe = "The account of a recipient belongs to you, so another releaser has to confirm it"
 		}
 		if f.own() && !v.me.covers("submissions:release-own", f) {
 			out.NotToMe = "" // the upload is what stops them first
@@ -386,13 +386,13 @@ func (r release) downloaded() string {
 func (r released) Taken() string {
 	switch {
 	case r.Count == nil:
-		return "It can never be released again. Copies already downloaded stay."
+		return "It can never be released again. Downloaded copies are not deleted."
 	case *r.Count == 0:
 		return "It can never be released again"
 	case *r.Count == 1:
-		return "It can never be released again. Downloaded once, and that copy stays."
+		return "It can never be released again. Downloaded once. This copy is not deleted."
 	}
-	return fmt.Sprintf("It can never be released again. Downloaded %d times, and those copies stay.", *r.Count)
+	return fmt.Sprintf("It can never be released again. Downloaded %d times. These copies are not deleted.", *r.Count)
 }
 
 func (u *ui) revokeRelease(v *visit) error {

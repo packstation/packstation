@@ -164,7 +164,7 @@ func TestShowPolicyAsSettings(t *testing.T) {
 		"clamav Ready Signatures 30 Dec 2026 Reject: suspicious, not fully scanned, unsupported format Signatures up to 2 days old, scan results up to 3 days old",
 		"acme 1 of 2 workers ready. Workers Signatures have no date Reject: suspicious, unsupported format A releaser decides: not fully scanned Signatures of any age",
 		"passwords No worker scans with it. Files wait until one does. Add a worker A releaser decides: suspicious, not fully scanned, unsupported format",
-		"Checked first Counts if one of the recipients is in the rule. Releasers cannot overrule it A directory group counts only by its name or as a member of a Packstation group: another group with the same people is not rejected. Packstation groups also count for each other if they share a member. Single users are not checked for their groups never-external For /external Reject no-contractors From /contractors for anyone Reject Then the first match",
+		"Checked first Applies as soon as one recipient is in the rule. Releasers cannot overrule it A directory group is only compared by name, also as a member of a Packstation group: another group with the same people is not rejected. Packstation groups also match if they share a member. Single users are not checked for their groups never-external For /external Reject no-contractors From /contractors for anyone Reject Then the first match",
 		"builds From /build for /qa Release automatically Clean files only, without a releaser lab-results For /research or the uploader A releaser decides All other files A releaser decides",
 		"Releases last 1 day Unless the releaser chooses another day Longest release No limit Releasers cannot release files to themselves Releasers cannot download files that they release to their own groups Other members of the group are not affected Show as YAML")
 	for value, times := range map[string]int{"deny": 2, "release": 1, "review": 2} { // text leaves them out
@@ -704,7 +704,7 @@ func TestVerdict(t *testing.T) {
 }
 
 func TestNoteAboutGroupsInRulesThatReject(t *testing.T) {
-	const note, choice = "A directory group counts only by its name", "Checked first, one recipient is enough"
+	const note, choice = "A directory group is only compared by name", "Checked first. Applies as soon as one recipient is in the rule"
 	h, _, _ := aForm(t, fullAdmin, threeScanners)
 	page := ask(h, "GET", editForm)
 	for button, want := range map[string][2]int{"show": {1, 0}, "edit.0": {1, 0}, "edit.1": {2, 1}, "edit.2": {2, 1}} { // the note, and that of the choice

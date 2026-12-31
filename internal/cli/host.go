@@ -611,7 +611,7 @@ With --new-users, NEW is another provider. All its users are new, and the users 
 				}
 			}
 			if n := len(m.NoAddress); n > 0 {
-				fmt.Fprintf(out, "These %d local users have no email address. Enter it under Administration > Users, or uploads with a new account of the same person don't count as their own:\n", n)
+				fmt.Fprintf(out, "These %d local users have no email address. Enter it under Administration > Users, or uploads with a new account of the same person aren't treated as their own:\n", n)
 				for _, name := range m.NoAddress[:min(n, 50)] {
 					fmt.Fprintf(out, "  %q\n", name)
 				}

@@ -1,7 +1,7 @@
 {{define "content"}}{{with .Page}}{{template "parcels" .}}
 {{with and (not .Refused) .Problem}}<div class="notice t-wait gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong></div></div>{{end}}
 {{template "search" .}}
-{{if .Files}}{{template "zone"}}<table class="table rows"><caption class="vh">Files released to you, those you can download first</caption>
+{{if .Files}}{{template "zone"}}<table class="table rows"><caption class="vh">Files released to you, available files first</caption>
 <thead><tr><th scope="col" class="w-file">File</th><th scope="col">Uploaded by</th><th scope="col" class="w-day">Released</th><th scope="col" class="w-digest wide-only">SHA-256</th><th scope="col">Until</th><th scope="col" class="w-act"><span class="vh">Download</span></th></tr></thead><tbody>
 {{range .Files}}<tr><td><a class="row-link" href="{{.Page}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a><small class="value">{{.Size}}</small>{{if not .Over}}{{with .Warning}}<div>{{template "state" .}}</div>{{end}}<div class="tablet-only">{{template "sha" (.Sum "SHA-256")}}</div>{{end}}</td>
 <td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{template "login" .Uploader}}{{end}}</span></td>
@@ -12,7 +12,7 @@
 {{end}}</tbody></table>
 {{template "compare"}}
 {{else if .Limited}}<div class="blank"><h2>Nothing found</h2></div>
-{{else}}<div class="blank"><h2>{{if .ToMore}}No current files{{else}}Nothing released to you{{end}}</h2>{{if and .NoGroups (not .ToMore)}}<p>Your sign-in named no groups. If that is wrong, ask an administrator.</p>{{end}}</div>{{end}}
+{{else}}<div class="blank"><h2>{{if .ToMore}}No current files{{else}}Nothing released to you{{end}}</h2>{{if and .NoGroups (not .ToMore)}}<p>You are not in any group. If that is wrong, ask an administrator.</p>{{end}}</div>{{end}}
 {{template "turn" .}}{{end}}{{end}}
 
 {{define "sha"}}<details class="sha"><summary>{{with .Label}}{{.}} {{end}}<span class="value">{{.Short}}</span></summary><span class="value digest" id="{{.ID}}">{{range fours .Value}}<span>{{.}}</span><wbr>{{end}}</span>{{template "copy" .ID}}</details>{{end}}

@@ -234,8 +234,8 @@ func (f *ageField) Units() []kind {
 }
 
 const (
-	helpSignatures = "Files wait while they are older"
-	helpResults    = "Then it scans the file again"
+	helpSignatures = "Files wait while the signatures are older"
+	helpResults    = "Files with older results are scanned again"
 	helpLasts      = "Unless the releaser chooses another day"
 	helpLongest    = "Also if the releaser chooses another day"
 )

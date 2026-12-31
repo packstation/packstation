@@ -40,7 +40,7 @@ func rel(status, rest string) string {
 }
 
 func TestDownloads(t *testing.T) {
-	const nothing = "Your sign-in named no groups. If that is wrong, ask an administrator."
+	const nothing = "You are not in any group. If that is wrong, ask an administrator."
 	for name, c := range map[string]struct {
 		me, releases string
 		want, not    []string
@@ -378,9 +378,9 @@ func TestReleasedFile(t *testing.T) {
 }
 
 func TestRevokeRelease(t *testing.T) {
-	for count, want := range map[string]string{"0": "", "1": ". Downloaded once, and that copy stays.", "6": ". Downloaded 6 times, and those copies stay.", "null": ". Copies already downloaded stay."} {
+	for count, want := range map[string]string{"0": "", "1": ". Downloaded once. This copy is not deleted.", "6": ". Downloaded 6 times. These copies are not deleted.", "null": ". Downloaded copies are not deleted."} {
 		h, _, _ := newUI(t, revokeAnswers(count))
-		has(t, "question", text(ask(h, "GET", "/files/sub_1?revoke")), "Revoke this release? a.bin It can never be released again"+want+" Reason The uploader and the recipients can read this Revoke Keep")
+		has(t, "question", text(ask(h, "GET", "/files/sub_1?revoke")), "Revoke this release? a.bin It can never be released again"+want+" Reason Visible to the uploader and the recipients Revoke Keep")
 	}
 
 	answers := revokeAnswers("1")

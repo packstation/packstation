@@ -107,7 +107,7 @@ func TestCreateFile(t *testing.T) {
 		"last day":            {file + "&until=2026-12-31&for_chosen=" + meChosen, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]},"requested_expires_at":"2027-01-01T00:00:00+01:00"}`},
 		"last day is over":    {file + "&until=2026-12-27&for_chosen=" + meChosen, "", 422, "Not uploaded This day has passed"},
 		"no day":              {file + "&until=soon&for_chosen=" + meChosen, "", 422, "Not uploaded Enter a day such as 2026-12-31"},
-		"above the limit":     {file + "&until=2027-12-31&for_chosen=" + meChosen, `422 {"code":"invalid","fields":[{"field":"requested_expires_at","message":"The policy allows at most 30 days."}]}`, 422, "Not uploaded The policy allows at most 30 days. A day counts until its end, so choose an earlier one"},
+		"above the limit":     {file + "&until=2027-12-31&for_chosen=" + meChosen, `422 {"code":"invalid","fields":[{"field":"requested_expires_at","message":"The policy allows at most 30 days."}]}`, 422, "Not uploaded The policy allows at most 30 days. Choose an earlier day"},
 		"no permission":       {file + "&for_chosen=" + meChosen, "403 " + refused, 403, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -159,7 +159,7 @@ func TestListsOfTheAPI(t *testing.T) {
 	has(t, "older", ask(h, "GET", "/downloads?q=r&cursor=m").Body.String(), "r-001.bin", `href="/downloads?q=r">Newest files`)
 	in = ask(h, "GET", "/downloads?q=zz").Body.String()
 	has(t, "nothing", in, "Nothing found", "Clear")
-	hasNot(t, "nothing", in, "Nothing released to you", "named no groups")
+	hasNot(t, "nothing", in, "Nothing released to you", "not in any group")
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, myDownloads: many(shortList, one)})
 	hasNot(t, "short", ask(h, "GET", "/downloads").Body.String(), `role="search"`)
 
@@ -212,7 +212,7 @@ func TestOlderFiles(t *testing.T) {
 		hasNot(t, path+", many current ones", in, "older=1")
 		in = page("", noGrants, 1)
 		has(t, path+", only older ones", in, "No current files", toOlder)
-		hasNot(t, path+", only older ones", in, tt.none, "named no groups")
+		hasNot(t, path+", only older ones", in, tt.none, "not in any group")
 		has(t, path+", nothing at all", page("", noGrants, 0), tt.none)
 
 		in = page("?older=1", "", 0)

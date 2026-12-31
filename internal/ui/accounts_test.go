@@ -292,7 +292,7 @@ func TestEditAccount(t *testing.T) {
 	saved := "200 " + acc("usr_1", "ci", "")
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", `,"description":"Nightly"`), listIssued: noGrants, itsAccess: noRoles})
 	page := ask(h, "GET", accountPath+"/edit").Body.String()
-	has(t, "form", page, `<h2 id="question-h">Edit ci</h2>`, `data-from="edit"`, `action="/access/accounts/usr_1/edit"`, `value="Nightly"`, `<li data-title="ops" data-full="ops">`, `<li data-title="Ada[U&#43;202E]" data-full="Ada[U&#43;202E]">`, "They cannot release what this account uploads.</span>", ">Save</button>")
+	has(t, "form", page, `<h2 id="question-h">Edit ci</h2>`, `data-from="edit"`, `action="/access/accounts/usr_1/edit"`, `value="Nightly"`, `<li data-title="ops" data-full="ops">`, `<li data-title="Ada[U&#43;202E]" data-full="Ada[U&#43;202E]">`, "They cannot release files that this account uploads.</span>", ">Save</button>")
 	hasNot(t, "form", page, `name="name"`, `name="role"`)
 
 	for name, tt := range map[string]struct {
@@ -303,7 +303,7 @@ func TestEditAccount(t *testing.T) {
 		"both":          {"description=New&responsible_chosen=" + adaEntry, saved, `{"description":"New","responsible":{"groups":[],"users":["u-1"]}}`, 303, ""},
 		"no text":       {"description=&responsible_chosen=" + opsEntry, saved, `{"description":null,"responsible":{"groups":["ops"],"users":[]}}`, 303, ""},
 		"not renamed":   {"name=other&responsible_chosen=" + opsEntry, saved, `{"description":null,"responsible":{"groups":["ops"],"users":[]}}`, 303, ""},
-		"nobody":        {"description=New", saved, "", 422, "Edit ci Used for, optional Responsible Users or groups. They cannot release what this account uploads. Name a user or a group Revoke all tokens Jobs that use them stop Save Back"},
+		"nobody":        {"description=New", saved, "", 422, "Edit ci Used for, optional Responsible Users or groups. They cannot release files that this account uploads. Name a user or a group Revoke all tokens Jobs that use them stop Save Back"},
 		"a user is out": {"responsible_chosen=" + adaEntry, fmt.Sprintf(invalid, "responsible.users[0]", "No such user."), `{"description":null,"responsible":{"groups":[],"users":["u-1"]}}`, 422, "No such user."},
 	} {
 		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, oneAccount: "200 " + acc("usr_1", "ci", ""), listIssued: noGrants, itsAccess: noRoles, patch: tt.answer})

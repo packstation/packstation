@@ -1,6 +1,6 @@
 # Monitoring
 
-Packstation and its workers expose metrics for Prometheus on a port of their own. It is off by default.
+Packstation and its workers expose metrics for Prometheus on a separate port. It is off by default.
 
 ## Turn on metrics
 

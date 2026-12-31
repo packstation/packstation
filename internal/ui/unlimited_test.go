@@ -25,10 +25,10 @@ func TestLimitWithoutEffect(t *testing.T) {
 	const until, limit = `,"expires_at":"2027-01-31T23:00:00Z"`, "&role=releaser&limit=some&from_chosen=" + opsEntry
 	account := strings.Replace(aUserGrant("g-1", "releaser", "u-5", "CI", ""), "https://sso", "service", 1)
 	for name, tt := range map[string]struct{ held, who, want string }{
-		"a group":                {g("g-1", "releaser", "ops", until), "kind=group&of=group:grp_1&group_chosen=" + opsEntry, "Ops already has Releaser (until 31 Jan 2027). Both count, so this does not limit it"},
-		"a user, from the role":  {aUserGrant("g-1", "releaser", "u-1", "Ada", ""), toAda + "&of=releaser", "Ada already has Releaser (no end). Both count, so this does not limit them"},
-		"a user, from their own": {aUserGrant("g-1", "releaser", "u-1", "Ada", ""), toAda + "&of=user:u-1", "Ada already has Releaser (no end). Both count, so this does not limit them"},
-		"a service account":      {account, `kind=user&of=user:u-5&user_chosen={"id":"u-5","title":"CI","source":"service"}`, "CI (Service account) already has Releaser (no end). Both count, so this does not limit it"},
+		"a group":                {g("g-1", "releaser", "ops", until), "kind=group&of=group:grp_1&group_chosen=" + opsEntry, "Ops already has Releaser (until 31 Jan 2027). That role stays, so this does not limit it"},
+		"a user, from the role":  {aUserGrant("g-1", "releaser", "u-1", "Ada", ""), toAda + "&of=releaser", "Ada already has Releaser (no end). That role stays, so this does not limit them"},
+		"a user, from their own": {aUserGrant("g-1", "releaser", "u-1", "Ada", ""), toAda + "&of=user:u-1", "Ada already has Releaser (no end). That role stays, so this does not limit them"},
+		"a service account":      {account, `kind=user&of=user:u-5&user_chosen={"id":"u-5","title":"CI","source":"service"}`, "CI (Service account) already has Releaser (no end). That role stays, so this does not limit it"},
 	} {
 		h, f := assignUI(t, grants(tt.held))
 		w := send(h, "/access/new", values(t, tt.who+limit))
@@ -117,7 +117,7 @@ func TestLimitWithoutEffectHalfWay(t *testing.T) {
 	held = append(held, aUserGrant("g-7", "releaser", "u-1", "Ada", `,"uploads_from":{"groups":[{"name":"ops"}],"users":[]}`))
 	f.answers[listGrants], f.answers[give], f.got, f.bodies = grants(held...), `201 {"id":"g-8"}`, nil, nil
 	retry := func(form string) *httptest.ResponseRecorder { return assigned(t, h, form+"&saved=g-7") }
-	has(t, "new", text(retry(form)), "Only a part is saved Saved Releaser (no end, uploads from ops) Ada already has Night shift (Custom, no end). Both count, so this does not limit them", "Retry")
+	has(t, "new", text(retry(form)), "Only a part is saved Saved Releaser (no end, uploads from ops) Ada already has Night shift (Custom, no end). That role stays, so this does not limit them", "Retry")
 	if f.changes() != "" {
 		t.Errorf("new: sent %q", f.changes())
 	}

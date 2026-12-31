@@ -90,7 +90,7 @@ func TestWorkerQuestions(t *testing.T) {
 	}
 	one := wrk("cmp_1", "a", "clamav yara", "")
 	for name, tt := range map[string]struct{ got, want string }{
-		"new token":        {question("token=cmp_1", wrk("cmp_1", "a", "clamav", fresh+pending)), "New join token for a? This worker needs it to join The old one stops working New join token Back"},
+		"new token":        {question("token=cmp_1", wrk("cmp_1", "a", "clamav", fresh+pending)), "New join token for a? This worker needs it to join The old token stops working New join token Back"},
 		"token, joined":    {question("token=cmp_1", one), "New join token for a? Already joined. It only needs a token if you set it up again. New join token Back"},
 		"token, expired":   {question("token=cmp_1", wrk("cmp_1", "a", "clamav", `,"state":"expired","in_contact":false`)), "New join token for a? This worker needs it to join again New join token Back"},
 		"token, waiting":   {question("token=cmp_1", wrk("cmp_1", "a", "clamav", fresh)), "New join token for a? This worker needs it to join New join token Back"},

@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Page}}<div class="narrow centred" id="upload"><a class="back" href="/files">{{template "icon" "back"}}My Parcels</a>
 <div class="page-head"><h1>Upload a file</h1></div>
-{{with .Taken}}<div class="notice t-wait" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not uploaded, {{.Used}} of your {{.Max}} places are taken</strong><p>A file takes one until it is released, rejected or withdrawn</p><a class="btn" href="/files">My Parcels</a></div></div>
+{{with .Taken}}<div class="notice t-wait" role="alert" tabindex="-1" autofocus>{{template "icon" "alert"}}<div><strong>Not uploaded, {{.Used}} of your {{.Max}} places are taken</strong><p>A file takes a place until it is released, rejected or withdrawn</p><a class="btn" href="/files">My Parcels</a></div></div>
 {{else}}<noscript><div class="notice t-stop gap-under">{{template "icon" "alert"}}<div><strong>Uploads need JavaScript</strong></div></div></noscript>
 {{/* No autocomplete: the Back button of the browser must not put an old answer under a changed question. */ -}}
 <form class="form" method="post" action="/files/new" autocomplete="off" novalidate>
@@ -9,7 +9,7 @@
 <div class="part"><label for="file">File</label><div class="drop">{{template "icon" "upload"}}<span class="name" id="file-name"></span><span class="btn" id="file-pick" aria-hidden="true">Choose a file</span><span class="help" id="file-help">Up to {{.Max}}</span>
 {{with .FileError}}<span class="error" id="file-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<input id="file" type="file" aria-describedby="file-name file-help{{if .FileError}} file-error" aria-invalid="true{{end}}"></div></div>
 <div class="part part-picker">{{template "picker" .For}}</div>
-<div class="part"><label for="until">Last day, optional</label><div class="field"><input class="input short" id="until" name="until" type="date" value="{{.Until}}" min="{{.First}}" max="{{.Last}}" aria-describedby="until-help{{if .UntilError}} until-error{{end}}"{{if .UntilError}} aria-invalid="true"{{end}}><span class="help" id="until-help">Until the end of the day, {{.Zone}}. The releaser decides. If empty, the policy default counts</span>
+<div class="part"><label for="until">Last day, optional</label><div class="field"><input class="input short" id="until" name="until" type="date" value="{{.Until}}" min="{{.First}}" max="{{.Last}}" aria-describedby="until-help{{if .UntilError}} until-error{{end}}"{{if .UntilError}} aria-invalid="true"{{end}}><span class="help" id="until-help">Until the end of the day, {{.Zone}}. Leave empty to use the default. A releaser can change it</span>
   {{with .UntilError}}<span class="error" id="until-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
 {{with .Asked}}{{if .Questions}}<fieldset class="part" id="compliance" tabindex="-1"{{if .Error}} aria-describedby="compliance-error"{{end}}><legend>Parcel Form</legend><div class="part-body">{{with .Error}}<span class="error" id="compliance-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<p class="help">Cannot be changed later</p>
 {{range .Questions}}{{template "question" .}}<input type="hidden" name="print.{{.ID}}" value="{{.Print}}">

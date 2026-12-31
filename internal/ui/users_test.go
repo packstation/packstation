@@ -106,7 +106,7 @@ func TestCreateUser(t *testing.T) {
 		"blocked at once": {onlyLocal, "username=jane&name=Jane&email=a@example.org", strings.Replace(created, `,"setup_code":`, `,"blocked":true,"blocked_at":"2026-12-04T10:00:00Z","blocked_for":{"id":"u-1","name":"Ada","source":"https://sso"},"setup_code":`, 1),
 			`{"email":"a@example.org","name":"Jane","username":"jane"}`, 200, shown + " Blocked on 4 Dec 2026, same email address as Ada The code only works after you unblock this user"},
 		"no provider":  {onlyLocal, "username=jane&name=Jane", created, `{"name":"Jane","username":"jane"}`, 200, shown},
-		"empty":        {bothWays, "", "", "", 422, "Add a local user Name Enter a name Username Cannot be changed later Enter a username Email, optional An account with the same address counts as the same person for own uploads. If that account is blocked, this user is blocked too."},
+		"empty":        {bothWays, "", "", "", 422, "Add a local user Name Enter a name Username Cannot be changed later Enter a username Email, optional An account with the same address is treated as the same person for own uploads. If that account is blocked, this user is blocked too."},
 		"taken":        {bothWays, "username=jane&name=Jane", `409 {"code":"already_exists"}`, `{"name":"Jane","username":"jane"}`, 409, "This username is taken or was used before"},
 		"bad username": {bothWays, "username=J&name=Jane", fmt.Sprintf(invalid, "username", "Use a-z."), `{"name":"Jane","username":"J"}`, 422, "Use a-z."},
 		"bad email":    {bothWays, "username=jane&name=Jane&email=x", fmt.Sprintf(invalid, "email", "Not an address."), `{"email":"x","name":"Jane","username":"jane"}`, 422, "Not an address."},
@@ -147,7 +147,7 @@ func TestShowUser(t *testing.T) {
 		return text(w), w.Body.String()
 	}
 	says, body := page(`,"email":"j@example.org"`, bothWays, "")
-	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Add to Group Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same email address Ada No account can release what another one uploads Groups Team Last used 28 Dec 2026, 11:05 Show in Audit")
+	has(t, "user", says, "Jane[U&#43;202E] Local jane Assign Role Add to Group Edit New setup code Block Roles Roles Role From Last day Action Submitter Everyone No end Auditor Given to this user No end About Email j@example.org Earlier addresses a[U&#43;202E]@example.org b@example.org Same email address Ada These accounts cannot release each other's files Groups Team Last used 28 Dec 2026, 11:05 Show in Audit")
 	has(t, "user", body, `href="/access/users/usr_7?revoke=g-2" aria-label="Revoke Auditor from Jane"`, `href="/access/roles/auditor?entry=g-2#g-2">Auditor</a>`, `href="/access/new?user=usr_7"`, `href="/access/users/u-1"`, `href="/access/groups/grp_1">Team</a>`, `actor_id=usr_7`)
 	hasNot(t, "a role through a group", body, "revoke=g-1")
 	hasNot(t, "user", body, "<dialog", "notice")
@@ -159,10 +159,10 @@ func TestShowUser(t *testing.T) {
 	says, _ = page("", bothWays, "?code")
 	has(t, "new code", says, "New setup code? The password and the authenticator app stop working at once, and all sessions end")
 	says, _ = page("", bothWays, "?block")
-	has(t, "block", says, "Block Jane[U&#43;202E] (jane) Local ? All sessions end at once Same email address Not blocked by this: Ada Block Back")
+	has(t, "block", says, "Block Jane[U&#43;202E] (jane) Local ? All sessions end at once Same email address This does not block Ada Block Back")
 	more = "true"
 	says, _ = page("", bothWays, "?block")
-	has(t, "block one of many", says, "Same email address Not blocked by this: Ada and more Block Back", "Same email address Ada and more No account")
+	has(t, "block one of many", says, "Same email address This does not block Ada and more Block Back", "Same email address Ada and more These accounts")
 	_, body = page("", noLocal, "?code")
 	hasNot(t, "turned off", body, "<dialog", "New setup code")
 	has(t, "turned off", body, "?block")
@@ -212,7 +212,7 @@ func TestChangeUser(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": anAdmin, signInWays: noLocal, janeLocal: "200 " + loc("usr_7", "Jane", "jane", withEmail), changeJane: "200 " + loc("usr_7", "Jane", "jane", ""), janeAccess: strings.Replace(janeCan, `"grants"`, `"email":"j@example.org","grants"`, 1)}
 	h, _, _ := newUI(t, answers)
 	page := ask(h, "GET", janePath+"/edit").Body.String()
-	has(t, "form", page, `<h2 id="question-h">Edit Jane</h2>`, `data-from="edit"`, `value="j@example.org"`, "counts as the same person for own uploads.", ">Save</button>")
+	has(t, "form", page, `<h2 id="question-h">Edit Jane</h2>`, `data-from="edit"`, `value="j@example.org"`, "is treated as the same person for own uploads.", ">Save</button>")
 	hasNot(t, "form", page, `name="username"`, `name="role"`, blocks)
 	answers[janeAccess] = strings.Replace(janeCan, `"grants"`, `"email":null,"earlier_emails":["a@example.org"],"grants"`, 1)
 	hasNot(t, "had an address", ask(h, "GET", janePath+"/edit").Body.String(), blocks)
@@ -368,10 +368,10 @@ func TestFailedSignIns(t *testing.T) {
 	has(t, "done", page(user(0, today, "possible", "false"), "?done"), "Failed sign-ins reset Roles")
 	hasNot(t, "failed again", page(user(3, today, "impossible", "false"), "?done"), "Failed sign-ins reset")
 	hasNot(t, "blocked", page(user(3, today, "impossible", "true"), "?reset"), "failed sign-in", "Reset")
-	has(t, "question", page(user(3, today, "impossible", "false"), "?reset"), "Reset the failed sign-ins of Rolf? Rolf can sign in again. Where they tried too often, they may have to wait up to 15 minutes. More failed sign-ins can lock the account in the directory. Reset Back")
+	has(t, "question", page(user(3, today, "impossible", "false"), "?reset"), "Reset the failed sign-ins of Rolf? Rolf can sign in again. After too many attempts from the same network, they may have to wait up to 15 minutes. More failed sign-ins can lock the account in the directory. Reset Back")
 
 	from = strings.Replace(from, `"threshold":5`, `"threshold":0`, 1)
-	has(t, "never locks", page(user(3, today, "impossible", "false"), "?reset"), "Rolf can sign in again. Where they tried too often, they may have to wait up to 15 minutes. Reset Back")
+	has(t, "never locks", page(user(3, today, "impossible", "false"), "?reset"), "Rolf can sign in again. After too many attempts from the same network, they may have to wait up to 15 minutes. Reset Back")
 
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, reset: `200 {}`})
 	if w := send(h, path+"/reset", url.Values{}); w.Header().Get("Location") != path+"?done" || f.changes() != reset {

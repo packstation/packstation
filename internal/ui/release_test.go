@@ -207,7 +207,7 @@ func TestReleaseNeedsAReason(t *testing.T) {
 	answers := releaseAnswers()
 	answers[theApproval] = `200 {"version":"approval-2","reason_required":true,"fields":[]}`
 	h, f, _ := newUI(t, answers)
-	has(t, "form", ask(h, "GET", "/files/sub_1?release").Body.String(), `<textarea class="input" id="reason"`, `aria-describedby="reason-help"`, `id="reason-help">Releasers and auditors can read this<`)
+	has(t, "form", ask(h, "GET", "/files/sub_1?release").Body.String(), `<textarea class="input" id="reason"`, `aria-describedby="reason-help"`, `id="reason-help">Visible to releasers and auditors<`)
 
 	w := send(h, "/files/sub_1/release", aRelease(nil))
 	if w.Code != http.StatusUnprocessableEntity || sent(t, f, releaseIt) != nil {
@@ -285,10 +285,10 @@ func TestReleaseRefused(t *testing.T) {
 		"uploader blocked":   {`422 {"code":"policy_denied","message":"x","rule":null,"fields":[{"field":"audience.uploader","message":"x"}]}`, 422, []string{"Not released, the policy blocks the uploader"}, []string{"Rule"}},
 		"blocked":            {`422 {"code":"policy_denied","message":"x","fields":[{"field":"audience.groups[9]","message":"x"}]}`, 422, []string{"Not released, the policy does not allow it"}, nil},
 		"to themselves":      {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.users[1]","message":"x"}]}`, 422, []string{"Not released You cannot release a file to yourself", "Research", "Bo"}, []string{"counts"}},
-		"to another account": {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.users[0]","message":"x"}]}`, 422, []string{"Not released Bo counts as you, so only another releaser can release it to them", "Research"}, []string{"yourself"}},
-		"to two of them":     {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.users[0]","message":"x"},{"field":"audience.uploader","message":"x"}]}`, 422, []string{"Not released Bo and the uploader count as you, so only another releaser can release it to them"}, nil},
-		"to the uploader":    {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.uploader","message":"x"}]}`, 422, []string{"Not released The uploader counts as you, so only another releaser can release it to them"}, nil},
-		"own upload":         {`403 {"code":"own_upload","message":"x"}`, 403, []string{"Not released, this counts as your own upload"}, nil},
+		"to another account": {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.users[0]","message":"x"}]}`, 422, []string{"Not released The account of Bo belongs to you, so only another releaser can release it to them", "Research"}, []string{"yourself"}},
+		"to two of them":     {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.users[0]","message":"x"},{"field":"audience.uploader","message":"x"}]}`, 422, []string{"Not released The accounts of Bo and the uploader belong to you, so only another releaser can release it to them"}, nil},
+		"to the uploader":    {`422 {"code":"release_to_self","message":"x","fields":[{"field":"audience.uploader","message":"x"}]}`, 422, []string{"Not released The account of the uploader belongs to you, so only another releaser can release it to them"}, nil},
+		"own upload":         {`403 {"code":"own_upload","message":"x"}`, 403, []string{"Not released, this is treated as your own upload"}, nil},
 		"needs a reason":     {`422 {"code":"invalid","message":"x","fields":[{"field":"reason","message":"Enter a reason."}]}`, 422, []string{"Not released Enter a reason."}, nil},
 		"unknown user":       {`422 {"code":"invalid","message":"x","fields":[{"field":"audience.users[0]","message":"does not exist"}]}`, 422, []string{"Not released Bo: does not exist"}, nil},
 		"something else":     {`422 {"code":"invalid","message":"The request is wrong.","fields":[{"field":"destination","message":"x"}]}`, 422, []string{"Not released The request is wrong."}, nil},
@@ -399,7 +399,7 @@ func TestReleaseTooLate(t *testing.T) {
 func TestRejectFile(t *testing.T) {
 	answers := releaseAnswers()
 	h, f, _ := newUI(t, answers)
-	has(t, "question", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file? a.bin This cannot be undone Reason The uploader reads this Reject Keep")
+	has(t, "question", text(ask(h, "GET", "/files/sub_1?reject")), "Reject this file? a.bin This cannot be undone Reason Visible to the uploader Reject Keep")
 
 	w := send(h, "/files/sub_1/reject", url.Values{"reason": {" "}})
 	if w.Code != http.StatusUnprocessableEntity || sent(t, f, rejectIt) != nil {

@@ -83,7 +83,7 @@ func (a *api) uploadProblem(r *http.Request, err error) error {
 		if full.Name == "running_uploads" {
 			return limitReached(full, fmt.Sprintf("You can run %d uploads at the same time.", full.Max))
 		}
-		return limitReached(full, fmt.Sprintf("You can have %d bytes in quarantine. The bytes of a finished submission count until they are removed.", full.Max))
+		return limitReached(full, fmt.Sprintf("You can have %d bytes in quarantine. A finished submission takes up space until its file is deleted.", full.Max))
 	}
 	is := func(target error) bool { return errors.Is(err, target) }
 	switch {
