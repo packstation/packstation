@@ -130,6 +130,9 @@ func Same(a, b *x509.Certificate) bool {
 	return bytes.Equal(a.RawSubject, b.RawSubject) && bytes.Equal(a.RawSubjectPublicKeyInfo, b.RawSubjectPublicKeyInfo)
 }
 
+// Key is the fingerprint of the key of a CA. It stays the same when the certificate of the CA is renewed.
+func Key(ca *x509.Certificate) [sha256.Size]byte { return sha256.Sum256(ca.RawSubjectPublicKeyInfo) }
+
 // ParseRequest returns the key of a certificate request. Everything else in it is ignored, because Central Packstation
 // decides what a certificate says.
 func ParseRequest(der []byte) (*mldsa.PublicKey, error) {

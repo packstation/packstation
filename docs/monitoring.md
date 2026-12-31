@@ -157,6 +157,9 @@ groups:
       - alert: PackstationCertificateExpires
         expr: packstation_certificate_remaining_seconds < 7 * 86400
         annotations: {summary: "The certificate {{ $labels.certificate }} expires in less than 7 days"}
+      - alert: PackstationCAEndsSoon
+        expr: packstation_certificate_remaining_seconds{certificate="ca"} < 90 * 86400
+        annotations: {summary: "The CA for workers ends in less than 90 days"}
       - alert: PackstationCleanupFails
         expr: packstation_cleanup_age_seconds > 3 * 3600
         annotations: {summary: "Old files in the store {{ $labels.store }} are not deleted"}

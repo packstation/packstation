@@ -86,6 +86,7 @@ func Join(ctx context.Context, db *pgxpool.Pool, ca *pki.CA, token string, key *
 			return err
 		}
 		all.Joined(Certificate{Number: number, Join: join, Fingerprint: pki.Fingerprint(cert)})
+		all.CA = new(Fingerprint(pki.Key(ca.Certificate)))
 		if _, err := tx.Exec(ctx, "UPDATE components SET certificates = $2, certificate_expires_at = $3, joined_at = clock_timestamp() WHERE id = $1", c.ID, all, cert.NotAfter); err != nil {
 			return err
 		}
@@ -122,7 +123,7 @@ func (s Shown) certificate() Certificate {
 
 // Identify returns the component that shows a certificate. Call it for every request: a removal and a replaced
 // certificate take effect with the next one. The error is ErrNone or ErrReplaced if the component is refused.
-func Identify(ctx context.Context, db *pgxpool.Pool, shown Shown, now time.Time, by audit.Source) (Component, error) {
+func Identify(ctx context.Context, db *pgxpool.Pool, ca *pki.CA, shown Shown, now time.Time, by audit.Source) (Component, error) {
 	var c Component
 	var all Certificates
 	var used bool
@@ -136,8 +137,9 @@ func Identify(ctx context.Context, db *pgxpool.Pool, shown Shown, now time.Time,
 		return Component{}, fmt.Errorf("identify component: %w", err)
 	}
 	ok, changed := all.Use(shown.certificate(), now)
-	if changed {
-		if ok, err = use(ctx, db, shown, now); err != nil {
+	key := Fingerprint(pki.Key(ca.Certificate))
+	if changed || all.learns(shown.certificate(), key) {
+		if ok, err = use(ctx, db, key, shown, now); err != nil {
 			return Component{}, fmt.Errorf("identify component: %w", err)
 		}
 	}
@@ -156,8 +158,8 @@ func Identify(ctx context.Context, db *pgxpool.Pool, shown Shown, now time.Time,
 	return c, nil
 }
 
-// use records the first use of a certificate. It decides again, because another request may have been faster.
-func use(ctx context.Context, db *pgxpool.Pool, shown Shown, now time.Time) (ok bool, err error) {
+// use records the first use of a certificate, and the CA. It decides again, because another request may have been faster.
+func use(ctx context.Context, db *pgxpool.Pool, ca Fingerprint, shown Shown, now time.Time) (ok bool, err error) {
 	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if _, err := lock(ctx, tx, shown.ID); err != nil {
 			return err
@@ -167,9 +169,11 @@ func use(ctx context.Context, db *pgxpool.Pool, shown Shown, now time.Time) (ok 
 			return err
 		}
 		var changed bool
-		if ok, changed = all.Use(shown.certificate(), now); !changed {
+		ok, changed = all.Use(shown.certificate(), now)
+		if learns := all.learns(shown.certificate(), ca); !changed && !learns {
 			return nil
 		}
+		all.CA = &ca
 		_, err = tx.Exec(ctx, "UPDATE components SET certificates = $2, certificate_expires_at = $3 WHERE id = $1", shown.ID, all, shown.Certificate.NotAfter)
 		return err
 	})

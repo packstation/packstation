@@ -754,7 +754,7 @@ func TestFirstUseAtTheSameTime(t *testing.T) {
 		state := &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert.Leaf}, VerifiedChains: [][]*x509.Certificate{{cert.Leaf, p.ca.Certificate}}}
 		identity, leaf, err := pki.Component(state, p.now())
 		if err == nil {
-			_, err = component.Identify(t.Context(), p.own, component.Shown{Identity: identity, Certificate: leaf}, p.now(), audit.Source{CorrelationID: "c"})
+			_, err = component.Identify(t.Context(), p.own, p.ca, component.Shown{Identity: identity, Certificate: leaf}, p.now(), audit.Source{CorrelationID: "c"})
 		}
 		if err != nil {
 			t.Errorf("%s: %v", what, err)

@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,7 @@ import (
 	"github.com/packstation/packstation/internal/auth/authtest"
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/config"
+	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/local"
 	"github.com/packstation/packstation/internal/pki"
@@ -1684,22 +1686,75 @@ func TestOnePortEndsTheOther(t *testing.T) {
 	}
 }
 
-func TestExpiredCA(t *testing.T) {
-	old, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now().AddDate(-11, 0, 0))
+func TestReportCA(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	if _, _, err := database.Migrate(t.Context(), owner, server); err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.Open(t.Context(), server)
 	if err != nil {
 		t.Fatal(err)
 	}
-	good, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	stopped, stop := context.WithCancel(t.Context())
-	stop()
-	for ca, want := range map[*pki.CA]int{old: 1, good: 0} {
-		var log bytes.Buffer
-		watchCA(stopped, ca, slog.New(slog.NewTextHandler(&log, nil)))
-		if n := strings.Count(log.String(), "level=ERROR"); n != want {
-			t.Errorf("%d errors, want %d: %s", n, want, log.String())
+	defer db.Close()
+	now := time.Now()
+	create := func() *pki.CA {
+		ca, err := pki.Create(filepath.Join(t.TempDir(), pki.File), now)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return ca
+	}
+	ca, other := create(), create()
+	if _, err := db.Exec(t.Context(), `
+		INSERT INTO components (id, kind, name, scanners, created_at, joined_at, certificate_expires_at, certificates) VALUES
+			('cmp_1', 'worker', 'w-2', '{clamav}', now(), now(), now() + interval '1 day', jsonb_build_object('ca', $1::text)),
+			('cmp_2', 'worker', 'w-1', '{clamav}', now(), now(), now() + interval '1 day', jsonb_build_object('ca', $1::text))`, fmt.Sprintf("%x", pki.Key(ca.Certificate))); err != nil {
+		t.Fatal(err)
+	}
+	end := ca.Certificate.NotAfter
+	const soon, locked, ended = "level=WARN msg=\"the internal CA ends soon", "level=ERROR msg=\"these workers cannot connect", "level=ERROR msg=\"the internal CA has expired"
+	for name, test := range map[string]struct {
+		ca    *pki.CA
+		now   time.Time
+		daily bool
+		want  []string // one for each line
+	}{
+		"good":                        {ca, now, true, nil},
+		"91 days left":                {ca, end.AddDate(0, 0, -91), true, nil},
+		"89 days left":                {ca, end.AddDate(0, 0, -89), true, []string{soon + ".* days_left=89"}},
+		"89 days left, an hour later": {ca, end.AddDate(0, 0, -89), false, nil},
+		"at the end":                  {ca, end, false, []string{ended}},
+		"not valid yet":               {ca, now.Add(-time.Hour), false, []string{"level=ERROR msg=\"the certificate of the internal CA does not work.* error=.*not yet valid"}},
+		"another CA":                  {other, now, false, []string{locked + ".* workers=\"\\[w-1 w-2\\]\""}},
+	} {
+		var log bytes.Buffer
+		reportCA(t.Context(), db, test.ca, test.now, test.daily, slog.New(slog.NewTextHandler(&log, nil)))
+		lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+		if log.Len() == 0 {
+			lines = nil
+		}
+		ok := len(lines) == len(test.want)
+		for i := range lines {
+			ok = ok && regexp.MustCompile(test.want[i]).MatchString(lines[i])
+		}
+		if !ok {
+			t.Errorf("%s: got %q, want %q", name, lines, test.want)
+		}
+	}
+
+	// It says so at the start, and not only after an hour. A stop is not an error.
+	ctx, stop := context.WithCancel(t.Context())
+	var log lockedBuffer
+	done := make(chan struct{})
+	go func() { defer close(done); watchCA(ctx, db, other, slog.New(slog.NewTextHandler(&log, nil))) }()
+	for !strings.Contains(log.String(), "these workers cannot connect") {
+		time.Sleep(time.Millisecond)
+	}
+	stop()
+	<-done
+	before := log.String()
+	watchCA(ctx, db, ca, slog.New(slog.NewTextHandler(&log, nil)))
+	if log.String() != before {
+		t.Errorf("after the stop: %s", log.String()[len(before):])
 	}
 }

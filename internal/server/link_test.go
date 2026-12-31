@@ -8,6 +8,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -143,7 +144,8 @@ func TestLinkRenews(t *testing.T) {
 }
 
 // caFor returns a CA whose certificate ends at different times. Its key and its name are always the same.
-func caFor(t *testing.T) func(end time.Time) *pki.CA {
+// names are the only ones that it can issue certificates for. None: all.
+func caFor(t *testing.T) func(end time.Time, names ...string) *pki.CA {
 	t.Helper()
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
@@ -153,11 +155,11 @@ func caFor(t *testing.T) func(end time.Time) *pki.CA {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return func(end time.Time) *pki.CA {
+	return func(end time.Time, names ...string) *pki.CA {
 		t.Helper()
 		c := &x509.Certificate{
 			SerialNumber: big.NewInt(end.Unix()), Subject: pkix.Name{CommonName: "a"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: end,
-			KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
+			KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true, PermittedDNSDomains: names,
 		}
 		der, err := x509.CreateCertificate(rand.Reader, c, c, key.PublicKey(), key)
 		if err != nil {
@@ -179,7 +181,7 @@ func caFor(t *testing.T) func(end time.Time) *pki.CA {
 // A worker trusts the certificate that the CA had when it joined. It gets the next one with a renewal, before that one ends.
 func TestLinkGetsTheNextCertificateOfTheCA(t *testing.T) {
 	const day = 24 * time.Hour
-	start := func(t *testing.T, end time.Duration) (*port, func(time.Time) *pki.CA, string, *link.Link) {
+	start := func(t *testing.T, end time.Duration) (*port, func(time.Time, ...string) *pki.CA, string, *link.Link) {
 		p, ca := newPort(t), caFor(t)
 		p.restart(ca(time.Now().Add(end)))
 		_, token := newWorker(t, p.public, "scan-1")
@@ -217,6 +219,102 @@ func TestLinkGetsTheNextCertificateOfTheCA(t *testing.T) {
 		p.works("after the end", l, "invalid")
 		p.works("after the end and a restart of the worker", p.mustOpen(dir, ""), "invalid")
 	})
+}
+
+// The certificate of the CA has a limit that stops new workers. The ones from before trust the previous certificate, so they
+// go on, and they must not get the new one.
+func TestBrokenCertificateOfTheCA(t *testing.T) {
+	p, ca := newPort(t), caFor(t)
+	year := time.Now().AddDate(1, 0, 0)
+	p.restart(ca(year))
+	_, token := newWorker(t, p.public, "scan-1")
+	dir := t.TempDir()
+	l := p.mustOpen(dir, token)
+	p.restart(ca(year.Add(time.Hour), "corp.example.org"))
+	_, token = newWorker(t, p.public, "scan-2")
+	if _, err := p.open(t.TempDir(), token); err == nil || !strings.Contains(err.Error(), "not permitted") {
+		t.Errorf("a new worker: %v", err)
+	}
+	p.later(21 * 24 * time.Hour)
+	if err := l.Renew(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p.works("renewed", l, "invalid")
+	p.works("renewed, after a restart", p.mustOpen(dir, ""), "invalid")
+}
+
+// Central Packstation remembers which CA a component trusts, so that it can name the ones that another ca.pem locks out.
+func TestCAOfAComponent(t *testing.T) {
+	p := newPort(t)
+	w := p.joined("scan-1")
+	stored := func() (text *string) {
+		t.Helper()
+		if err := p.db.QueryRow(t.Context(), "SELECT certificates->>'ca' FROM components").Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	change := func(sql string) {
+		t.Helper()
+		if _, err := p.db.Exec(t.Context(), "UPDATE components SET "+sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	others := func(ca *pki.CA) string {
+		t.Helper()
+		names, err := component.OfAnotherCA(t.Context(), p.users, ca.Certificate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(names, " ")
+	}
+	want := fmt.Sprintf("%x", pki.Key(p.ca.Certificate))
+	if got := stored(); got == nil || *got != want {
+		t.Errorf("after the join: %v, want %s", got, want)
+	}
+
+	// The release before does not know the value, and drops it when it stores a certificate.
+	for _, sql := range []string{"certificates = certificates - 'ca'", "certificates = certificates || '{\"ca\": null}'"} {
+		change(sql)
+		if n := others(p.ca); n != "" {
+			t.Errorf("not known yet, but named: %s", n)
+		}
+		w.use("the next request", w.cert, "")
+		if got := stored(); got == nil || *got != want {
+			t.Errorf("%s, after a request: %v, want %s", sql, got, want)
+		}
+	}
+
+	// The previous certificate still works for some minutes. It ends earlier, and that must not be stored.
+	p.later(21 * 24 * time.Hour)
+	before := w.cert
+	next := w.renew(before)
+	w.use("the renewal", next, "")
+	change("certificates = certificates - 'ca'")
+	w.use("the one before", before, "")
+	c := call(t, p.public, admin, "GET", components+"/"+w.id, "").body
+	if end, _ := time.Parse(time.RFC3339, fmt.Sprint(c["certificate_expires_at"])); !end.Equal(next.Leaf.NotAfter) {
+		t.Errorf("the API shows the end %v, want %v", end, next.Leaf.NotAfter)
+	}
+	w.use("the renewal again", next, "")
+
+	other, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	newWorker(t, p.public, "never-joined")
+	p.joined("scan-0")
+	if got := others(p.ca); got != "" {
+		t.Errorf("the right CA: %s", got)
+	}
+	if got := others(other); got != "scan-0 scan-1" {
+		t.Errorf("another CA: %q", got)
+	}
+	change("certificate_expires_at = now() WHERE name = 'scan-1'")
+	change("removed_at = now() WHERE name = 'scan-0'")
+	if got := others(other); got != "" {
+		t.Errorf("another CA, one expired and one removed: %q", got)
+	}
 }
 
 func TestLinkKeepsTheToken(t *testing.T) {

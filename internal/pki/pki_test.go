@@ -10,11 +10,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -377,6 +379,77 @@ func TestJoinChecksTheChain(t *testing.T) {
 	c.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return fake, nil }
 	if got, err := ask(t, port(t, c, now), JoinTLS(Fingerprint(ca.Certificate), now)); err == nil {
 		t.Errorf("answered %q", got)
+	}
+}
+
+// signedBy returns the CA with another certificate for its key, as a company would make it.
+func (ca *CA) signedBy(t *testing.T, change func(*x509.Certificate)) *CA {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &x509.Certificate{
+		SerialNumber: big.NewInt(2), RawSubject: ca.Certificate.RawSubject, NotBefore: start.Add(-time.Hour), NotAfter: start.AddDate(3, 0, 0),
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
+		SubjectKeyId: []byte("not the one of Packstation"),
+	}
+	change(c)
+	der, err := x509.CreateCertificate(rand.Reader, c, &x509.Certificate{Subject: pkix.Name{CommonName: "Example Root"}}, ca.key.PublicKey(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &CA{Certificate: cert, key: ca.key}
+}
+
+func TestCheck(t *testing.T) {
+	ca := newCA(t)
+	if err := ca.Check(start); err != nil {
+		t.Errorf("a CA from Packstation: %v", err)
+	}
+	const byWorker, byCentral = "the certificate of Central Packstation is refused", "the certificate of a worker is refused"
+	both := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}
+	_, all4, _ := net.ParseCIDR("0.0.0.0/0")
+	_, all6, _ := net.ParseCIDR("::/0")
+	for name, test := range map[string]struct {
+		change func(*x509.Certificate)
+		want   string // in the error. Empty: none.
+	}{
+		"signed by a company": {func(*x509.Certificate) {}, ""},
+		"all limits that fit": {func(c *x509.Certificate) {
+			c.ExtKeyUsage, c.PermittedDNSDomainsCritical, c.PermittedDNSDomains = both, true, []string{CentralName}
+			c.ExcludedIPRanges = []*net.IPNet{all4, all6}
+		}, ""},
+		"only other names":     {func(c *x509.Certificate) { c.PermittedDNSDomains = []string{"corp.example.org"} }, byWorker},
+		"this name is refused": {func(c *x509.Certificate) { c.ExcludedDNSDomains = []string{CentralName} }, byWorker},
+		"only for clients":     {func(c *x509.Certificate) { c.ExtKeyUsage = both[:1] }, byWorker},
+		"only for servers":     {func(c *x509.Certificate) { c.ExtKeyUsage = both[1:] }, byCentral},
+		"a rule that nobody knows": {func(c *x509.Certificate) {
+			c.ExtraExtensions = []pkix.Extension{{Id: asn1.ObjectIdentifier{1, 2, 3}, Critical: true, Value: []byte{5, 0}}}
+		}, "unhandled critical extension"},
+		"cannot sign":   {func(c *x509.Certificate) { c.KeyUsage = x509.KeyUsageDigitalSignature }, "refused"},
+		"expired":       {func(c *x509.Certificate) { c.NotAfter = start }, "expired"},
+		"not valid yet": {func(c *x509.Certificate) { c.NotBefore = start.Add(time.Second) }, "not yet valid"},
+	} {
+		if err := ca.signedBy(t, test.change).Check(start); (err == nil) != (test.want == "") || err != nil && !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v, want %q", name, err, test.want)
+		}
+	}
+}
+
+func TestSameCA(t *testing.T) {
+	ca, other := newCA(t), newCA(t)
+	next := ca.signedBy(t, func(*x509.Certificate) {})
+	named := ca.signedBy(t, func(c *x509.Certificate) { c.RawSubject, c.Subject = nil, pkix.Name{CommonName: "b"} })
+	if !Same(ca.Certificate, next.Certificate) || Same(ca.Certificate, other.Certificate) || Same(ca.Certificate, named.Certificate) {
+		t.Error("the same CA is one with the same key and the same name")
+	}
+	if Key(ca.Certificate) != Key(next.Certificate) || Key(ca.Certificate) == Key(other.Certificate) {
+		t.Error("the fingerprint is not about the key")
 	}
 }
 
