@@ -1,5 +1,7 @@
 # Packstation
 
+[![Build](https://img.shields.io/github/actions/workflow/status/packstation/packstation/release.yml?branch=main&label=build)](https://github.com/packstation/packstation/actions/workflows/release.yml?query=branch%3Amain)
+[![Release](https://img.shields.io/github/v/release/packstation/packstation)](https://github.com/packstation/packstation/releases/latest)
 [![CodeQL](https://github.com/packstation/packstation/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/packstation/packstation/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Documentation](https://github.com/packstation/packstation/actions/workflows/docs.yml/badge.svg?branch=main)](https://packstation.github.io/packstation/)
 [![Go](https://img.shields.io/github/go-mod/go-version/packstation/packstation)](go.mod)
