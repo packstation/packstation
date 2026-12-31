@@ -39,6 +39,8 @@ func TestListsHaveAPlanForEachValue(t *testing.T) {
 		releases + "?releasable=true",
 		releases + "?received=true&filename=a",
 		releases + "?received=true&current=false",
+		scans,
+		scans + "?verdict=CLEAN&scanner=clamav&since=2026-01-31T12:00:00Z",
 		"/api/v1/events?result=refused",
 		"/api/v1/events?filename=a",
 	} {

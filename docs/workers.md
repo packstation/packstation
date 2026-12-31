@@ -39,6 +39,7 @@ packstation init --admin-user ada --worker scanner-1
 
 - The names of the scanners must match the policy. A worker only gets jobs for its own scanners.
 - The name and the scanners cannot be changed. Remove the worker and register it again.
+- Releasers can see the name in the scan results, so don't put anything confidential in it.
 - If your policy requires two scanners for independent results, run each worker on its own host. Otherwise, a fault or an attacker on that host affects both results.
 - A join token works once and for one hour.
 

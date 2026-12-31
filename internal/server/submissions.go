@@ -315,14 +315,61 @@ func (a *api) listInspections(w http.ResponseWriter, r *http.Request, c caller) 
 	if err != nil {
 		return err
 	}
-	if _, err := a.visible(r, c); err != nil {
+	f, err := a.visible(r, c)
+	if err != nil {
 		return err
 	}
-	all, err := inspection.List(r.Context(), a.DB, r.PathValue("id"), after, limit+1)
+	all, err := inspection.List(r.Context(), a.DB, c.User, f, r.PathValue("id"), after, limit+1)
 	if err != nil {
 		return err
 	}
 	writePage(w, all, limit, inspection.Inspection.Position)
+	return nil
+}
+
+// scansFor is the period of the list of all scans if the request does not name one.
+const scansFor = 30 * 24 * time.Hour
+
+func (a *api) listScans(w http.ResponseWriter, r *http.Request, c caller) error {
+	q := r.URL.Query()
+	f := inspection.Filter{Verdict: q.Get("verdict"), Scanner: q.Get("scanner")}
+	if f.Verdict != "" && !slices.Contains(verdicts, f.Verdict) {
+		return badRequest("verdict must be " + verdictNames + ".")
+	}
+	var err error
+	if f.Since, f.Until, err = period(r); err != nil {
+		return err
+	}
+	used := struct {
+		Since    time.Time  `json:"since"`
+		Until    *time.Time `json:"until"`
+		Scanners []string   `json:"scanners"` // for the filter. Only policy:manage can read the policy itself.
+	}{}
+	end := time.Now()
+	if !f.Until.IsZero() {
+		used.Until, end = &f.Until, f.Until
+	}
+	if f.Since.IsZero() {
+		f.Since = end.Add(-scansFor).UTC().Truncate(time.Second)
+	}
+	if f.Since.Year() < 0 { // JSON has no such time
+		return badRequest("until is too early.")
+	}
+	used.Since = f.Since
+	limit, after, err := paging[inspection.Position](r)
+	if err != nil {
+		return err
+	}
+	all, err := inspection.ListResults(r.Context(), a.DB, c.User, f, after, limit+1)
+	if err != nil {
+		return err
+	}
+	p, err := policy.Readable(r.Context(), a.DB)
+	if err != nil {
+		return err
+	}
+	used.Scanners = p.Scanners()
+	writePageOf(w, used, all, limit, inspection.Result.Position)
 	return nil
 }
 

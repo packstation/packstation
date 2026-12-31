@@ -98,7 +98,7 @@ var actions = []actionGroup{
 
 // lookups are what somebody only looked at. They are events if they were refused.
 var lookups = map[string]string{
-	"submission.list": "Files opened", "submission.read": "File opened", "submission.read_history": "File opened", "submission.read_inspections": "File opened",
+	"submission.list": "Files opened", "submission.read": "File opened", "submission.read_history": "File opened", "submission.read_inspections": "File opened", "scan.list": "Scans opened",
 	"release.list": "Releases opened", "release.read": "Release opened",
 	"user.list": "Users opened", "user.read_access": "User opened", "local_user.list": "Users opened", "local_user.read": "User opened",
 	"group.list": "Groups opened", "group.search_directory": "LDAP groups opened", "group.read": "Group opened", "group.list_members": "Group opened", "grant.list": "Roles opened", "role.list": "Roles opened", "role.read": "Role opened",

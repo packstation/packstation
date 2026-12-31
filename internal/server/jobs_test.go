@@ -23,6 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/inspection"
@@ -915,7 +916,7 @@ func TestReturnedScans(t *testing.T) {
 	}
 	shown := func(want int) {
 		t.Helper()
-		list, err := inspection.List(t.Context(), p.db, sub, nil, 10)
+		list, err := inspection.List(t.Context(), p.db, access.User{}, access.File{}, sub, nil, 10)
 		if err != nil || len(list) != 1 || list[0].Attempts != want {
 			t.Errorf("%+v, %v, want %d attempts", list, err, want)
 		}
@@ -966,7 +967,7 @@ func TestStoppedScanner(t *testing.T) {
 	}
 	next := func() *time.Time {
 		t.Helper()
-		list, err := inspection.List(t.Context(), p.db, bad, nil, 10)
+		list, err := inspection.List(t.Context(), p.db, access.User{}, access.File{}, bad, nil, 10)
 		if err != nil || len(list) != 1 {
 			t.Fatalf("%+v, %v", list, err)
 		}

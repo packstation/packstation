@@ -238,3 +238,19 @@ With very many open files, counting takes a few seconds. Add `max=1000` to stop 
 With the `admin` role, or a [custom role](roles.md#custom-roles) with the permission `components:manage`, the response also contains `scanners_not_ready`: the scanners that the policy requires and that no worker has [ready](workers.md#states). New uploads wait until one does.
 
 Both requests leave out your own uploads if you don't have `submissions:release-own`. Add `include_own=true` to include them. `own_upload_reason` contains the reason why a file is treated as your own upload.
+
+### Scan results of all files
+
+`GET /api/v1/scans` returns every finished scan of the files that you can read with `submissions:read`, newest first. This example lists the files in which a scanner found malware:
+
+```bash
+curl -s -H "Authorization: Bearer $token" \
+  'https://packstation.example.org/api/v1/scans?verdict=MALICIOUS&since=2026-01-01T00:00:00Z' | jq
+```
+
+- **Period:** without `since`, the list contains the last 30 days. `since` and `until` in the response show the period.
+- **Filters:** `verdict` is one of the [scan results](my-parcels.md#scan-results), `scanner` the name of a scanner. `scanners` in the response contains the names from the [policy](policy.md).
+- **Your own uploads** are missing if your role doesn't include them. Use [`GET /api/v1/submissions/{id}/inspections`](my-parcels.md#with-the-api) for those.
+- **Failed scans** have no result and are not in the list.
+
+A long period can be slow if your role is limited to the uploads of some users or groups. If the request returns `503` after 10 seconds, choose a shorter period.

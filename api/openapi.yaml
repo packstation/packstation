@@ -2138,6 +2138,61 @@ paths:
         "422": {$ref: "#/components/responses/Invalid"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/scans:
+    get:
+      tags: [Submissions]
+      operationId: listScans
+      summary: List the scan results of all files
+      description: |
+        Newest first, with every finished scan of a file. Waiting, running and failed scans have no result and are not in the list.
+
+        Contains only files that the caller can read with `submissions:read`. Own uploads outside the limit of a releaser are missing: read them with `GET /api/v1/submissions/{id}/inspections`.
+      x-permission: submissions:read
+      parameters:
+        - name: verdict
+          in: query
+          description: Only scans with this result
+          schema: {$ref: "#/components/schemas/Verdict"}
+        - name: scanner
+          in: query
+          description: Only scans of the scanner with exactly this name
+          schema: {type: string, minLength: 1, maxLength: 255}
+        - name: since
+          in: query
+          description: Only scans that ended at or after this time. The default is 30 days before `until`, or before now.
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          description: Only scans that ended before this time
+          schema: {type: string, format: date-time}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of scan results
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [since, until, scanners, items, next_cursor]
+                properties:
+                  since: {type: string, format: date-time, description: "Start of the period of this list, also if the request had no `since`"}
+                  until: {type: [string, "null"], format: date-time, description: "End of the period. `null` if the request had no `until`."}
+                  scanners:
+                    type: array
+                    description: Names of the scanners in the current policy, sorted. The list can also contain results of scanners that were removed from the policy.
+                    items: {type: string}
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/ScanResult"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/submissions/{id}/retry:
     parameters:
       - $ref: "#/components/parameters/SubmissionId"
@@ -4249,21 +4304,59 @@ components:
             - type: "null"
         created_at: {type: string, format: date-time}
         next_attempt_at: {type: [string, "null"], format: date-time, description: "A waiting scan doesn't start before this time, for example after a failed attempt. `null` if there is no such time."}
+        worker:
+          description: The worker that scans the file or scanned it last, `null` if there was none. Only with `submissions:read` for this file.
+          oneOf:
+            - $ref: "#/components/schemas/ScanWorker"
+            - type: "null"
+
+    ScanWorker:
+      type: object
+      required: [name, removed]
+      properties:
+        id:
+          $ref: "#/components/schemas/ComponentId"
+          description: Only with `components:manage`
+        name: {type: string, examples: [scan-1]}
+        removed: {type: boolean, description: Whether the worker was removed. A new worker can have the same name.}
+
+    ScanResult:
+      type: object
+      description: One finished scan
+      required: [id, scanner, submission, worker, evidence]
+      properties:
+        id: {$ref: "#/components/schemas/InspectionId"}
+        scanner: {type: string, examples: [clamav]}
+        submission:
+          type: object
+          required: [id, filename, uploader]
+          properties:
+            id: {$ref: "#/components/schemas/SubmissionId"}
+            filename: {type: string, examples: [report.pdf]}
+            uploader: {$ref: "#/components/schemas/User"}
+        worker:
+          description: The worker that scanned the file, `null` if it is unknown
+          oneOf:
+            - $ref: "#/components/schemas/ScanWorker"
+            - type: "null"
+        evidence: {$ref: "#/components/schemas/Evidence"}
+
+    Verdict:
+      type: string
+      description: |
+        - `CLEAN`: scanned completely, nothing found
+        - `MALICIOUS`: malware found
+        - `SUSPICIOUS`: the scanner found something that is not certainly malware. The `type` of its findings says what they are about.
+        - `UNKNOWN`: the scanner did not scan all of the file, for example an encrypted archive
+        - `UNSUPPORTED`: the scanner does not check files of this format
+      enum: [CLEAN, MALICIOUS, SUSPICIOUS, UNKNOWN, UNSUPPORTED]
 
     Evidence:
       type: object
       required: [id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, engine_version, signature_version, signature_time, started_at, finished_at]
       properties:
         id: {$ref: "#/components/schemas/EvidenceId"}
-        verdict:
-          type: string
-          description: |
-            - `CLEAN`: scanned completely, nothing found
-            - `MALICIOUS`: malware found
-            - `SUSPICIOUS`: the scanner found something that is not certainly malware. The `type` of its findings says what they are about.
-            - `UNKNOWN`: the scanner did not scan all of the file, for example an encrypted archive
-            - `UNSUPPORTED`: the scanner does not check files of this format
-          enum: [CLEAN, MALICIOUS, SUSPICIOUS, UNKNOWN, UNSUPPORTED]
+        verdict: {$ref: "#/components/schemas/Verdict"}
         findings:
           type: array
           items:

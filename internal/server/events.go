@@ -18,13 +18,9 @@ func (a *api) listEvents(w http.ResponseWriter, r *http.Request, _ caller) error
 		ActorID: q.Get("actor_id"), Action: q.Get("action"), Result: q.Get("result"), SubmissionID: q.Get("submission_id"),
 		ReleaseID: q.Get("release_id"), Filename: q.Get("filename"), Digest: q.Get("digest"),
 	}
-	for name, at := range map[string]*time.Time{"since": &f.Since, "until": &f.Until} {
-		if s := q.Get(name); s != "" {
-			var err error
-			if *at, err = time.Parse(time.RFC3339, s); err != nil {
-				return badRequest(name + " must be a time such as 2026-01-31T12:00:00Z.")
-			}
-		}
+	var err error
+	if f.Since, f.Until, err = period(r); err != nil {
+		return err
 	}
 	if f.Result != "" && !slices.Contains([]string{audit.OK, audit.Refused, audit.Failed}, f.Result) {
 		return badRequest("result must be ok, refused or failed.")
@@ -42,6 +38,18 @@ func (a *api) listEvents(w http.ResponseWriter, r *http.Request, _ caller) error
 	}
 	writePage(w, events, limit, audit.Event.Position)
 	return nil
+}
+
+// period reads the parameters since and until. A time that is not there is zero.
+func period(r *http.Request) (since, until time.Time, err error) {
+	for name, at := range map[string]*time.Time{"since": &since, "until": &until} {
+		if s := r.URL.Query().Get(name); s != "" {
+			if *at, err = time.Parse(time.RFC3339, s); err != nil {
+				return since, until, badRequest(name + " must be a time such as 2026-01-31T12:00:00Z.")
+			}
+		}
+	}
+	return since, until, nil
 }
 
 func (a *api) readEvent(w http.ResponseWriter, r *http.Request, _ caller) error {
