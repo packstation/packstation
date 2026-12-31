@@ -527,7 +527,7 @@ func TestMessage(t *testing.T) {
 		"clamav did not scan all of the file. The policy does not allow the release.":                                                        {Outcome: Deny, Code: unknown, Scanner: "clamav"},
 		"The groups of the uploader are not known. The policy requires a person to release the file.":                                        {Outcome: RequireApproval, Code: uploaderGroupsUnknown},
 		"With several identity providers, only a rule for certain groups releases a file. The policy requires a person to release the file.": {Outcome: RequireApproval, Code: ruleForEveryone, Rule: "fast"},
-		"A deny rule has an unknown directory group. The policy requires a person to release the file.":                                      {Outcome: RequireApproval, Code: denyGroupUnknown, Rule: "no"},
+		"A deny rule has an unknown group. The policy requires a person to release the file.":                                                {Outcome: RequireApproval, Code: denyGroupUnknown, Rule: "no"},
 	} {
 		if got := d.Message(); got != want {
 			t.Errorf("%q, want %q", got, want)

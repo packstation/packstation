@@ -1020,7 +1020,7 @@ paths:
       tags: [Grants]
       operationId: listGroupMembers
       summary: List the members of a Packstation group
-      description: Sorted by the time they were added. `not_managed` for `local:everyone` and for groups of the identity provider.
+      description: Sorted by the time they were added. `not_managed` for `local:everyone` and for groups of the identity provider or the LDAP directory.
       x-permission: submissions:release or access:manage
       parameters:
         - name: id
@@ -1054,7 +1054,7 @@ paths:
       tags: [Grants]
       operationId: addGroupMember
       summary: Add a member to a Packstation group
-      description: A member is a user or a group of the identity provider. It has the roles of the group from its next request. A group can have 1000 members, then you get `limit_reached`. For more, add a group of the identity provider.
+      description: A member is a user or a group of the identity provider or the LDAP directory. It has the roles of the group from its next request. A group can have 1000 members, then you get `limit_reached`. For more, add a group of the identity provider or the LDAP directory.
       x-permission: access:manage
       parameters:
         - name: id
@@ -3120,7 +3120,7 @@ components:
           type: string
           enum: [directory, packstation]
           description: |
-            - `directory`: the members come from the identity provider
+            - `directory`: the members come from the identity provider or the LDAP directory
             - `packstation`: the members are managed in Packstation. The name starts with `local:`. All users are members of `local:everyone`, except for those of an identity provider with `everyone: false`.
     GroupMemberId: {type: string, pattern: "^mbr_[A-Za-z0-9]+$", examples: [mbr_4Hs9bN2kRt7Y]}
     GroupMember:
@@ -3147,7 +3147,7 @@ components:
             member_count:
               type: [integer, "null"]
               minimum: 0
-              description: Number of direct members, users and groups. `null` for `local:everyone` and for identity provider groups, because Packstation doesn't have the full list of members.
+              description: Number of direct members, users and groups. `null` for `local:everyone` and for groups of the identity provider or the LDAP directory, because Packstation doesn't have the full list of members.
             grants:
               type: array
               description: Active grants of this group, newest first. Includes grants of Packstation groups that have this group as a member, see `group` in each grant. Grants of `local:everyone` are not included.
@@ -3161,7 +3161,7 @@ components:
               type: array
               uniqueItems: true
               items: {type: string, enum: [grant, policy, release, service_account]}
-              description: What names the group and prevents its deletion. Not set for a group that cannot be deleted at all, such as `local:everyone` or a group of the identity provider.
+              description: What names the group and prevents its deletion. Not set for a group that cannot be deleted at all, such as `local:everyone` or a group of the identity provider or the LDAP directory.
     DirectoryGroup:
       type: object
       required: [name, display_name, place, added]
@@ -4346,7 +4346,7 @@ components:
             - `default`: no rule matched
             - `uploader_groups_unknown`: the token of the uploader did not contain the groups claim, so a rule for certain groups could apply. It could deny the release, or require a person where another rule would release the file.
             - `rule_for_everyone`: several identity providers are configured, and the policy rule that would release the file has no `from`, or `local:everyone` in it
-            - `deny_group_unknown`: a `deny` rule of the policy has a group of a directory that was never added or seen in a sign-in, or that belongs to a replaced directory. No file is released automatically until you add the unknown group, or change the rule or the Packstation group.
+            - `deny_group_unknown`: a `deny` rule of the policy has a group that was never added or seen in a sign-in, or that belongs to a replaced directory. No file is released automatically until you add the unknown group, or change the rule or the Packstation group.
           enum: [malicious, evidence_missing, evidence_too_old, signatures_too_old, unknown, suspicious, unsupported, rule, default, uploader_groups_unknown, rule_for_everyone, deny_group_unknown]
         scanner: {type: [string, "null"]}
         rule: {type: [string, "null"], description: "Name of the policy rule; `null` if none decided. With `rule_for_everyone`, the rule that would have released the file. With `deny_group_unknown`, the `deny` rule. Only with `submissions:read`."}
@@ -4471,7 +4471,7 @@ components:
         properties:
           rule: {type: string, description: Name of the rule}
           group: {type: string, description: The group as the rule names it}
-          member: {type: [string, "null"], description: "The directory group, if `group` is a Packstation group. Otherwise `null`."}
+          member: {type: [string, "null"], description: "The unknown group, if `group` is a Packstation group that contains it. Otherwise `null`."}
           reason:
             type: string
             enum: [unknown, previous_directory]

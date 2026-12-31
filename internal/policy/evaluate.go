@@ -480,6 +480,6 @@ func (d Decision) Message() string {
 
 		uploaderGroupsUnknown: "The groups of the uploader are not known.",
 		ruleForEveryone:       "With several identity providers, only a rule for certain groups releases a file.",
-		denyGroupUnknown:      "A deny rule has an unknown directory group.",
+		denyGroupUnknown:      "A deny rule has an unknown group.",
 	}[d.Code] + " " + then)
 }
