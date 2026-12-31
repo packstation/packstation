@@ -21,6 +21,10 @@ The user can be a username, an email address, a Packstation user ID, or the user
 
 After a block is undone, the user has to sign in again in the browser.
 
+## Files that the user released
+
+A block doesn't end the releases that this user approved. If the account was misused, [revoke](shipments.md#revoke-a-release) them. To find them, open **Audit**, enter the user under **Done by** and select the action **Release**.
+
 ## When a user leaves
 
 Block the user in Packstation too, not only at your identity provider or in your LDAP directory. If the user has several accounts, block each of them. Without a block, access ends later:

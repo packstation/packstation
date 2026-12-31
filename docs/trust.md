@@ -26,7 +26,7 @@ The token of a [service account](service-accounts.md) grants all the permissions
 
 By default, a releaser approves every file. If a policy rule releases clean files automatically, a compromised worker can get malware released. See [If a worker was compromised](after-a-compromise.md#if-a-worker-was-compromised).
 
-An approval helps only if the releaser checks more than the scan result, for example who uploaded the file and why. The text of a finding also comes from the worker, so don't follow instructions in it.
+An approval helps only if the releaser checks more than the scan result, for example who uploaded the file and why. The text of a finding and the error of a failed scan also come from the worker, so don't follow instructions in them. The uploader can read them, too.
 
 ### Changed files
 
