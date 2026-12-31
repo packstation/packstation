@@ -46,6 +46,7 @@ type result struct {
 	Engine        string     `json:"engine_version"`
 	Signatures    string     `json:"signature_version"`
 	SignatureTime *time.Time `json:"signature_time"`
+	StartedAt     time.Time  `json:"started_at"`
 	FinishedAt    time.Time  `json:"finished_at"`
 }
 
@@ -275,10 +276,15 @@ func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 		byScanner[c.Scanner] = append(byScanner[c.Scanner], c)
 	}
 	line := func(name string, c scan, timed bool) row {
+		at := ""
 		if timed {
-			return c.row(name, u.at(c.at()))
+			at = u.at(c.at())
 		}
-		return c.row(name, "")
+		r := c.row(name, at)
+		if ran := c.ran(); full && ran != "" && (timed || c.Result == nil) { // the newest result has this with its versions
+			r.Small = strings.TrimPrefix(r.Small+", "+ran, ", ")
+		}
+		return r
 	}
 	var versions, earlier []row
 	for _, scanner := range slices.Sorted(maps.Keys(byScanner)) {
@@ -309,7 +315,7 @@ func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 			}
 		}
 		if v := newest.versions(); v != "" {
-			versions = append(versions, row{Name: name, Text: v})
+			versions = append(versions, row{Name: name, Text: v, Small: newest.ran()})
 		}
 	}
 	if named && len(s.Rows) == 1 && all[0].Result != nil {
@@ -353,6 +359,31 @@ func (s scan) details() (rows []row) {
 		rows = append(rows, row{Name: "Finding", Value: found, More: more})
 	}
 	return rows
+}
+
+// ran says how long the scan took and which worker did it, as far as that is known.
+func (s scan) ran() string {
+	var parts []string
+	if s.Result != nil && !s.Result.StartedAt.IsZero() {
+		parts = append(parts, took(s.Result.FinishedAt.Sub(s.Result.StartedAt)))
+	}
+	if s.Worker != nil {
+		parts = append(parts, "on "+s.Worker.String())
+	}
+	return strings.Join(parts, " ")
+}
+
+// took writes how long a scan took. Most take seconds.
+func took(d time.Duration) string {
+	switch seconds := int(d.Seconds()); {
+	case seconds < 1:
+		return "less than 1 s"
+	case seconds < 60:
+		return strconv.Itoa(seconds) + " s"
+	case seconds < 3600 && seconds%60 > 0:
+		return strconv.Itoa(seconds/60) + " min " + strconv.Itoa(seconds%60) + " s"
+	}
+	return lasted(d)
 }
 
 // versions says with what a result was made.

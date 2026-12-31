@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 const retryFile = "POST /api/v1/submissions/sub_1/retry"
@@ -327,6 +328,27 @@ func TestNeedsApprovalAndDecidedAgain(t *testing.T) {
 			page = text(ask(h, "GET", "/files/sub_1"))
 			has(t, name+", uploader", page, c.uploader)
 			hasNot(t, name+", uploader", page, "Rule", "policy-18")
+		}
+	}
+}
+
+// Those who can read the file see how long each scan took and which worker did it. The uploader does not.
+func TestDurationAndWorker(t *testing.T) {
+	scanBy := func(worker, scan string) string {
+		return strings.Replace(scan, `"attempts"`, `"worker":`+worker+`,"attempts"`, 1)
+	}
+	from := func(start, end string) string { return found("CLEAN", end, `,"started_at":"`+start+`"`) }
+	const here, gone = `{"name":"scan-<1>","removed":false}`, `{"name":"scan-0","removed":true}`
+	answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", ""), itsHistory: grants(waits, scanned, received, started), sameContent: noGrants, itsScans: grants(
+		scanBy(here, aScan("clamav", second, "finished", from("2026-12-28T11:01:48Z", "2026-12-28T11:02:00Z"))), scanBy(here, noAnswer),
+		scanBy(gone, aScan("clamav", first, "finished", from("2026-12-28T09:04:15Z", "2026-12-28T09:06:00Z"))), scanBy("null", aScan("yara", first, "finished", from(first, first))))}
+	h, _, _ := newUI(t, answers)
+	has(t, "releaser", text(ask(h, "GET", "/files/sub_1")), "at the scan 12 s on scan-&lt;1&gt; yara Version", "less than 1 s Earlier scans", "3 attempts, on scan-&lt;1&gt;", "28 Dec 2026, 10:06, 1 min 45 s on scan-0, removed")
+	answers["GET /api/v1/me"] = aSubmitter
+	hasNot(t, "uploader", text(ask(h, "GET", "/files/sub_1")), "12 s", "1 min 45 s", "less than", "scan-")
+	for d, want := range map[time.Duration]string{-time.Second: "less than 1 s", 59 * time.Second: "59 s", time.Minute: "1 min", time.Hour: "1 h", 90 * time.Minute: "1 h 30 min"} {
+		if got := took(d); got != want {
+			t.Errorf("%s: %q instead of %q", d, got, want)
 		}
 	}
 }
