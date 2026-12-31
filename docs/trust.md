@@ -47,10 +47,10 @@ This doesn't protect against an attacker who controls nginx, or both the storage
 | Role | Can | Can't |
 |---|---|---|
 | `submitter` | Upload files, suggest who receives them, and find all users and groups by name | Release a file |
-| `releaser` | Release files of other users to any user or group that the policy allows | Release their own uploads without [`submissions:release-own`](roles.md#own-uploads), change roles or the policy |
-| `security_officer` | The same as `releaser`. Change the questions of both forms and the [policy](#security-officers-can-weaken-the-policy) | Release their own uploads without [`submissions:release-own`](roles.md#own-uploads), change roles, or save a policy with automatic releases without [`policy:automatic-release`](roles.md#automatic-releases) |
+| `releaser` | Release files of other users to any user or group that the policy allows | Release their own uploads without [`submissions:release-own`](roles.md#own-uploads), release files [to themselves](policy.md#releases-to-the-releaser) unless the policy allows it, change roles or the policy |
+| `security_officer` | The same as `releaser`. Change the questions of both forms and the [policy](#security-officers-can-weaken-the-policy) | Release their own uploads without [`submissions:release-own`](roles.md#own-uploads), release files [to themselves](policy.md#releases-to-the-releaser) unless the policy allows it, change roles, or save a policy with automatic releases without [`policy:automatic-release`](roles.md#automatic-releases) |
 | `auditor` | Read all audit events | Change anything |
-| `admin` | Release files, change roles and the policy | Release their own uploads directly without [`submissions:release-own`](roles.md#own-uploads) |
+| `admin` | Release files, change roles and the policy | Release their own uploads directly without [`submissions:release-own`](roles.md#own-uploads), or release files [to themselves](policy.md#releases-to-the-releaser) unless the policy allows it |
 | [Custom role](roles.md#custom-roles) | What its permissions allow | Manage roles and users |
 
 ### Admins are trusted
@@ -65,7 +65,7 @@ All of these are in the audit log.
 
 ### Security officers can weaken the policy
 
-A security officer can make the checks weaker and then release a file of another user, without a second person. For example, they can allow older scan results and signatures, or remove a required scanner. All of these are in the audit log.
+A security officer can make the checks weaker and then release a file of another user, without a second person. For example, they can allow older scan results and signatures, or remove a required scanner. They can also let releasers [release files to themselves](policy.md#releases-to-the-releaser), and then download the file. All of these are in the audit log.
 
 - A file that a scanner reported as malicious is always rejected.
 - If the policy only requires [scanners that don't find malware](policy.md#scanners-that-dont-find-malware), nobody looks for malware.

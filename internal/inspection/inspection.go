@@ -278,6 +278,7 @@ type Authorization struct {
 	Releaser    string // user ID; empty: a rule
 	Rule        string
 	OwnUpload   bool // of the releaser
+	NotByGroup  bool // a group in the audience does not count for the releaser
 	Reason      string
 	Declared    *compliance.Declaration // the answers of the releaser; nil: a rule
 	ExpiresAt   *time.Time
@@ -294,10 +295,10 @@ func Authorize(ctx context.Context, tx pgx.Tx, submission string, a Authorizatio
 		form, answers = &d.Form.Number, d.Values
 	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO authorizations (id, evaluation_id, releaser, policy_rule, own_upload, reason, form_version, answers, expires_at, created_at)
-		SELECT $1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''), $9, $10, coalesce($7, t + make_interval(secs => $8)), t FROM clock_timestamp() t
+		INSERT INTO authorizations (id, evaluation_id, releaser, policy_rule, own_upload, reason, form_version, answers, expires_at, created_at, not_by_group)
+		SELECT $1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''), $9, $10, coalesce($7, t + make_interval(secs => $8)), t, $11 FROM clock_timestamp() t
 		RETURNING expires_at`,
-		authorization, a.Evaluation, a.Releaser, a.Rule, a.OwnUpload, a.Reason, a.ExpiresAt, a.ExpireAfter.Seconds(), form, answers).Scan(&end)
+		authorization, a.Evaluation, a.Releaser, a.Rule, a.OwnUpload, a.Reason, a.ExpiresAt, a.ExpireAfter.Seconds(), form, answers, a.NotByGroup).Scan(&end)
 	if err != nil {
 		return "", end, fmt.Errorf("authorize release: %w", err)
 	}

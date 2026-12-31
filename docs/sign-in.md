@@ -453,12 +453,17 @@ The old password and app stop working at once. All sessions of the user end, and
 
 ### Accounts of the same person
 
-Each account has its own roles and groups, and a block applies to one account. Only for own uploads, accounts with the same email address count as one person: if one of them uploads a file, releasing it with another one requires the permission [`submissions:release-own`](roles.md#own-uploads). Upper and lower case don't matter, and earlier addresses of an account count too.
+Each account has its own roles and groups, and a block applies to one account. Accounts with the same email address count as one person only for these two rules:
+
+- **Own uploads:** if one of them uploads a file, releasing it with another one requires the permission [`submissions:release-own`](roles.md#own-uploads).
+- **[Releases to the releaser](policy.md#releases-to-the-releaser):** if one of them releases a file, another one can't receive it, unless the policy allows it.
+
+Upper and lower case don't matter, and earlier addresses of an account count too.
 
 If a local user also has an account at your identity provider, enter the same address under **Email** when you create or edit the user. In the API, it is `email`. Packstation doesn't recognize accounts with different addresses as the same person.
 
 > [!IMPORTANT]
-> With a single identity provider, a missing address isn't checked. If you keep a local user for emergencies, enter the address of your other account there. If your provider sends no email addresses, give only one of the two accounts a role that can release files.
+> With a single identity provider, a missing address isn't checked. If you keep a local user for emergencies, enter the address of your other account there. If your provider sends no email addresses, give only one of the two accounts a role that can release files. The other account then doesn't count as the releaser, so it can receive files that the first one released.
 
 The page of a user lists the other accounts under **Same email address**. In the API, `GET /api/v1/users/{id}/access` returns up to 20 of them in `other_accounts`, and `more_accounts` is `true` if there are more. All users of a shared mailbox count as the same person.
 

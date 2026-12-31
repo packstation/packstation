@@ -439,12 +439,14 @@ CREATE TABLE authorizations (
     releaser      text REFERENCES users,
     policy_rule   text,
     own_upload    boolean NOT NULL DEFAULT false, -- whether it was an own upload of the releaser
+    not_by_group  boolean NOT NULL DEFAULT false, -- whether a group in the audience does not count for the releaser, from the policy at the release
     reason        text,
     form_version  integer REFERENCES approval_form_versions, -- null: a rule of the policy, so nobody was asked
     answers       jsonb NOT NULL DEFAULT '{}', -- to that form, by field ID
     expires_at    timestamptz NOT NULL,
     created_at    timestamptz NOT NULL DEFAULT now(),
     CHECK ((releaser IS NULL) <> (policy_rule IS NULL)),
+    CHECK (releaser IS NOT NULL OR NOT not_by_group),
     UNIQUE (id, expires_at) -- for the copy in releases
 );
 CREATE INDEX ON authorizations (evaluation_id);
@@ -479,16 +481,17 @@ CREATE TABLE release_recipients (
     status      text NOT NULL,        -- of the release
     ends_at     timestamptz NOT NULL, -- when it was revoked, or else when it expires
     filename    text NOT NULL,
-    PRIMARY KEY (recipient, released_at, release_id) INCLUDE (destination, status, ends_at, filename)
+    not_for     text,                 -- the releaser, if this group does not count for them
+    PRIMARY KEY (recipient, released_at, release_id) INCLUDE (destination, status, ends_at, filename, not_for)
 );
 -- Nearly all are expired. The list shows the others first, and finds them here. By the end, it finds the current ones.
-CREATE INDEX ON release_recipients (recipient, status, released_at, release_id) INCLUDE (ends_at, destination, filename) WHERE status <> 'expired';
-CREATE INDEX ON release_recipients (recipient, ends_at) INCLUDE (released_at, release_id, status);
+CREATE INDEX ON release_recipients (recipient, status, released_at, release_id) INCLUDE (ends_at, destination, filename, not_for) WHERE status <> 'expired';
+CREATE INDEX ON release_recipients (recipient, ends_at) INCLUDE (released_at, release_id, status, not_for);
 -- It has the rights of the owner, so that only this function can write to the table.
 CREATE FUNCTION list_release() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-    INSERT INTO release_recipients (recipient, released_at, release_id, destination, status, ends_at, filename)
-    SELECT DISTINCT who, NEW.released_at, NEW.id, v.destinations[1], NEW.status, CASE NEW.status WHEN 'revoked' THEN NEW.status_changed_at ELSE NEW.expires_at END, s.filename
+    INSERT INTO release_recipients (recipient, released_at, release_id, destination, status, ends_at, filename, not_for)
+    SELECT DISTINCT who, NEW.released_at, NEW.id, v.destinations[1], NEW.status, CASE NEW.status WHEN 'revoked' THEN NEW.status_changed_at ELSE NEW.expires_at END, s.filename, CASE WHEN z.not_by_group AND starts_with(who, 'group:') THEN z.releaser END
     FROM authorizations z JOIN evaluations v ON v.id = z.evaluation_id JOIN submissions s ON s.id = NEW.submission_id, LATERAL (
         SELECT 'user:' || s.uploader AS who WHERE v.audience->'uploader' = 'true'
         UNION ALL SELECT 'user:' || jsonb_array_elements_text(v.audience->'users') WHERE jsonb_typeof(v.audience->'users') = 'array'

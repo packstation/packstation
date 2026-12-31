@@ -271,7 +271,7 @@ type fact struct {
 type entryOf struct{ Name, ID string }
 
 // severalUsers are the details with a list of user IDs, and what the page calls them.
-var severalUsers = map[string]string{"member_user_ids": "Members", "responsible_user_ids": "Responsible", "blocked_user_ids": "Blocked users"}
+var severalUsers = map[string]string{"member_user_ids": "Members", "responsible_user_ids": "Responsible", "blocked_user_ids": "Blocked users", "release_to_self": "Counts as the releaser"}
 
 // listed returns the entries of a detail, and whether it is a list, with the names of users. Only these keys have the ID of a user:
 // a group can have any name, also one that looks like an ID.

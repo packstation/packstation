@@ -50,6 +50,8 @@ A release applies to the scan result and policy version on the page. If one of t
 | A scan result was too old | Wait for the new scan. The file then comes back to **Shipments**. |
 | The policy blocks a group | Remove the group, or change the policy |
 
+By default, you can't [release a file to yourself](policy.md#releases-to-the-releaser). If you release it to a group that you are in, the other members can download it, but you can't.
+
 ### Release with the API
 
 1. **Read the file** and check its scan results and `evaluation`:
@@ -80,6 +82,7 @@ A release applies to the scan result and policy version on the page. If one of t
 | `409` | `file_removed` | The release has expired, and the file is no longer in quarantine. Upload it again. |
 | `422` | `invalid` | The reason or a required answer is missing, or Packstation does not know a group or user of the audience. `fields` contains the place, for example `compliance.answers.change_ticket` or `audience.groups[0]`. |
 | `422` | `policy_denied` | The policy denies this audience. `rule` is the name of the rule, and `fields` lists the denied users and groups. |
+| `422` | `release_to_self` | The audience names you, another account of yours or a service account you are responsible for, and [the policy doesn't allow that](policy.md#releases-to-the-releaser). `fields` lists these users. |
 
 ## Reject a file
 
@@ -167,6 +170,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 ```
 
 - **Your own upload** needs another releaser, or the permission [`submissions:release-own`](roles.md#own-uploads) and a `reason`. This also applies if a rule of the policy released it.
+- **A release that names you** needs another releaser too, unless [the policy allows it](policy.md#releases-to-the-releaser).
 - **If the storage has lost the file**, you can only revoke the release. The API returns `409` with the code `file_missing`.
 - **`expires_at` stays the same.** A paused release can expire too.
 - **Files that were uploaded before the restore** are not released by a rule of the policy anymore. They wait in **Shipments** for a releaser.
@@ -196,7 +200,7 @@ With the API:
       -d "{\"reason\": \"Compared with the exported events\", \"restored_at\": $at}" | jq
     ```
 
-    The response contains the number of `confirmed` releases and of releases that stay paused: `missing` have lost their file, and `own` are your own uploads. If the request fails, send it again: it continues with the rest. `409 state_conflict` means that the database was restored again. Start again with step 1.
+    The response contains the number of `confirmed` releases and of releases that stay paused: `missing` have lost their file, and `own` are your own uploads and releases that name you. If the request fails, send it again: it continues with the rest. `409 state_conflict` means that the database was restored again. Start again with step 1.
 
 ## Search
 

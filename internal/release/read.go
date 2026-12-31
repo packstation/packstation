@@ -60,8 +60,9 @@ type Info struct {
 	*Decision                           // nil without releases:read
 	ReleasedTo   *submission.ReleasedTo `json:"released_to,omitempty"` // only for the uploader
 
-	audience *workflow.Audience
-	rank     int // see Position
+	audience *workflow.Audience // nil if the user must not see it
+	rank     int                // see Position
+	all      workflow.Audience  // only for checkSelf
 }
 
 // Decision is who released a file, to whom and why.
@@ -102,10 +103,11 @@ const (
 )
 
 // inAudience is the condition for users who can download a release while it is active. No role has a part in it, and neither
-// has another account of the same person.
+// has another account of the same person, except that a group may not count for the releaser. For a list, recipients has the
+// same rule.
 func inAudience(user access.User, args pgx.NamedArgs) string {
 	args["audience_user"], args["audience_groups"] = user.ID, append([]string{}, user.Groups...) // not null
-	return `(v.audience->'uploader' = 'true' AND s.uploader = @audience_user OR v.audience->'users' ? @audience_user OR v.audience->'groups' ?| @audience_groups)`
+	return `(v.audience->'uploader' = 'true' AND s.uploader = @audience_user OR v.audience->'users' ? @audience_user OR v.audience->'groups' ?| @audience_groups AND (NOT z.not_by_group OR ` + user.IsNot("z.releaser", args) + `))`
 }
 
 type querier interface {
@@ -139,7 +141,7 @@ func (f Filter) recipients(user access.User, args pgx.NamedArgs) string {
 		who = append(who, "group:"+g)
 	}
 	args["recipients"], args["statuses"] = who, f.Statuses
-	where := ""
+	where := " AND (c.not_for IS NULL OR " + user.IsNot("c.not_for", args) + ")"
 	if f.Downloadable {
 		where += " AND c.status = 'active' AND c.ends_at > statement_timestamp() AND c.destination = '" + access.Central + "'"
 	}
@@ -396,6 +398,9 @@ func read(ctx context.Context, db querier, user access.User, mode pgx.QueryExecM
 	if err != nil {
 		return nil, fmt.Errorf("read releases: %w", err)
 	}
+	if err := checkSelf(ctx, db, user, all); err != nil {
+		return nil, err
+	}
 	var to []*workflow.Audience
 	for _, i := range all {
 		to = append(to, i.audience)
@@ -413,6 +418,34 @@ func read(ctx context.Context, db querier, user access.User, mode pgx.QueryExecM
 		}
 	}
 	return all, nil
+}
+
+// checkSelf corrects Confirmable: Confirm refuses a release that names the user. Only paused releases need more queries, and there
+// are some only after a restore.
+func checkSelf(ctx context.Context, db querier, user access.User, all []Info) error {
+	var p *policy.Policy
+	for n := range all {
+		i := &all[n]
+		if !i.Confirmable {
+			continue
+		}
+		if p == nil {
+			var err error
+			if p, err = policy.Readable(ctx, db); err != nil {
+				return err
+			}
+		}
+		file, err := access.ReadFile(ctx, db, i.Submission)
+		if err != nil {
+			return err
+		}
+		err = toSelf(ctx, db, p, user, file, i.all)
+		if err != nil && !errors.As(err, new(*SelfError)) {
+			return err
+		}
+		i.Confirmable = err == nil
+	}
+	return nil
 }
 
 func scan(row pgx.CollectableRow, user access.User) (i Info, err error) {
@@ -434,6 +467,7 @@ func scan(row pgx.CollectableRow, user access.User) (i Info, err error) {
 		d.PolicyVersion, d.ReleasedBy = fmt.Sprintf("policy-%d", version), access.NewPerson(releaser[0], releaser[1], releaser[2], releaser[3])
 		i.Decision = &d
 	}
+	i.all = audience
 	if full || i.Uploader.ID == user.ID {
 		i.audience = &audience
 	}

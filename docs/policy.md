@@ -30,6 +30,8 @@ expireAfter: 1d
 | `rules` | Optional, see [Rules](#rules) |
 | `default` | If no rule matches: `review` or `deny` |
 | `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `3650d` (10 years). A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
+| `releaseToSelf` | Optional: `true` lets releasers name themselves as a recipient. Default: `false`. See [Releases to the releaser](#releases-to-the-releaser). |
+| `releaserInGroupCanDownload` | Optional: `true` lets releasers download a file that they released to a group they are in. Default: `false` |
 
 Times are whole days such as `3d`, or hours and minutes such as `36h` or `1h30m`. The maximum is `3650d`.
 
@@ -47,6 +49,17 @@ With `maxResultAge: any`, a result never becomes too old:
 
 - New signatures or rules of this scanner don't reach files that it has already scanned.
 - If you add a rule with `action: release`, it can release waiting files at once, with results that are months old. The preview shows how many files a policy releases.
+
+### Releases to the releaser
+
+By default, nobody can release a file to themselves, whatever their role is:
+
+- **As a user:** a release that names the releaser is refused. `releaseToSelf: true` allows it.
+- **In a group:** the release is allowed, and the other members get the file. The releaser can't download it, also if the group is `local:everyone`. `releaserInGroupCanDownload: true` allows it.
+
+[Other accounts of the releaser](sign-in.md#accounts-of-the-same-person) and service accounts they are responsible for count as the releaser. Users who may release [their own uploads](roles.md#own-uploads) can also release these to themselves.
+
+The settings apply to new releases. Whether a group counts for the releaser is stored with each release, so a later policy doesn't change it. Automatic releases have no releaser, so the settings don't affect them.
 
 ## Rules
 

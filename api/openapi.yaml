@@ -2080,6 +2080,8 @@ paths:
 
         Policy checks the audience and the destination you send. If it denies them, you get `policy_denied` and the submission keeps its state.
 
+        If the audience names you, another account of yours or a service account you are responsible for as a user, you get `release_to_self`. This does not apply if the policy has `releaseToSelf: true`, or to an own upload if you have `submissions:release-own`. See `release_to_self` of the submission.
+
         This also works in `EXPIRED` until `release_again_until`, with a new audience and expiry. `after_release_id` is then required, otherwise you get `state_conflict`. The old release stays as it is. Until the new one is there, `release_id` is still the old one. After that time, you get `file_removed`.
 
         A release requires a `reason`, and the answers to the [approval form](#operation/getApprovalForm) in `compliance`. If one is missing, the request returns `invalid`. If `compliance.form_version` is outdated, it returns `form_outdated`.
@@ -2426,7 +2428,7 @@ paths:
                 properties:
                   confirmed: {type: integer, minimum: 0}
                   missing: {type: integer, minimum: 0, description: The file is not in the release store. The release can only be revoked.}
-                  own: {type: integer, minimum: 0, description: "Files that count as your own uploads, if you do not have `submissions:release-own`"}
+                  own: {type: integer, minimum: 0, description: "Files that count as your own uploads, if you do not have `submissions:release-own`, and releases that name you as a user if the policy does not let you release to yourself"}
               example: {confirmed: 12, missing: 1, own: 0}
         "400": {$ref: "#/components/responses/BadRequest"}
         "401": {$ref: "#/components/responses/Unauthenticated"}
@@ -2445,7 +2447,7 @@ paths:
       description: |
         A restore from a backup pauses all active releases, because some of them could have been revoked after the backup. This makes a release active again, with the same audience and end. Revoke it if it should not be active.
 
-        The rules are those for a release: you cannot confirm the release of your own upload without `submissions:release-own` (`own_upload`), and with it, a reason is required. Not possible in restore mode.
+        The rules are those for a release: you cannot confirm the release of your own upload without `submissions:release-own` (`own_upload`), and with it, a reason is required. You also cannot confirm a release that names you as a user, unless the policy allows it (`release_to_self`). Not possible in restore mode.
 
         `state_conflict`: the release is not paused, or its end has passed. `file_missing`: the file is not in the release store, so the release can only be revoked.
       x-permission: submissions:release
@@ -3050,7 +3052,7 @@ components:
             outdated: {$ref: "#/components/examples/ErrorEvaluationOutdated"}
             limitReached: {$ref: "#/components/examples/ErrorLimitReached"}
     Invalid:
-      description: "`invalid`: `fields` names each problem. `digest_mismatch`: the bytes differ from the expected SHA-256. `policy_denied`: `rule` is the policy rule, and `fields` names each denied part as you sent it: `audience.groups[0]`, `audience.users[0]` or `audience.uploader`. It names only `audience` if the policy denies the combination and none of its parts."
+      description: "`invalid`: `fields` names each problem. `digest_mismatch`: the bytes differ from the expected SHA-256. `policy_denied`: `rule` is the policy rule, and `fields` names each denied part as you sent it: `audience.groups[0]`, `audience.users[0]` or `audience.uploader`. It names only `audience` if the policy denies the combination and none of its parts. `release_to_self`: the policy doesn't let you release a file to yourself, and `fields` names each recipient that counts as you."
       headers:
         X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
       content:
@@ -3986,6 +3988,8 @@ components:
             - `service_account_not_confirmed`: the service account wasn't confirmed when the file was uploaded, see `confirmServiceAccount`. Such a file counts as an own upload of every user.
             - `no_address`: the uploader could be you, because the uploader's account or yours has no email address. This only applies with several identity providers, and only if you have no account with your current email address at the source of the uploader. Local users are a source too. For a service account, it applies to each user responsible for it.
           examples: [account, same_address, source_not_in_use, service_account_not_confirmed, no_address]
+        release_to_self: {type: boolean, description: "Whether you can release this file to yourself: name your account, another one with the same email address, or a service account you are responsible for as a user in the audience. `true` if the policy has `releaseToSelf: true`, or if it is your own upload and you have `submissions:release-own`; not for an own upload with the reason `source_not_in_use`, `service_account_not_confirmed` or `no_address`. Left out if `own_upload` is."}
+        releaser_in_group_can_download: {type: boolean, description: "Whether you can download the file if you release it to a group that you are in. Like `release_to_self`, but with the policy setting `releaserInGroupCanDownload`. If `false`, you can release it, and only the other members can download it. Left out if `own_upload` is."}
         refused_before: {type: boolean, description: "Whether another file with the same content was refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. Only with `submissions:release` for this file, and not if `own_upload` is `true`. Left out if this file is `REJECTED` or `REVOKED` itself."}
         release_id:
           description: The newest release, also if it has ended; `null` until the file is released
@@ -4399,8 +4403,8 @@ components:
         id: {$ref: "#/components/schemas/ReleaseId"}
         submission_id: {$ref: "#/components/schemas/SubmissionId"}
         status: {$ref: "#/components/schemas/ReleaseStatus"}
-        downloadable: {type: boolean, description: "Whether you can download it from this instance now: it is active, this instance is its destination, and you are in its audience"}
-        confirmable: {type: boolean, description: "Whether it is `paused` and you can confirm it with `confirmRelease`"}
+        downloadable: {type: boolean, description: "Whether you can download it from this instance now: it is active, this instance is its destination, and you are in its audience. If you released it yourself, a group in the audience may not count for you, see `releaser_in_group_can_download` of a submission."}
+        confirmable: {type: boolean, description: "Whether it is `paused` and you can confirm it with `confirmRelease`: not if it names you as a user and the policy doesn't allow that, see `release_to_self`"}
         filename: {type: string}
         digest: {$ref: "#/components/schemas/Digest"}
         bytes: {type: integer, format: int64, minimum: 0}
@@ -4758,7 +4762,7 @@ components:
             - The sessions of a user ended because the user or the password was changed in the LDAP directory: `user_id` and `ended_sessions`. `reason` says what was changed.
             - The address of the identity provider was changed: `previous_issuer` and `issuer`, and the numbers of its `users` and of `ended_sessions`
             - Another identity provider replaced it: `previous_issuer` and `issuer`, the numbers of `users` who stay behind and of `ended_sessions`, `groups`, the roles and memberships that groups of the same name now have, and `service_accounts`, the names of the service accounts that an admin has to confirm, and `blocked_user_ids`, the blocked users who stay behind
-            - A release was started: `expires_at`, also if the policy started it. If a releaser started it, also `audience`, `destination` and `own_upload`.
+            - A release was started: `expires_at`, also if the policy started it. If a releaser started it, also `audience`, `destination` and `own_upload`. If it was refused because the releaser is a recipient, `release_to_self` has the IDs of these users.
             - A policy was saved: `policy_version`
             - A compliance form or an approval form was saved: `form_version`, such as `form-4` or `approval-2`; for an approval form also `reason_required`
             - The database was restored: `newest_event_at`, the time of the last event before it; the numbers of ended `sessions`, `join_tokens`, `setup_codes` and `unfinished_releases`; `previous_policy_version` and `policy_version`; `previous_form_version` and `form_version` of the compliance form; `previous_approval_form_version` and `approval_form_version`
@@ -4810,6 +4814,7 @@ components:
             - invalid
             - digest_mismatch
             - policy_denied
+            - release_to_self
             - limit_reached
             - unavailable
             - directory_unavailable
@@ -4819,7 +4824,7 @@ components:
         message: {type: string}
         fields:
           type: array
-          description: The problems in the request, with `invalid` and `policy_denied`
+          description: The problems in the request, with `invalid`, `policy_denied` and `release_to_self`
           items:
             type: object
             required: [field, message]

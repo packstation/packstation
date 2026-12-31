@@ -4,7 +4,7 @@ Open **My Parcels > Received** and select **Download** next to the file. Require
 
 You can download a file until the day in the list, unless its release is revoked earlier. If a download is interrupted, delete the file and start again.
 
-If a file is missing, ask the releaser whether your group is in the audience. Your groups are in the menu under your name.
+If a file is missing, ask the releaser whether your group is in the audience. Your groups are in the menu under your name. If you released the file yourself, [your groups don't count](policy.md#releases-to-the-releaser) by default.
 
 ## Check a download
 
@@ -42,7 +42,7 @@ See [Send requests](api.md#send-requests) for `$token`.
 
 | Response | Cause |
 |---|---|
-| `403 forbidden` | You can read the release, but are not in its audience |
+| `403 forbidden` | You can read the release, but are not in its audience, or you released it yourself and [your groups don't count](policy.md#releases-to-the-releaser) |
 | `404 not_found` | The release does not exist, or you are not in its audience |
 | `409 release_paused` | Packstation was restored from a backup, and a releaser has to [confirm the release](release-queue.md#confirm-releases-after-a-restore) first. Try again later. |
 | `410 release_inactive` | The release was revoked or has expired |

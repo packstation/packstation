@@ -310,6 +310,9 @@ const (
 	OwnUnknown Own = "no_address"                    // see person
 )
 
+// Certain reports whether the file is one of this person, and not only one that could be.
+func (o Own) Certain() bool { return o == OwnAccount || o == OwnAddress }
+
 // NoAddress reports whether the user has no email address, and that matters for own uploads. It is only known for a user with
 // SubmissionsRelease.
 func (u User) NoAddress() bool { return u.noAddress }
@@ -323,6 +326,24 @@ func (u User) canBeAnother(f File) bool {
 
 // WhyOwn returns why the file counts as an upload of the user, see OwnUpload.
 func (u User) WhyOwn(f File) Own {
+	why := u.samePerson(f)
+	switch {
+	case why == OwnAccount:
+		return OwnAccount
+	case f.SourceAway: // before the address: nobody without the role can release it, not only this user
+		return OwnSource
+	case f.Unconfirmed:
+		return OwnUnclear
+	case why == OwnAddress:
+		return OwnAddress
+	case u.canBeAnother(f):
+		return OwnUnknown
+	}
+	return ""
+}
+
+// samePerson returns OwnAccount or OwnAddress if the user is the uploader or responsible for them, and otherwise nothing.
+func (u User) samePerson(f File) Own {
 	overlap := func(of, all []string) bool {
 		return slices.ContainsFunc(of, func(s string) bool { return slices.Contains(all, s) })
 	}
@@ -332,14 +353,8 @@ func (u User) WhyOwn(f File) Own {
 	switch {
 	case own(u.ID, slices.Concat(u.Groups, u.missing), u.unknown):
 		return OwnAccount
-	case f.SourceAway: // before the address: nobody without the role can release it, not only this user
-		return OwnSource
-	case f.Unconfirmed:
-		return OwnUnclear
 	case slices.ContainsFunc(u.accounts, func(a account) bool { return own(a.ID, a.Groups, a.Unknown) }):
 		return OwnAddress
-	case u.canBeAnother(f):
-		return OwnUnknown
 	}
 	return ""
 }

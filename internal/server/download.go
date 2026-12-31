@@ -82,7 +82,7 @@ func noDownload(err error) error {
 	case errors.Is(err, release.ErrNotFound):
 		return &problem{status: http.StatusNotFound, code: "not_found", message: "There is no such release."}
 	case errors.Is(err, release.ErrNotInAudience):
-		return &problem{status: http.StatusForbidden, code: "forbidden", message: "You are not in the audience of this release."}
+		return &problem{status: http.StatusForbidden, code: "forbidden", message: "You can't download this release: you aren't in its audience, or you released it yourself and your group doesn't count."}
 	case errors.Is(err, release.ErrInactive):
 		return &problem{status: http.StatusGone, code: "release_inactive", message: "The release was revoked or has expired."}
 	case errors.Is(err, release.ErrPaused):
@@ -166,6 +166,14 @@ func (a *api) confirmRelease(w http.ResponseWriter, r *http.Request, c caller) e
 	if errors.Is(err, release.ErrOwnUpload) { // since the check above
 		return a.refuseOwnUpload(r, c, file)
 	}
+	if self := (*release.SelfError)(nil); errors.As(err, &self) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signInTimeout) // who hangs up must not get around the record
+		defer cancel()
+		if err := a.recordRefusal(ctx, r, c, audit.Event{SubmissionID: c.upload, ReleaseID: c.release, Details: map[string]any{"release_to_self": self.Users}}); err != nil {
+			return err
+		}
+		return &problem{status: http.StatusUnprocessableEntity, code: "release_to_self", message: "The policy doesn't let you confirm the release of a file to yourself. Somebody else has to confirm it."}
+	}
 	return err
 }
 
@@ -218,7 +226,7 @@ func (a *api) confirmReleases(w http.ResponseWriter, r *http.Request, c caller) 
 			done.Confirmed++
 		case errors.Is(err, release.ErrFileMissing):
 			done.Missing++
-		case errors.Is(err, release.ErrOwnUpload):
+		case errors.Is(err, release.ErrOwnUpload), errors.As(err, new(*release.SelfError)):
 			done.Own++
 		case !errors.Is(err, release.ErrNotPaused): // somebody else was faster, or it has expired
 			return a.notConfirmed(p.ID, err)
