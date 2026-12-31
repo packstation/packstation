@@ -240,6 +240,44 @@ func (p *policyDoc) set(value string, path ...string) error {
 	})
 }
 
+// flag reads a setting that is true or false, and false if it is not there.
+func (p *policyDoc) flag(name string) (bool, error) {
+	n := p.node(name)
+	if n == nil {
+		return false, nil
+	}
+	if n.Kind != yaml.ScalarNode || n.Tag != "!!bool" {
+		return false, onlyYAML(name + " is neither true nor false")
+	}
+	return strings.EqualFold(n.Value, "true"), nil
+}
+
+// setFlag changes such a setting. One that is not there is added below expireAfter, but only if it becomes true.
+func (p *policyDoc) setFlag(name string, on bool) error {
+	now, err := p.flag(name)
+	if err != nil || now == on {
+		return err
+	}
+	word := strconv.FormatBool(on)
+	means := func(says map[string]any) { says[name] = [2]string{"!!bool", word} }
+	if n := p.node(name); n != nil {
+		line, from, to, err := p.written(n)
+		if err != nil {
+			return err
+		}
+		return p.become(p.with(line, from, to, word), means)
+	}
+	block, at := p.entry("expireAfter")
+	if at < 0 || block.Style&yaml.FlowStyle != 0 {
+		return onlyYAML("no expireAfter in a line of its own")
+	}
+	line, _, _, err := p.written(block.Content[at+1])
+	if err != nil {
+		return err
+	}
+	return p.become(slices.Insert(slices.Clone(p.lines), line+1, strings.Repeat(" ", block.Content[at].Column-1)+name+": "+word), means)
+}
+
 const unsupported = "unsupported"
 
 // setUnsupported changes the only setting of a scanner that can be missing. Empty takes it out.

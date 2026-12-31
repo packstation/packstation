@@ -432,3 +432,39 @@ func TestValuesCannotAddSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestFlag(t *testing.T) {
+	const name, top = "releaseToSelf", "default: review\n"
+	head := policy.First[:strings.Index(policy.First, "default:")] + top
+	for what, tt := range map[string]struct {
+		document string
+		on       bool
+		want     string // empty: only as YAML
+	}{
+		"missing and off":       {head + "expireAfter: 1d\n", false, head + "expireAfter: 1d\n"},
+		"missing and on":        {head + "expireAfter: 1d # short\n# The end\n", true, head + "expireAfter: 1d # short\nreleaseToSelf: true\n# The end\n"},
+		"without a last line":   {head + "expireAfter: 1d", true, head + "expireAfter: 1d\nreleaseToSelf: true"},
+		"off":                   {head + "releaseToSelf: true # why\nexpireAfter: 1d\n", false, head + "releaseToSelf: false # why\nexpireAfter: 1d\n"},
+		"on":                    {head + "releaseToSelf: false\nexpireAfter: 1d\n", true, head + "releaseToSelf: true\nexpireAfter: 1d\n"},
+		"on already, as TRUE":   {head + "releaseToSelf: TRUE\nexpireAfter: 1d\n", true, head + "releaseToSelf: TRUE\nexpireAfter: 1d\n"},
+		"off already, as False": {head + "releaseToSelf: False\nexpireAfter: 1d\n", false, head + "releaseToSelf: False\nexpireAfter: 1d\n"},
+		"a word":                {head + "releaseToSelf: yes\nexpireAfter: 1d\n", true, ""},
+		"a list":                {head + "releaseToSelf: [true]\nexpireAfter: 1d\n", false, ""},
+		"no expireAfter":        {head, true, ""},
+	} {
+		p := policyText(t, tt.document)
+		err := p.setFlag(name, tt.on)
+		switch {
+		case tt.want == "":
+			if !errors.Is(err, errOnlyYAML) || p.String() != tt.document {
+				t.Errorf("%s: %v\n%s", what, err, p)
+			}
+		case err != nil || p.String() != tt.want:
+			t.Errorf("%s: %v\n%s", what, err, p)
+		default:
+			if got, err := policyText(t, p.String()).flag(name); err != nil || got != tt.on {
+				t.Errorf("%s: read again: %v %v", what, got, err)
+			}
+		}
+	}
+}

@@ -129,7 +129,7 @@ Before you add a provider, check the rules with `local:everyone` in `from.groups
 ### In the browser
 
 1. Open **Administration > Policy** and select **Edit**.
-2. Change the scanners and rules. **Changes** lists what is different from the current policy, and warns if a rule is never used because another one always matches first. Rules with **Reject** are always checked first. For the other rules, the order matters: the first match counts, and the arrows move a rule.
+2. Change the scanners, the rules and the settings under **Release**. **Changes** lists what is different from the current policy, and warns if a rule is never used because another one always matches first. Rules with **Reject** are always checked first. For the other rules, the order matters: the first match counts, and the arrows move a rule.
 3. Select **Preview**. **Waiting files** shows how many files the policy would reject, release, keep waiting or scan again. It also lists the files that it would reject, release or scan again, if your role can see them: up to 100 each, the oldest first. If a setting has an error, the page links to it. If no worker has a scanner that the policy requires, new uploads would wait for it, so the page shows a warning. **No scanner here has shown that it finds malware** means that no required scanner has reported the EICAR test file, see [below](#scanners-that-dont-find-malware).
 4. Select **Save as policy-2**. If the policy rejects or releases files, or no scanner has shown that it finds malware, Packstation asks you to confirm. It also asks if you change the scanners or rules of a policy that releases files automatically. It counts the files again before that.
 

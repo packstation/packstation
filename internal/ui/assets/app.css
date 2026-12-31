@@ -553,6 +553,7 @@ li:has(.edit input[value='deny']:checked) > .top .btn-icon { visibility: hidden;
 .who:has(> .checks input[value='all']:checked) > .these { display: none; }
 .act { display: inline-flex; flex-wrap: wrap; align-items: start; gap: 0 var(--space-sm); }
 .care { font-size: var(--text-xs); }
+.settings .flags { display: grid; gap: var(--space-sm); margin: var(--space-md) 0 0; padding: 0; list-style: none; }
 /* With long lists of files, the buttons stay in view. */
 dialog:has(.affected) .row { position: sticky; bottom: 0; margin-block: calc(-1 * var(--space-sm)); padding-block: var(--space-sm); background: var(--color-paper-2); }
 @media (min-width: 60.01rem) { .panel:has(.affected) .go { position: sticky; bottom: 0; padding-block: var(--space-sm); background: var(--color-paper-2); } }
