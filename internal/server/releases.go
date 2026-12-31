@@ -27,21 +27,26 @@ const maxReason = 2000
 
 const maxYears = 10 // until something ends
 
-// checkEnd checks when something ends, and changes it to UTC. A time without a limit can be in a year that no answer can
-// contain, and its time zone can move it there.
-func checkEnd(end *time.Time) (wrong []field) {
+// checkEnd checks when something ends, the value of this field, and changes it to UTC. A time without a limit can be in a year
+// that no answer can contain, and its time zone can move it there.
+func checkEnd(name string, end *time.Time) (wrong []field) {
 	if end == nil {
 		return nil
 	}
 	*end = end.UTC()
 	now := time.Now()
 	if !end.After(now) {
-		return []field{{"expires_at", "This is in the past."}}
+		return []field{{name, "This is in the past."}}
 	}
 	if end.After(now.AddDate(maxYears, 0, 0)) {
-		return []field{{"expires_at", fmt.Sprintf("Use a time in the next %d years.", maxYears)}}
+		return []field{{name, fmt.Sprintf("Use a time in the next %d years.", maxYears)}}
 	}
 	return nil
+}
+
+// tooLong says that a release would last longer than the policy allows.
+func tooLong(name string, limit time.Duration) field {
+	return field{name, "The policy allows at most " + policy.Period(limit) + "."}
 }
 
 // noLines removes what a longer text can contain although it is not visible: line breaks, and what checkFilename accepts.
@@ -96,7 +101,7 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 	if in.Destination != nil && *in.Destination != access.Central {
 		wrong = append(wrong, field{"destination", noDestination})
 	}
-	wrong = append(wrong, checkEnd(in.ExpiresAt)...)
+	wrong = append(wrong, checkEnd("expires_at", in.ExpiresAt)...)
 	request := release.Request{Evaluation: in.Evaluation, Destination: access.Central, ExpiresAt: in.ExpiresAt, After: in.After}
 	if in.Reason != nil {
 		wrong = append(wrong, checkReason(in.Reason)...)
@@ -142,7 +147,7 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 				wrong = append(wrong, field{"reason", "Required because a scanner did not find the file clean."})
 			}
 			if errors.As(err, &end) {
-				wrong = append(wrong, field{"expires_at", "The policy allows at most " + policy.Period(end.Limit) + "."})
+				wrong = append(wrong, tooLong("expires_at", end.Limit))
 			}
 			return nil, invalid(wrong...)
 		case err != nil:

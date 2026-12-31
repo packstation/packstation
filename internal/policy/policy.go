@@ -212,7 +212,8 @@ func (e *InvalidError) Error() string {
 }
 
 // Readable returns the policy in force, or an empty one if there is none or it is damaged. It is for the settings that allow
-// something: an empty policy allows nothing. It decides about no file.
+// something: an empty policy allows nothing. It has no MaxExpireAfter either, so a release has to check that itself. It decides
+// about no file.
 func Readable(ctx context.Context, db Reader) (*Policy, error) {
 	v, err := Current(ctx, db)
 	if err != nil && !errors.Is(err, ErrNone) {

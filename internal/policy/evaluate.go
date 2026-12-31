@@ -365,6 +365,7 @@ type History struct {
 	Released bool // there was a release
 	Decided  bool // a person has released it before, even if the copy failed. They can have chosen fewer people than were requested.
 	Away     bool // see access.Away
+	Late     bool // the uploader does not need the release any more: the time that they asked for is over
 	// Rounds is how many evaluations in a row before this one already asked for another scan, with the same settings of the
 	// policy. Those for a release do not count: a person has started them.
 	Rounds int
@@ -378,7 +379,7 @@ const Refused = "EXISTS (SELECT FROM objects o JOIN refused_contents r ON r.dige
 
 // ReadHistory is the SQL for the fields of a History except the last one, of a submission s.
 var ReadHistory = Refused + `, s.before_restore, EXISTS (SELECT FROM releases WHERE submission_id = s.id),
-	EXISTS (SELECT FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = s.id AND a.releaser IS NOT NULL), ` + access.Away
+	EXISTS (SELECT FROM authorizations a JOIN evaluations v ON v.id = a.evaluation_id WHERE v.submission_id = s.id AND a.releaser IS NOT NULL), ` + access.Away + `, coalesce(s.requested_expires_at <= clock_timestamp(), false)`
 
 // Next says what happens to the file, and why if that is not in the Message.
 func (d Decision) Next(h History) (next Next, reason string) {
@@ -395,6 +396,8 @@ func (d Decision) Next(h History) (next Next, reason string) {
 			return Wait, "The file was released before, so a person decides."
 		case h.Decided:
 			return Wait, "A person has decided about this file before, so a person decides again."
+		case h.Late:
+			return Wait, "The last day that the uploader asked for is over, so a person decides."
 		}
 		return Release, ""
 	case RequireApproval:

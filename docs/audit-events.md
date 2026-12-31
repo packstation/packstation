@@ -20,6 +20,8 @@ If an event is about another user, for example a new grant, `about` contains the
 
 If an event is about a [custom role](roles.md#custom-roles), `details` contains its name as `role_name`, because `role` is only an ID.
 
+If the uploader asked for a certain end of the release, the event `submission.create` contains it as `requested_expires_at` in `details`.
+
 The result of a scan is `submission.scan`, with `scanner` and `verdict` in `details`. If the scanner found something, `findings` contains the first five names, and `finding_types` contains each type once, at most five. The page of the file shows all of them.
 
 The first release of a file by a user is `submission.release`. Every later one is `submission.release_again`, with the ID of the release before it. To find all releases, search for both actions.

@@ -33,6 +33,8 @@ See [Send requests](api.md#send-requests) for `$token`.
 
     Use `requested_audience` to name the users and groups who should be able to download the file. See [Find users and groups](#find-users-and-groups) for their IDs. If the [Parcel Form](compliance-form.md) has required fields, also send `compliance`. See the [API](api.md) for all fields.
 
+    If the file is only needed until a certain time, send it as `requested_expires_at`, for example `"requested_expires_at": "2027-01-31T00:00:00Z"`. The releaser sees it and can choose another end. If a [rule](policy.md#rules) releases the file, the release never lasts longer than that. If the policy has a [longest time for releases](policy.md#settings), a later time returns `422 invalid`.
+
 2. **Send the file.**
 
     ```bash

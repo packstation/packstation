@@ -315,6 +315,7 @@ CREATE TABLE submissions (
     filename               text NOT NULL,
     requested_audience     jsonb,
     requested_destinations text[] NOT NULL,
+    requested_expires_at   timestamptz, -- until when the uploader needs the release. Null: they did not say.
     form_version           integer NOT NULL DEFAULT 1 REFERENCES form_versions,
     answers                jsonb NOT NULL DEFAULT '{}', -- to the form, by field ID
     created_at             timestamptz NOT NULL,

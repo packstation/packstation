@@ -232,7 +232,7 @@ func (a *api) createToken(w http.ResponseWriter, r *http.Request, c caller) erro
 		wrong = append(wrong, field{"name", "Use 1 to 64 visible characters, without spaces at the start or end."})
 	}
 	if in.ExpiresAt != nil {
-		if no := checkEnd(in.ExpiresAt); no != nil {
+		if no := checkEnd("expires_at", in.ExpiresAt); no != nil {
 			wrong = append(wrong, no...)
 		} else if in.ExpiresAt.After(now.AddDate(0, 0, maxTokenDays)) {
 			wrong = append(wrong, field{"expires_at", fmt.Sprintf("A token is valid for at most %d days.", maxTokenDays)})

@@ -29,8 +29,8 @@ expireAfter: 1d
 | `scanners.NAME.unsupported` | Optional: the same for files with a format that the scanner doesn't check. Without it, the value of `unknown` applies. |
 | `rules` | Optional, see [Rules](#rules) |
 | `default` | If no rule matches: `review` or `deny` |
-| `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `3650d` (10 years). A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
-| `maxExpireAfter` | Optional: the longest time that a releaser can choose for a release, from `1h` to `3650d`, but not shorter than `expireAfter`. Without it, a release can last up to 10 years. Active releases keep their end if you change it. |
+| `expireAfter` | How long a release lasts, from `1h` to `3650d` (10 years), unless the releaser sets another end. If a rule releases the file and the uploader asked for an earlier end, that one counts. A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
+| `maxExpireAfter` | Optional: the longest time that a releaser can choose for a release and an uploader can ask for, from `1h` to `3650d`, but not shorter than `expireAfter`. Without it, a release can last up to 10 years. Active releases keep their end if you change it. |
 | `releaseToSelf` | Optional: `true` lets releasers name themselves as a recipient. Default: `false`. See [Releases to the releaser](#releases-to-the-releaser). |
 | `releaserInGroupCanDownload` | Optional: `true` lets releasers download a file that they released to a group they are in. Default: `false` |
 
@@ -98,6 +98,7 @@ rules:
 
 - A file that was released before, for example if its release has expired. This is about the same submission, not about a new upload of the same content.
 - A file that is older than a [restore](backup.md#restore).
+- A file that the uploader only needed until a [certain time](uploads.md#upload-a-file-with-the-api), if that time is over.
 - A file with the same content as one that was refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. This applies to all uploaders and doesn't expire. After a restore, [add what was refused since the backup](backup.md#optional-repeat-changes-made-after-the-backup). A file that a `deny` rule rejected doesn't count. Releases that a rule has already started aren't stopped.
 
 Packstation compares the content by its SHA-256 digest. If a single byte is different, it is another file.

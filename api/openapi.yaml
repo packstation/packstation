@@ -3901,6 +3901,10 @@ components:
           uniqueItems: true
           default: [central]
           items: {$ref: "#/components/schemas/DestinationName"}
+        requested_expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: "Until when the release is needed, at most 10 years from now, or `maxExpireAfter` if the policy sets it. The releaser can choose another end. If a rule of the policy releases the file, the release ends at this time or after the default time of the policy, whichever is earlier. If this time is over before that, a person has to release the file."
         compliance:
           $ref: "#/components/schemas/ComplianceRequest"
           description: Required if the form has a required field
@@ -3917,6 +3921,7 @@ components:
         - object
         - requested_audience
         - requested_destinations
+        - requested_expires_at
         - upload
         - evaluation
         - release_id
@@ -3957,6 +3962,7 @@ components:
         requested_destinations:
           type: array
           items: {$ref: "#/components/schemas/DestinationName"}
+        requested_expires_at: {type: [string, "null"], format: date-time, description: "Until when the uploader needs the release; `null` if they did not say. A release without `expires_at` does not use it."}
         compliance:
           description: Only for a single submission, not in a list
           allOf:
@@ -4562,7 +4568,7 @@ components:
           required: [ALLOW_AUTOMATIC, REQUIRE_APPROVAL, DENY, INDETERMINATE]
           properties:
             ALLOW_AUTOMATIC: {type: integer, minimum: 0, description: Released automatically}
-            REQUIRE_APPROVAL: {type: integer, minimum: 0, description: "Wait for a releaser. Includes files that a rule would release, but that were released before, have the same content as a refused file, are older than the last restore, or whose failed release was started by a releaser."}
+            REQUIRE_APPROVAL: {type: integer, minimum: 0, description: "Wait for a releaser. Includes files that a rule would release, but that were released before, have the same content as a refused file, are older than the last restore, whose failed release was started by a releaser, or whose `requested_expires_at` is over."}
             DENY: {type: integer, minimum: 0, description: Rejected for good}
             INDETERMINATE: {type: integer, minimum: 0, description: "Can't be released yet, because a scan result or its signatures are too old, or a required scanner hasn't scanned them. They are scanned again, and move to `INSPECTION_FAILED` if the new results can't be used either."}
         scan_again: {type: integer, minimum: 0, description: "Files that are scanned again, the same number as `INDETERMINATE`"}
@@ -4880,6 +4886,7 @@ components:
         object: null
         requested_audience: {uploader: true, users: [], groups: [{id: grp_3Pd8kV5wQx1B, name: research, display_name: Research, kind: directory}]}
         requested_destinations: [central]
+        requested_expires_at: null
         compliance:
           form_version: form-4
           answers:
@@ -4912,6 +4919,7 @@ components:
           deleted_at: null
         requested_audience: {uploader: true, users: [], groups: [{id: grp_3Pd8kV5wQx1B, name: research, display_name: Research, kind: directory}]}
         requested_destinations: [central]
+        requested_expires_at: null
         compliance:
           form_version: form-4
           answers:
