@@ -54,15 +54,46 @@ mkdir "$dir/repo/a" "$dir/repo/b"; touch "$dir/repo/a/1"; git -C "$dir/repo" add
 TAG_PREFIX=a- FOLDER=a next 0.1.1; TAG_PREFIX=a-b- FOLDER=b next ""
 echo "ok: the next version follows from the commits"
 
-checked() { REPO_URL="$dir/repo" VERSION=$1 scripts/check-release-version.sh >"$dir/log" 2>&1; }
-accepts() { for v; do checked "$v" || fail "version $v is refused: $(cat "$dir/log")"; done; }
-refuses() { for v; do ! checked "$v" || fail "version $v is accepted"; done; }
+# BRANCH is the one that is released, in the repository of the test.
+checked() { (cd "$dir/repo" && REPO_URL="${REMOTE:-$dir/repo}" GITHUB_REF_NAME="${BRANCH:-main}" VERSION=$1 "$root/scripts/check-release-version.sh") >"$dir/log" 2>&1; }
+accepts() { for v; do checked "$v" || fail "version $v is refused on ${BRANCH:-main}: $(cat "$dir/log")"; done; }
+refuses() { for v; do ! checked "$v" || fail "version $v is accepted on ${BRANCH:-main}"; done; }
+says() { grep -qF "$1" "$dir/log" || fail "the message does not say '$1': $(cat "$dir/log")"; }
 after ""; accepts 0.1.0; refuses 1.0.0 0.0.1 0.2.0
 after v0.9.2; git -C "$dir/repo" tag v0.10.0; git -C "$dir/repo" tag v9.0.0-test
 accepts 0.10.1 0.11.0 1.0.0
 refuses 0.10.0 0.9.3 0.10.2 0.12.0 2.0.0 1.0.1 v0.10.1 0.10.1-rc1 "" '0.10.1 x' $'0.10.1\nx'
-mv "$dir/repo" "$dir/away"; refuses 0.1.0; mv "$dir/away" "$dir/repo"
+REMOTE=$dir/away refuses 0.10.1
 echo "ok: a version that does not follow the last release is refused"
+
+after v0.1.0
+BRANCH=release/0.1 accepts 0.1.1
+BRANCH=release/0.1 refuses 0.2.0 1.0.0; says "release/0.1 only releases 0.1.z"
+BRANCH=release/0.2 accepts 0.2.0
+for BRANCH in release/0.2 release/0 release/0.1.1 'release/*' 'release/0.*' release/ release/a; do refuses 0.1.1; done; unset BRANCH
+echo "ok: a release branch only releases its own versions"
+
+# main goes on while release/0.1 gets a fix.
+git -C "$dir/repo" switch -q --detach; commit "fix: a"; git -C "$dir/repo" tag v0.1.1
+git -C "$dir/repo" switch -q main; commit "feat: b"
+refuses 0.2.0 # also if the branch is deleted
+git -C "$dir/repo" branch release/0.1 v0.1.1
+merge() { git -C "$dir/repo" -c user.name=test -c user.email=test@example.org -c commit.gpgsign=false merge -q --no-ff -m "chore: merge $1" "$1"; }
+refuses 0.2.0; says "v0.1.1 is not in the history of main"; says "Merge release/0.1 back first, with a merge commit"
+BRANCH=release/0.2 refuses 0.2.0; says "merge its tag into release/0.2 first"
+merge release/0.1; next 0.2.0; accepts 0.2.0
+# A fix that is on release/0.1, but not released yet.
+git -C "$dir/repo" switch -q release/0.1; commit "fix: c"; next 0.1.2; BRANCH=release/0.1 accepts 0.1.2
+git -C "$dir/repo" switch -q main; refuses 0.2.0; says "release/0.1 has commits that are not in the history of main"
+BRANCH=release/0.2 refuses 0.2.0
+# Somebody adds a commit to release/0.1 while its release runs.
+git -C "$dir/repo" switch -q --detach release/0.1~1; BRANCH=release/0.1 accepts 0.1.2; git -C "$dir/repo" switch -q main
+merge release/0.1; accepts 0.2.0
+# After 0.2.0, nothing on release/0.1 counts any more.
+git -C "$dir/repo" tag v0.2.0; git -C "$dir/repo" switch -q release/0.1; commit "fix: d"
+next 0.1.2; BRANCH=release/0.1 refuses 0.1.2; says "Only the latest release gets fixes"
+git -C "$dir/repo" switch -q main; commit "fix: e"; next 0.2.1; accepts 0.2.1
+echo "ok: a release without the last one in its history, or without a fix of its branch, is refused"
 
 images() { scripts/check-release-images.sh "$dir/deploy" >"$dir/log" 2>&1; }
 mkdir -p "$dir/deploy/compose"
@@ -80,9 +111,17 @@ done
 mv "$dir/deploy" "$dir/away"; ! images || fail "a missing directory is accepted"
 job() { sed -n "/^  $1:/,/^  [a-z]*:/p" .github/workflows/release.yml; }
 job images | grep -q 'run: scripts/check-release-images.sh$' || fail "a release does not check the images"
+job images | grep -qxF "    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')" || fail "a release does not run on main and release/* only"
+# The history is needed to see whether the last release is in it.
+for job in binaries image publish; do
+  job $job | grep -q 'run: scripts/check-release-version.sh$' && job $job | grep -q 'fetch-depth: 0$' || fail "the job $job does not check the version"
+done
 echo "ok: a release with an image that is not published is refused"
 
 job checks | grep -q 'needs: images$' && job checks | grep -q 'uses: $/.github/workflows/on-demand.yml$' && job version | grep -q 'needs: checks$' || fail "a release does not need all checks"
+for workflow in on-demand codeql; do
+  grep -A1 '^  pull_request:$' .github/workflows/$workflow.yml | grep -qxF '    branches: [main, "release/*"]' || fail "$workflow.yml does not check a pull request to a release branch"
+done
 echo "ok: a release needs all checks"
 
 # gh and docker as far as tag-latest.sh uses them. $dir/pushed has the calls that change the registry.
