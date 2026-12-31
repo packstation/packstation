@@ -140,8 +140,13 @@ func checkDestinations(name string, destinations []string) (wrong []field) {
 	return wrong
 }
 
+// limitReached answers 429 only for a limit that clears by itself in a moment, because clients send such a request again.
 func limitReached(e *submission.LimitError, message string) error {
-	return &problem{status: http.StatusTooManyRequests, code: "limit_reached", limit: &limit{e.Name, e.Max, e.Used}, message: message}
+	status := http.StatusConflict
+	if e.Name == "running_uploads" {
+		status = http.StatusTooManyRequests
+	}
+	return &problem{status: status, code: "limit_reached", limit: &limit{e.Name, e.Max, e.Used}, message: message}
 }
 
 func (a *api) listSubmissions(w http.ResponseWriter, r *http.Request, c caller) error {

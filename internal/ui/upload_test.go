@@ -103,7 +103,7 @@ func TestCreateFile(t *testing.T) {
 		"unknown group":       {file + "&for=nope", "", 422, `Not found: &#34;nope&#34;`},
 		"filename":            {file + "&for_chosen=" + meChosen, `422 {"code":"invalid","fields":[{"field":"filename","message":"No <b>."}]}`, 422, "Rename the file. No &lt;b&gt;."},
 		"group is gone":       {file + "&for_chosen=" + research, `422 {"code":"invalid","fields":[{"field":"requested_audience.groups[0]","message":"There is no such group."}]}`, 422, "There is no such group."},
-		"too many open files": {file + "&for_chosen=" + meChosen, `429 {"code":"limit_reached","limit":{"name":"open_submissions","max":20,"used":20}}`, 429, "Not uploaded, 20 of your 20 places are taken"},
+		"too many open files": {file + "&for_chosen=" + meChosen, `409 {"code":"limit_reached","limit":{"name":"open_submissions","max":20,"used":20}}`, 409, "Not uploaded, 20 of your 20 places are taken"},
 		"no permission":       {file + "&for_chosen=" + meChosen, "403 " + refused, 403, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

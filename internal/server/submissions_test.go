@@ -217,13 +217,13 @@ func TestOpenSubmissionsAreLimited(t *testing.T) {
 	for i := range codes {
 		wg.Go(func() {
 			a := call(t, small, "ada:staff", "POST", submissions, `{"filename":"a"}`)
-			if codes[i] = a.Code; a.Code == 429 && (a.body["code"] != "limit_reached" || fmt.Sprint(a.body["limit"]) != "map[max:3 name:open_submissions used:3]") {
+			if codes[i] = a.Code; a.Code == 409 && (a.body["code"] != "limit_reached" || fmt.Sprint(a.body["limit"]) != "map[max:3 name:open_submissions used:3]") {
 				t.Errorf("refused: %s", a.Body)
 			}
 		})
 	}
 	wg.Wait()
-	if slices.Sort(codes); fmt.Sprint(codes[:4]) != "[201 201 201 429]" {
+	if slices.Sort(codes); fmt.Sprint(codes[:4]) != "[201 201 201 409]" {
 		t.Errorf("many at once: %v", codes)
 	}
 	expect(t, "somebody else", call(t, small, "eve:staff", "POST", submissions, `{"filename":"a"}`), 201, "")

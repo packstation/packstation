@@ -443,7 +443,7 @@ func TestSpaceForUploads(t *testing.T) {
 	}
 	reached := func(what string, a answer, used int) {
 		t.Helper()
-		expect(t, what, a, 429, "limit_reached")
+		expect(t, what, a, 409, "limit_reached")
 		if got := fmt.Sprint(a.body["limit"]); got != fmt.Sprintf("map[max:100 name:quarantine_bytes used:%d]", used) {
 			t.Errorf("%s: %s, want %d used", what, got, used)
 		}
@@ -771,7 +771,7 @@ func TestUploadOverTheNetwork(t *testing.T) {
 
 	answered("it has a file", open(id, 100), 409, "state_conflict")
 	u.files.MaxUserBytes = 5 // 4 are stored
-	answered("no space in the middle", open(create(t, u, "ada:staff", "b.pdf"), -1), 429, "limit_reached")
+	answered("no space in the middle", open(create(t, u, "ada:staff", "b.pdf"), -1), 409, "limit_reached")
 }
 
 // The time limit also ends a request that shares its connection with others.

@@ -114,8 +114,8 @@ func accepted(t *testing.T, all []reply, status int, limit string, highest int) 
 func reached(t *testing.T, r reply, limit string, highest int) {
 	t.Helper()
 	used, ok := r.at("limit.used").(float64)
-	if r.status != http.StatusTooManyRequests || r.str("code") != "limit_reached" || r.str("limit.name") != limit || r.at("limit.max") != float64(highest) || !ok || used > float64(highest) {
-		t.Errorf("got %d %.300s, want 429 for the limit %s of %d", r.status, r.body, limit, highest)
+	if r.status != http.StatusConflict || r.str("code") != "limit_reached" || r.str("limit.name") != limit || r.at("limit.max") != float64(highest) || !ok || used > float64(highest) {
+		t.Errorf("got %d %.300s, want 409 for the limit %s of %d", r.status, r.body, limit, highest)
 	}
 }
 
