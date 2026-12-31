@@ -77,7 +77,7 @@ Set both or neither. Without them, you cannot register [workers](workers.md). If
 - `ca.pem` contains the private key. Include it in your backup, and keep it readable only for the user that runs Packstation (mode `0600`). Packstation refuses the file otherwise.
 - The CA is valid for 10 years, and the certificate of a worker for 30 days. Workers renew their certificates automatically.
 - You can [replace the CA](after-a-compromise.md#replace-the-ca) at any time, for example if `ca.pem` was stolen or lost. Every worker then has to join again.
-- Using your own CA for the workers isn't supported. The certificate for browsers can be from any CA, see [TLS](#tls). If your identity provider, LDAP server or S3 server has a certificate from a private CA, see [Trust a private CA](reverse-proxy.md#trust-a-private-ca).
+- You can't use your own CA for the workers yet. Support for it is planned. The certificate for browsers can be from any CA, see [TLS](#tls). If your identity provider, LDAP server or S3 server has a certificate from a private CA, see [Trust a private CA](reverse-proxy.md#trust-a-private-ca).
 - Do not open the port to the internet.
 - A load balancer in front of it must pass the TLS connection through. The port accepts only TLS 1.3 with the key exchange `X25519MLKEM768`, and only certificates from this CA.
 
