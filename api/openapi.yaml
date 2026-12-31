@@ -4773,6 +4773,7 @@ components:
             - The sessions of a user ended because the user or the password was changed in the LDAP directory: `user_id` and `ended_sessions`. `reason` says what was changed.
             - The address of the identity provider was changed: `previous_issuer` and `issuer`, and the numbers of its `users` and of `ended_sessions`
             - Another identity provider replaced it: `previous_issuer` and `issuer`, the numbers of `users` who stay behind and of `ended_sessions`, `groups`, the roles and memberships that groups of the same name now have, and `service_accounts`, the names of the service accounts that an admin has to confirm, and `blocked_user_ids`, the blocked users who stay behind
+            - An upload was registered: `requested_expires_at`, if the uploader asked for an end of the release
             - A release was started: `expires_at`, also if the policy started it. If a releaser started it, also `audience`, `destination` and `own_upload`. If it was refused because the releaser is a recipient, `release_to_self` has the IDs of these users.
             - A policy was saved: `policy_version`
             - A compliance form or an approval form was saved: `form_version`, such as `form-4` or `approval-2`; for an approval form also `reason_required`

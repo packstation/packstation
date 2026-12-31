@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +33,35 @@ func lines(t *testing.T, m *Central) string {
 	var p Page
 	m.Write(t.Context(), &p)
 	return regexp.MustCompile(`(?m)^#.*\n`).ReplaceAllString(p.text.String(), "")
+}
+
+var inSeconds = regexp.MustCompile(`(?m)^(packstation_\w+_seconds(?:\{.*\})?) (-?\d+)$`)
+
+// linesSince returns the same as lines. The times in want are the ones at start: if a time differs by no more than what has
+// passed since then, it is the one in want. A slow computer or a clock that jumps can't fail the test, and nothing else is
+// tolerated.
+func linesSince(t *testing.T, m *Central, start time.Time, want string) string {
+	t.Helper()
+	got := lines(t, m)
+	clock := math.Round(time.Now().Round(0).Sub(start.Round(0)).Seconds()) // the inner Round: with the jumps of the clock
+	least, most := min(clock, 0), max(clock, math.Round(time.Since(start).Seconds()))
+	atStart := map[string]float64{}
+	for _, line := range inSeconds.FindAllStringSubmatch(want, -1) {
+		atStart[line[1]], _ = strconv.ParseFloat(line[2], 64)
+	}
+	return inSeconds.ReplaceAllStringFunc(got, func(line string) string {
+		found := inSeconds.FindStringSubmatch(line)
+		before, ok := atStart[found[1]]
+		now, _ := strconv.ParseFloat(found[2], 64)
+		more := now - before
+		if strings.Contains(line, "_remaining_") {
+			more = -more
+		}
+		if !ok || more < least || more > most {
+			return line
+		}
+		return fmt.Sprintf("%s %.0f", found[1], before)
+	})
 }
 
 func TestNewInstallation(t *testing.T) {
@@ -63,6 +95,7 @@ packstation_automatic_release_grants 0
 
 func TestValues(t *testing.T) {
 	db := dbtest.New(t)
+	start := time.Now()
 	for _, sql := range []string{
 		`INSERT INTO users (id, issuer, subject, name, email) VALUES ('usr_secret', 'https://secret', 'secret', 'Secret', 'secret@example.org')`,
 		`INSERT INTO groups (name, id, seen) VALUES ('secret-group', 'grp_secret', true)`,
@@ -156,7 +189,7 @@ packstation_job_failed_attempts_total{kind="scan",scanner="clamav"} 2
 packstation_job_failed_attempts_total{kind="scan",scanner="nobody"} 0
 packstation_job_failed_attempts_total{kind="scan",scanner="other"} 0
 `
-	got := lines(t, m)
+	got := linesSince(t, m, start, want)
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
@@ -166,9 +199,10 @@ packstation_job_failed_attempts_total{kind="scan",scanner="other"} 0
 		}
 	}
 
+	start = time.Now()
 	exec(t, db, "UPDATE components SET certificate_expires_at = now() - interval '5 seconds' WHERE id = 'cmp_secret3'")
-	for _, want := range []string{`{state="expired"} 1`, `{state="no_contact"} 1`, `{certificate="worker"} -5`} {
-		if got := lines(t, m); !strings.Contains(got, want+"\n") {
+	for _, want := range []string{`packstation_workers{state="expired"} 1`, `packstation_workers{state="no_contact"} 1`, `packstation_certificate_remaining_seconds{certificate="worker"} -5`} {
+		if got := linesSince(t, m, start, want); !strings.Contains(got, want+"\n") {
 			t.Errorf("no %s after a certificate has expired:\n%s", want, got)
 		}
 	}
@@ -176,11 +210,12 @@ packstation_job_failed_attempts_total{kind="scan",scanner="other"} 0
 
 func TestCleanupAge(t *testing.T) {
 	m := &Central{DB: dbtest.New(t), Failed: &Counter{}, Log: slog.New(slog.DiscardHandler)}
+	start := time.Now()
 	cleaned := m.Cleaned("quarantine")
 	m.Cleaned("release")
 	expect := func(when, want string) {
 		t.Helper()
-		if got := lines(t, m); !strings.Contains(got, want) {
+		if got := linesSince(t, m, start, want); !strings.Contains(got, want) {
 			t.Errorf("%s: no %s in\n%s", when, want, got)
 		}
 	}
