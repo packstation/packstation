@@ -271,7 +271,7 @@ func TestPolicyWithoutMalwareScanner(t *testing.T) {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aPolicyAdmin, readPolicy: inForce(t, "policy-17", document, byElif, idle+`,"scanners_without_worker":["acme"]`+warning), previewIt: inPreview(harmless)})
 		has(t, name, text(ask(h, "GET", "/policy")), "Policy Edit "+want+tt.says+" policy-17, saved by")
 		has(t, name+", YAML", text(ask(h, "GET", "/policy?as=yaml")), "No worker scans with acme Files wait until one does. Workers "+want+tt.says+" policy-17, saved by")
-		has(t, name, text(send(h, edit, pressed(ask(h, "GET", edit), "preview", document+"# new\n"))), "stay available "+want+tt.says+" Preview")
+		has(t, name, text(send(h, edit, pressed(ask(h, "GET", edit), "preview", document+"# new\n"))), "stay available "+want+tt.says+map[bool]string{true: " Your role does not allow automatic releases"}[tt.says != ""]+" Preview")
 	}
 
 	// Save asks, also if the warning is new since the preview or since the question.

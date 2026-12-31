@@ -561,11 +561,12 @@ func TestPolicyFormOfASecurityOfficer(t *testing.T) {
 	has(t, "another rule", page.Body.String(), `name="action.3" value="release" disabled`)
 	hasNot(t, "search field", page.Body.String(), "data-offers")
 	page = send(h, editForm, filled(t, page, "preview", "to.3", "/ci")) // without scripts
-	has(t, "a typed group", text(page), warning, "lab-results, for: /research or /ci or the uploader")
+	has(t, "a typed group", text(page), warning, "lab-results, for: /research or /ci or the uploader", "stay available Your role does not allow automatic releases Preview Discard draft")
+	hasNot(t, "a typed group", page.Body.String(), `value="save"`)
 	page = send(h, editForm, filled(t, page, "edit.1"))
 	hasNot(t, "the rule that has it", page.Body.String(), `name="action.1" value="release" checked disabled`)
 	page = send(h, editForm, filled(t, page, "preview", "action.1", "review"))
-	hasNot(t, "without the rule", text(page), warning)
+	hasNot(t, "without the rule", text(page), warning, "available Your role does not allow")
 	has(t, "without the rule", text(page), "Save as policy-18")
 	if slices.ContainsFunc(f.got, func(r *http.Request) bool { return r.URL.Path == "/api/v1/grants" }) {
 		t.Error("asked for the grants")
