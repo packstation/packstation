@@ -70,7 +70,7 @@ func FuzzParse(f *testing.F) {
 		head + "rules:\n  - name: never-external\n    to: {groups: [external]}\n    action: deny\n  - name: staff\n    from: {groups: [staff]}\n    to:\n      groups: [research]\n      uploader: true\n      destinations: [central, research-zone]\n    action: release\n",
 		head + "rules: [{name: ask, to: {users: true, destinations: [central]}, action: review}, {name: all, action: deny}]\n",
 		head + "rules: [{name: a, from: {groups: []}, action: deny}]\n", head + "rules: [{name: a, from: {}, action: deny}]\n",
-		head + "rules: [{name: a, to: {users: false}, action: deny}]\n", head + "rules: [{name: \"a\\0\", action: deny}]\n",
+		head + "rules: [{name: a, to: {users: false}, action: deny}]\n", head + "rules: [{name: \"a\\0\", action: deny}]\n", head + "rules: [{name: !!binary AA==, action: deny}]\n",
 		head + "rules:\n  - &a {name: a, from: {groups: [x]}, action: deny}\n  - {<<: *a, name: b}\n",
 		"scanners: {'9': &nine {maxSignatureAge: 1h, maxResultAge: 72h, suspicious: deny, unknown: deny, unsupported: review}, Z: *nine}\ndefault: deny\nexpireAfter: 90m\n",
 	} {
@@ -128,8 +128,11 @@ func FuzzParse(f *testing.F) {
 				t.Errorf("rule %d permits what it does not name: %+v", i, r)
 			}
 			for _, name := range append(append(append([]string{r.Name}, r.UploaderGroups...), r.AudienceGroups...), r.Destinations...) {
-				if strings.TrimSpace(name) == "" || strings.Contains(name, "\x00") || !utf8.ValidString(name) {
+				if strings.TrimSpace(name) == "" {
 					t.Errorf("rule %d has the name %q", i, name)
+				}
+				if strings.Contains(name, "\x00") || !utf8.ValidString(name) {
+					return // only Check refuses it, and it cannot be written in another way
 				}
 			}
 		}

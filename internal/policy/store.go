@@ -17,6 +17,7 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/legible"
 	"github.com/packstation/packstation/internal/workflow"
 )
 
@@ -140,8 +141,9 @@ func add(ctx context.Context, tx pgx.Tx, document string, replaces int, sameAs *
 }
 
 // Check is Parse for a document that is meant to be saved. It also refuses names that no group, no scanner and no
-// destination can have: a rule with one would never apply, or always, and nothing would tell. Parse does not, because a
-// saved policy has to stay readable when a group or a destination is gone.
+// destination can have: a rule with one would never apply, or always, and nothing would tell. And it refuses names of rules
+// that nobody can read. Parse does not, because a saved policy has to stay readable, also when a group or a destination is
+// gone.
 func Check(ctx context.Context, db Reader, document string) (*Policy, error) {
 	if !utf8.ValidString(document) {
 		return nil, &InvalidError{[]Problem{{Message: "The document is not UTF-8."}}}
@@ -157,6 +159,9 @@ func Check(ctx context.Context, db Reader, document string) (*Policy, error) {
 		}
 	}
 	for i, r := range p.Rules {
+		if !utf8.ValidString(r.Name) || !legible.All(r.Name) { // with !!binary, a valid document can have any bytes in a name
+			e.add(fmt.Sprintf("rules[%d].name", i), "Use visible characters in one line.")
+		}
 		for j, name := range r.Destinations {
 			if name != access.Central {
 				e.add(fmt.Sprintf("rules[%d].to.destinations[%d]", i, j), "There is no such destination.")
@@ -167,6 +172,10 @@ func Check(ctx context.Context, db Reader, document string) (*Policy, error) {
 			names []string
 		}{{"from.groups", r.UploaderGroups}, {"to.groups", r.AudienceGroups}} {
 			for j, name := range list.names {
+				if !utf8.ValidString(name) || strings.Contains(name, "\x00") { // the database cannot look for it
+					e.add(fmt.Sprintf("rules[%d].%s[%d]", i, list.field, j), "No group can have this name.")
+					continue
+				}
 				wrong, err := access.NameProblem(ctx, db, name)
 				if err != nil {
 					return nil, err

@@ -614,16 +614,16 @@ func FuzzDraft(f *testing.F) {
 	})
 }
 
-// A form that was saved on this page goes back to it and comes back without a change.
+// The form in force goes to the page and comes back without a change.
 func FuzzFormOnThePage(f *testing.F) {
 	f.Add(aDraft("", nil).Encode())
-	f.Add(aDraft("", map[string]string{"help.0": "One <b>two</b>", "choices.0": "a, b\n<b>\n\u202e"}).Encode())
+	f.Add(aDraft("", map[string]string{"help.0": "One\n<b>two</b>", "choices.0": "a, b\n<b>\n\u202e"}).Encode())
 	f.Fuzz(func(t *testing.T, form string) {
 		in, err := url.ParseQuery(form)
 		if err != nil {
 			return
 		}
-		d := readDraft(parcelForm, fromBrowser(in, "label.", "help."))
+		d := readDraft(parcelForm, in)
 		all := fmt.Sprint(in)
 		if len(d.Rows) == 0 || len(d.Rows) > 5 || !savable(d) || !utf8.ValidString(all) || strings.Contains(all, "\x00") {
 			return // no form has such characters, and no page
