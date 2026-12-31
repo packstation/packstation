@@ -1,6 +1,6 @@
 # Compose
 
-Run Packstation, its database and a worker on one host. With Podman, you can also use [podman kube play](#use-podman-kube-play) instead of Compose. For a cluster, see [Kubernetes](deployment.md#kubernetes).
+Run Packstation, its database and a worker on one host. With Podman, you can also use [podman kube play](podman.md) instead of Compose. For a cluster, see [Kubernetes](kubernetes.md#install-packstation).
 
 You need:
 
@@ -21,7 +21,7 @@ To run the worker on another host, leave it out here as described in [Add a work
     sudo sysctl --system
     ```
 
-2. **Copy the directory [deploy](../deploy)** to the host, for example as `/opt/packstation/deploy`, and go to `/opt/packstation`. Step 3 creates `site` next to it, see [the two directories](backup.md#update).
+2. **Copy the directory [deploy](../deploy)** to the host, for example as `/opt/packstation/deploy`, and go to `/opt/packstation`. Step 3 creates `site` next to it, see [the two directories](update.md).
 
 3. **Set it up.** The script creates the directory `site` with your settings, the database, the user `admin` and a worker. It ends with the setup code of `admin`. The certificate file contains the certificate, followed by the intermediate certificates:
 
@@ -67,7 +67,7 @@ Before other people use it, see [Before production](deployment.md#before-product
 
 ## Settings
 
-Everything that you change is in `site`. Run all commands there. Do not change files in `deploy`, because an [update](backup.md#update) replaces them.
+Everything that you change is in `site`. Run all commands there. Do not change files in `deploy`, because an [update](update.md) replaces them.
 
 | File | Contains |
 |---|---|
@@ -88,8 +88,8 @@ After a change, run `docker compose up -d`. If you only changed the content of a
 - **Image:** if you use a registry, reference the image by its digest: `registry.example.org/packstation@sha256:...`.
 - **Secrets:** the user in the container has a different ID than your user, so the files in `secrets` must be world-readable. The permissions of the directory protect them on the host.
 - **New certificate:** replace both files in `secrets/tls` with `install -m 644`, and run `docker compose exec nginx nginx -s reload`.
-- **HSTS:** in production, set [`tls.hstsMaxAge`](configuration.md#hsts) in `packstation.yaml`, so that browsers only use HTTPS. The nginx in this setup doesn't send the header.
-- **Admins from an identity provider:** configure the [provider](sign-in.md), restart `central`, and grant the role to one of its groups with `docker compose run --rm central grant --role admin --group /packstation-admins`. Use the name of the group as in the token. For an [LDAP directory](sign-in.md#connect-the-directory), use `ldap:` and the permanent ID of the group. Then block the user `admin`, or keep it for emergencies.
+- **HSTS:** in production, set [`tls.hstsMaxAge`](reverse-proxy.md#hsts) in `packstation.yaml`, so that browsers only use HTTPS. The nginx in this setup doesn't send the header.
+- **Admins from an identity provider:** configure the [provider](sign-in.md), restart `central`, and grant the role to one of its groups with `docker compose run --rm central grant --role admin --group /packstation-admins`. Use the name of the group as in the token. For an [LDAP directory](ldap.md#connect-the-directory), use `ldap:` and the permanent ID of the group. Then block the user `admin`, or keep it for emergencies.
 
 ### The database already has an admin
 
@@ -118,7 +118,7 @@ After a change, run `docker compose up -d`. If you only changed the content of a
 With step 1, every user of the host can open ports 443 and higher. If you do not want this, use port 8443 for nginx, and redirect port 443 to it in the firewall:
 
 1. **Skip step 1, and follow steps 2 and 3.**
-2. **Change both ports** from `443` to `8443` in [your own nginx.conf](#change-the-settings-of-nginx). Then go back to the directory above `site`, and continue with step 4.
+2. **Change both ports** from `443` to `8443` in [your own nginx.conf](reverse-proxy.md#change-the-settings-of-nginx). Then go back to the directory above `site`, and continue with step 4.
 3. **Redirect port 443.** This doesn't apply to connections from the host itself. With nftables, in `/etc/nftables.conf`:
 
     ```text
@@ -135,7 +135,7 @@ With step 1, every user of the host can open ports 443 and higher. If you do not
 | | One host | Workers on other hosts |
 |---|---|---|
 | Use it for | Trying it out, small sites | Scanning more files at the same time, or keeping the scanner away from the files and the database |
-| Hosts | 1 with 13 GB of memory | 1 with 4 GB of memory, and 1 for each worker. See [Set up ClamAV](workers.md#set-up-clamav) for its memory. |
+| Hosts | 1 with 13 GB of memory | 1 with 4 GB of memory, and 1 for each worker. See [Set up ClamAV](clamav.md#set-up-clamav) for its memory. |
 | Open ports | 443 | 443, and 9443 only for the hosts of the workers |
 
 The container of Central Packstation is called `central`. In the diagrams, names in a fixed-width font are names of containers.
@@ -214,98 +214,10 @@ COMPOSE_PROJECT_NAME=packstation-worker-2
 
 If Central Packstation is on this host too, and Podman 5 runs as a normal user, set `PACKSTATION_CENTRAL_URL=https://host.containers.internal:9443`: a container cannot reach the address of its own host there. If you use the address of the host, the worker can't join, and its log shows `connection reset by peer`.
 
-When a worker stops, the others take over its scans. To let one worker scan more files instead, see [Files at the same time](workers.md#files-at-the-same-time).
+When a worker stops, the others take over its scans. To let one worker scan more files instead, see [Files at the same time](clamav.md#files-at-the-same-time).
 
 > [!NOTE]
 > Central Packstation doesn't support multiple replicas yet, so run only one. Rate limits and session refresh still rely on in-memory state. Replica support is planned.
-
-## Use podman kube play
-
-The files in [deploy/kube](../deploy/kube) start the same containers with `podman kube play`, without Compose. They were tested without root with Podman 4.9 and 5.7, and with Podman 6.1 and SELinux on Fedora 45. The settings are the same as for Compose, in `site`.
-
-Follow the steps of [Start Packstation](#start-packstation) with these changes:
-
-- **Step 3:** add `--kube-play` to `deploy/install.sh`.
-- **Step 4:** start Central Packstation, then the worker:
-
-    ```bash
-    cd site
-    ../deploy/kube/play.sh central
-    ../deploy/kube/play.sh worker
-    ```
-
-- **Step 6:** the log of the worker is in `podman logs -f packstation-worker-packstation`.
-
-`compose.yaml` and `COMPOSE_FILE` have no effect here. For the other parts of this guide, use these commands. `play.sh` means `../deploy/kube/play.sh`:
-
-| Compose | `podman kube play` |
-|---|---|
-| `up -d` | `play.sh central`, `play.sh worker` or both |
-| `run --rm central ...` | `play.sh run ...` |
-| `down` | `play.sh down` |
-| `up -d --wait database` | `play.sh database` |
-| `exec -T database ...` | `podman exec -i packstation-database-postgres ...` |
-| `exec nginx nginx -s reload` | `podman exec packstation-nginx-nginx nginx -s reload` |
-| `ports` in `compose.yaml` | `PLAY_CENTRAL_OPTIONS=--publish 10.0.0.5:9443:9443` in `.env` |
-| `COMPOSE_PROJECT_NAME` in `.env` | `PACKSTATION_NAME` in `.env` |
-
-`play.sh central` starts the database, `central` and nginx again, also when nothing has changed. `play.sh down` removes the containers and keeps the volumes. Both first give running uploads and downloads 30 seconds to finish, see [Update](backup.md#update).
-
-To change something else, copy the file from `deploy/kube` to `site/kube`, for example `site/kube/worker.yaml`. `play.sh` then uses your copy and prints its name. An update does not change it, so compare it with the new file each time.
-
-For a second instance on the same host, set another `PACKSTATION_NAME` in its `.env`. Otherwise it replaces the containers of the first one.
-
-Podman 4 ignores the limits for the number of processes in these files, and allows 2048 for each container.
-
-The two ways have different volumes. To change from one to the other, make a [backup](backup.md#backup) and [restore](backup.md#restore) it.
-
-> [!WARNING]
-> Do not start the files with `podman kube play` yourself. `play.sh` gives each pod its networks. With another network, ClamAV could reach the internet.
-
-## Limits of nginx
-
-Packstation does not limit the number of requests per minute. nginx does it, with [deploy/nginx.conf](../deploy/nginx.conf):
-
-| Limit for one address | Value | Above it |
-|---|---|---|
-| Requests | 100 per second, and 500 more at once | `429` |
-| Requests at the same time, including uploads and downloads | 300 | `429` |
-
-This is enough for an office with a few hundred users behind one address. Increase the values if many build servers share an address. For IPv6, the limits are for a `/64` network. They do not stop a flood from many addresses. For that, you need your provider or a firewall.
-
-nginx gets 1 GB of memory, because the network buffers of running downloads count for its limit. If you have raised the third number of `net.ipv4.tcp_wmem` on the host above 4 MB (`4194304`), increase this limit by the same factor.
-
-## Change the settings of nginx
-
-1. Copy the file, and change your copy:
-
-    ```bash
-    install -m 644 ../deploy/nginx.conf nginx.conf
-    ```
-
-2. With Compose, mount it in `compose.yaml`. `podman kube play` uses it automatically.
-
-    ```yaml
-    services:
-      nginx:
-        volumes: ["../../site/nginx.conf:/etc/nginx/conf.d/default.conf:ro,z"]
-    ```
-
-After an update, compare your copy with the new file.
-
-## Use your own reverse proxy
-
-Put your proxy in front of nginx, and tell nginx its address in the `server` block of [your nginx.conf](#change-the-settings-of-nginx). Otherwise all users share one limit:
-
-```nginx
-set_real_ip_from 10.0.0.7;
-real_ip_header   X-Forwarded-For;
-```
-
-Make sure that your proxy passes uploads and downloads on without storing them first, and has no time limit for a whole request. It must replace `X-Forwarded-For`, or add the address of the client at its end.
-
-> [!WARNING]
-> Check the IP address in a new [audit event](audit-events.md) from another computer. If all users have the same address, failed sign-ins of one user block the others. This happens with Podman without root when a container publishes a port: every client appears with the address of the container.
 
 ## Networks
 

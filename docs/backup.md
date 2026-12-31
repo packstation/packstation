@@ -1,18 +1,8 @@
-# Backup and update
+# Backup and restore
 
-Back up Packstation, restore it, move its database and update it. The steps use Compose. For Kubernetes, see [Back up](#back-up-on-kubernetes), [Restore](#restore-on-kubernetes) and [Update](#update-on-kubernetes).
+Back up Packstation, restore it, or move its database. The steps use Compose. For Kubernetes, see [Back up](#back-up-on-kubernetes), [Restore](#restore-on-kubernetes) and [Update](update.md#update-on-kubernetes).
 
 Run the commands for Compose and `podman kube play` in the directory [`site`](compose.md#start-packstation), and those for Kubernetes in a copy of the [repository with the charts](https://github.com/packstation/charts).
-
-## Commands
-
-| | Compose | `podman kube play` | Kubernetes |
-|---|---|---|---|
-| Stop Packstation | `docker compose down` | `../deploy/kube/play.sh down` | `kubectl scale deployment/packstation --replicas 0` |
-| Run a command of Packstation, such as `restored` | `docker compose run --rm central restored` | `../deploy/kube/play.sh run restored --yes` | `helm upgrade packstation charts/packstation -f values.yaml --set 'command={restored,--yes}'` |
-| Start Packstation | `docker compose up -d` | `../deploy/kube/play.sh central` | `helm upgrade packstation charts/packstation -f values.yaml` |
-
-`restored` and `block-user` are commands of the program `packstation`, which is in the image. The commands above run it in a container of its own. For the other commands in this guide, such as those for the database, see [Use podman kube play](compose.md#use-podman-kube-play).
 
 ## Backup
 
@@ -22,8 +12,8 @@ Packstation isn't a long-term storage. It deletes a file some time after its rel
 |---|---|---|
 | Database | `pg_dump`, see below | Users, rights, policies and audit events are lost |
 | Files | Volumes `quarantine` and `release` | Released files are lost |
-| CA for workers | `ca.pem` in the volume `keys` | [Every worker has to join again](workers.md#replace-the-ca) |
-| Key for local users | `local.key` in the volume `keys`, or your own Secret on Kubernetes | [All local users need a new setup code](sign-in.md#if-the-key-is-lost) |
+| CA for workers | `ca.pem` in the volume `keys` | [Every worker has to join again](after-a-compromise.md#replace-the-ca) |
+| Key for local users | `local.key` in the volume `keys`, or your own Secret on Kubernetes | [All local users need a new setup code](local-users.md#if-the-key-is-lost) |
 | Settings | Directory `site`, or `values.yaml` and the other Secrets on Kubernetes | You have to set up the address, the sign-in, the certificate and your own changes again |
 
 > [!WARNING]
@@ -156,7 +146,7 @@ On a new host, first copy the backup of `site` and the `deploy` of the same vers
 
     Changes made after the backup are lost, for example a blocked user or a revoked release. If you want to repeat some, do it [before you end restore mode](#optional-repeat-changes-made-after-the-backup).
 
-7. **Confirm the releases:** a releaser [confirms or revokes](release-queue.md#confirm-releases-after-a-restore) each paused release, or an admin [confirms all at once](release-queue.md#confirm-all-releases). Then these files can be downloaded again.
+7. **Confirm the releases:** a releaser [confirms or revokes](shipments.md#confirm-releases-after-a-restore) each paused release, or an admin [confirms all at once](shipments.md#confirm-all-releases). Then these files can be downloaded again.
 
 Files that were uploaded after the backup have to be uploaded again.
 
@@ -183,7 +173,7 @@ If you have already replaced `deploy` and the database does not start, put the o
 
     With `podman kube play`, use `podman pod stop packstation-central` to stop it.
 
-2. **For a new major version in `deploy`,** replace `deploy` and set the new image, see steps 2 to 4 of the [update](#update). Then go back to `site`.
+2. **For a new major version in `deploy`,** replace `deploy` and set the new image, see steps 2 to 4 of the [update](update.md). Then go back to `site`.
 3. **Remove the old volume of the database.** A new major version does not start with it. The files and keys are in other volumes and stay.
 
     > [!WARNING]
@@ -266,7 +256,7 @@ Then continue with [step 6 of the restore](#restore), "End restore mode".
 
 A restored database is as old as the backup. Users that you blocked since then can sign in again, revoked tokens work again, and removed admins are admins again. If you remember what changed, repeat it in the browser before you end restore mode.
 
-**To block somebody before Packstation starts,** for example a former admin (for Kubernetes, see [Commands](#commands)):
+**To block somebody before Packstation starts,** for example a former admin (for Kubernetes, see [Commands](commands.md)):
 
 ```bash
 docker compose run --rm central block-user ada@example.org
@@ -332,75 +322,3 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' ht
 ```
 
 The audit event `instance.finish_restore` contains the number of paused releases (`paused_releases`) and of those with a missing file (`missing_files`, or `null` if the storage did not respond). In `instance.restore`, `paused_releases` also counts releases that have expired since the backup, and `paused_releases_expired` contains their number.
-
-## Update
-
-An installation with Compose or `podman kube play` has two directories. An update replaces `deploy`. `site` is yours, and only the version of the image changes there:
-
-```text
-/opt/packstation
-|-- deploy                 from Packstation, replaced by an update
-|   |-- compose            files for Compose
-|   |-- kube               play.sh and files for podman kube play
-|   |-- example            what you copied to site at the start
-|   `-- ...                settings of nginx
-`-- site                   yours, kept by an update
-    |-- .env               image and version
-    |-- packstation.yaml   settings of Packstation
-    |-- compose.yaml       your changes to the Compose files
-    |-- secrets            certificate, join token, client secret
-    |-- ca                 your own CAs
-    `-- nginx.conf, kube   only if you made your own copies
-```
-
-The database, the uploaded files and the keys are in volumes, not in these directories.
-
-1. **[Back up the database.](#backup)** If the release notes announce a new major version of PostgreSQL, [move the database](#move-the-database) instead of steps 2 to 5.
-2. **Replace `deploy`** with the one of the new version:
-
-    ```bash
-    cd /opt/packstation
-    umask 022 # the containers have to read these files
-    rm -r deploy
-    cp -r /path/to/the/new/deploy deploy
-    ```
-
-3. **Set the new image** in `site/.env`:
-
-    ```text
-    PACKSTATION_IMAGE=packstation:1.1.0
-    ```
-
-    The version of scanner-clamav is set in `deploy`. On a host with a worker, make its new image available too: `make image` builds both.
-
-4. **Only if you have your own `site/nginx.conf` or files in `site/kube`:** compare them with the new files in `deploy`.
-5. **Start all containers again,** so that they use the new files. Packstation is not available for a moment, because the database is restarted too. `migrate` updates the tables before `central` starts.
-
-    ```bash
-    cd /opt/packstation/site
-    docker compose up -d --force-recreate
-    ```
-
-    With `podman kube play`, use `../deploy/kube/play.sh central`, and `../deploy/kube/play.sh worker` for a worker.
-
-    Both first give running uploads and downloads 30 seconds to finish. Longer ones are cut and have to be started again, and new requests fail during this time.
-
-    **If the command doesn't finish,** and `docker compose logs database` shows `could not open file "/etc/postgresql/pg_hba.conf": Permission denied`, the containers can't read `deploy`. Stop the command with Ctrl+C, and repair the permissions. Don't do this for `site`, because it contains secrets:
-
-    ```bash
-    chmod -R a+rX ../deploy
-    docker compose up -d
-    ```
-
-6. **Update the workers on other hosts** one by one, with steps 2 to 5. Wait until the log shows `the scanner works` before you update the next one.
-
-Always update Central Packstation first. A worker from the previous release keeps working, but update it soon: it can miss things that a newer worker reports.
-
-### Update on Kubernetes
-
-1. Back up the database and the volumes.
-2. Run `helm upgrade` for Packstation. It updates the tables before it starts.
-3. Run `helm upgrade` for one worker after the other. Wait until the log shows `the scanner works` before the next one.
-
-> [!WARNING]
-> Don't use `helm rollback` after an update that changed the tables: the older version doesn't start. Restore the backup from step 1 instead.

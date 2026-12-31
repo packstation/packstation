@@ -12,7 +12,7 @@ This page describes what each part of Packstation and each role can do, and what
 | `central` | Read and release all files, and grant roles. Add false audit events or leave events out. Use the CA for workers and the key for the second factors. | Change or delete existing audit events |
 | Database admin | Change everything in the database: roles, results, releases, audit events. This includes access to every file through Packstation. | Read files from the database alone |
 | Storage admin | Read, replace and delete files | Replace a file unnoticed. See [Changed files](#changed-files). |
-| Identity provider | Sign in as any of its users with any of its groups, including those with the `admin` role | Sign in as a [local user](sign-in.md#local-users) |
+| Identity provider | Sign in as any of its users with any of its groups, including those with the `admin` role | Sign in as a [local user](local-users.md) |
 
 These have the same access as `central`, or more:
 
@@ -20,19 +20,11 @@ These have the same access as `central`, or more:
 - **The image:** whoever can change the image or its tag controls the parts that use it. [Check a release](security.md#check-a-release) and use its digest.
 - **Backups** of the database together with the keys. Store the two [in different places](backup.md#backup).
 
-The token of a [service account](sign-in.md#service-accounts) grants all the permissions of the account, until it expires or is revoked.
-
-### If nginx was compromised
-
-1. **Replace the TLS key** and the certificate.
-2. **[Create new setup codes](sign-in.md#lost-phone-or-forgotten-password)** for all local users. This also ends their sessions.
-3. **Replace the tokens** of all service accounts.
-4. **Wait until the sessions** of all other users have ended. This takes at most [`auth.session.max`](configuration.md#sign-in), by default 12 hours. To end a session at once, [block the user](sign-in.md#block-a-user).
-5. **Then check the [audit log](audit-events.md#search-events)** since the compromise for new roles, users, service accounts and workers, and for releases. Undo any changes that an attacker could have made.
+The token of a [service account](service-accounts.md) grants all the permissions of the account, until it expires or is revoked.
 
 ### Automatic releases trust the worker
 
-By default, a releaser approves every file. If a policy rule releases clean files automatically, a compromised worker can get malware released. See [If a worker was compromised](workers.md#if-a-worker-was-compromised).
+By default, a releaser approves every file. If a policy rule releases clean files automatically, a compromised worker can get malware released. See [If a worker was compromised](after-a-compromise.md#if-a-worker-was-compromised).
 
 An approval helps only if the releaser checks more than the scan result, for example who uploaded the file and why. The text of a finding also comes from the worker, so don't follow instructions in it.
 

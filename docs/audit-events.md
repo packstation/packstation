@@ -26,7 +26,7 @@ The result of a scan is `submission.scan`, with `scanner` and `verdict` in `deta
 
 The first release of a file by a user is `submission.release`. Every later one is `submission.release_again`, with the ID of the release before it. To find all releases, search for both actions.
 
-Requests with an invalid token are written to the server log only. A failed sign-in of a [local user](sign-in.md#local-users) is an event with the action `session.create` and the result `refused`. If the username does not exist, it is only written to the server log.
+Requests with an invalid token are written to the server log only. A failed sign-in of a [local user](local-users.md) is an event with the action `session.create` and the result `refused`. If the username does not exist, it is only written to the server log.
 
 ## Export events
 

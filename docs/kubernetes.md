@@ -1,6 +1,6 @@
 # Kubernetes
 
-Install Packstation with the [Helm charts](https://github.com/packstation/charts). [Deployment](deployment.md#kubernetes) contains the steps. The README of the charts contains the steps for a trial, and all settings.
+Install Packstation with the [Helm charts](https://github.com/packstation/charts). [Install Packstation](#install-packstation) contains the steps. The README of the charts contains the steps for a trial, and all settings.
 
 ## What you need
 
@@ -10,6 +10,45 @@ Install Packstation with the [Helm charts](https://github.com/packstation/charts
 - A network plugin that supports NetworkPolicies. See [What runs where](#what-runs-where).
 - A certificate, or cert-manager.
 - For each worker, a node with 6 GB of free memory and 10 GB of free disk space.
+
+## Install Packstation
+
+Install Packstation with the [Helm charts](https://github.com/packstation/charts). You need a cluster and a PostgreSQL database. See [Kubernetes](kubernetes.md) for the requirements. Run the commands in a copy of the repository with the charts.
+
+> [!NOTE]
+> There is no published image yet. Until then, [build it yourself](https://github.com/packstation/charts#build-the-image).
+
+1. **Create the namespace and the Secrets** for the database and the certificate. First create the files `url` and `migration-url` with the [two URLs of the database](https://github.com/packstation/charts#database). Run `umask 077` before, so that only you can read them, and delete them afterwards.
+
+    ```bash
+    kubectl create namespace packstation
+    kubectl config set-context --current --namespace packstation
+    kubectl create secret generic packstation-database --from-file=url --from-file=migration-url
+    kubectl create secret tls packstation-tls --cert tls.crt --key tls.key
+    ```
+
+2. **Write `values.yaml`.** `config` contains the settings of [packstation.yaml](configuration.md), and `internal.namespaces` the namespaces of your workers:
+
+    ```yaml
+    config:
+      ui: {publicUrl: "https://packstation.example.org"}
+      auth: {local: {enabled: true}}
+    secrets: {database: packstation-database}
+    tls: {secret: packstation-tls}
+    internal: {namespaces: [packstation-worker]}
+    ```
+
+3. **Install Packstation** and create the first admin. The last command prints a setup code:
+
+    ```bash
+    helm install packstation charts/packstation -f values.yaml
+    kubectl rollout status deployment/packstation
+    kubectl exec deployment/packstation -- packstation init --admin-user ada
+    ```
+
+4. **Add a worker** with the [steps in the charts repository](https://github.com/packstation/charts#add-a-worker).
+
+See [Use it in production](https://github.com/packstation/charts#use-it-in-production) for an Ingress, a load balancer and S3.
 
 ## What runs where
 
@@ -40,5 +79,5 @@ Decide before the first upload, because no command moves files from a volume to 
 - Use a database with `sslmode=verify-full`.
 - Allow port 9443 only for the namespaces or networks of your workers.
 - With an Ingress, check that it allows large files and long uploads.
-- Set [`config.tls.hstsMaxAge`](configuration.md#hsts), so that browsers only use HTTPS. If your Ingress controller already sends the header `Strict-Transport-Security`, leave it out.
+- Set [`config.tls.hstsMaxAge`](reverse-proxy.md#hsts), so that browsers only use HTTPS. If your Ingress controller already sends the header `Strict-Transport-Security`, leave it out.
 - [Back up](backup.md) the database, the volumes and the key for local users, and try a restore.

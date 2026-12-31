@@ -7,8 +7,8 @@ Roles are granted to groups of the identity provider or to single users. New use
 | `submitter` | Upload files and view your own uploads. Find all groups, and all users by name or username, but not their email addresses. |
 | `releaser` | View all files. Release, reject and revoke files of other users. Can be [limited](#limit-a-releaser) to certain uploaders. |
 | `auditor` | Read audit events |
-| `security_officer` | The same as `releaser`, and edit the [policy](policy.md), the [Parcel Form](compliance-form.md) and the [Approval Form](compliance-form.md#approval-form). Rules with `action: release` require an [extra permission](#automatic-releases). |
-| `admin` | All of the above, [confirm all releases](release-queue.md#confirm-all-releases) after a restore, and manage roles and components. Your own uploads require an [extra permission](#own-uploads). |
+| `security_officer` | The same as `releaser`, and edit the [policy](policy.md), the [Parcel Form](forms.md) and the [Approval Form](forms.md#approval-form). Rules with `action: release` require an [extra permission](#automatic-releases). |
+| `admin` | All of the above, [confirm all releases](shipments.md#confirm-all-releases) after a restore, and manage roles and components. Your own uploads require an [extra permission](#own-uploads). |
 
 Downloads do not need a role. They depend on the users and groups a file was released to. See [Downloads](downloads.md).
 
@@ -20,7 +20,7 @@ Open **Administration > Roles**. The page lists the roles and how many groups an
 
 - **Assign Role** gives one or more roles to a group or a user. It creates one grant for each role.
 - **To revoke grants,** select the role and then **Edit**. Select the bin next to each grant, then **Save**. Other grants of the group or user stay.
-- **To let all users upload files,** select **Submitter** and then **Edit**. **Everyone can upload files** grants the role to the group [`local:everyone`](#default-role).
+- **To let all users upload files,** select **Submitter** and then **Edit**. **Everyone can upload files** grants the role to the group [`local:everyone`](groups.md#default-role).
 
 In the form of **Assign Role**:
 
@@ -69,7 +69,7 @@ curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v
 | Field or parameter | Description |
 |---|---|
 | `grants` | All active roles of the user. `group` is the group a role comes from, `uploads_from` its [limit](#limit-a-releaser) |
-| `other_accounts` | Other accounts with the [same email address](sign-in.md#accounts-of-the-same-person), at most 20. `more_accounts` is `true` if there are more |
+| `other_accounts` | Other accounts with the [same email address](local-users.md#accounts-of-the-same-person), at most 20. `more_accounts` is `true` if there are more |
 | `source=people` | Excludes service accounts |
 | `group` | ID of a group. For identity provider groups, members who haven't signed in yet are missing |
 
@@ -91,7 +91,7 @@ Members of `finance-leads` can only view and release files that a member of `fin
 - With several grants, a user can view and release the files that any of them covers.
 - Of the default roles, `releaser` and `security_officer` can be limited. A security officer with a limit can still change the policy and the forms, and both apply to all files. A [custom role](#custom-roles) can be limited if it has a permission for files of other users.
 - Permissions that aren't about files, for example `audit:read`, apply without the limit.
-- [Shipments](release-queue.md) shows the limit next to its title.
+- [Shipments](shipments.md) shows the limit next to its title.
 
 ## Custom roles
 
@@ -176,8 +176,8 @@ With this permission, they can also release their own uploads to themselves. Fil
 
 These files count as own uploads too:
 
-- Files from your [other accounts](sign-in.md#accounts-of-the-same-person), and from service accounts you are responsible for.
-- Files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](sign-in.md#change-the-address-of-the-provider). They can belong to somebody else, so you can't release them to yourself.
+- Files from your [other accounts](local-users.md#accounts-of-the-same-person), and from service accounts you are responsible for.
+- Files whose uploader used an identity provider that isn't configured any more, or hasn't signed in since [its address was changed](change-provider.md#change-the-address-of-the-provider). They can belong to somebody else, so you can't release them to yourself.
 
 ### Automatic releases
 
@@ -193,118 +193,9 @@ These users decide which files are released without an approval, including their
 
 Service accounts can't use either of the two permissions. Only a service account with the `admin` role can save a policy with automatic releases.
 
-## Display names for groups
-
-Some identity providers send IDs instead of group names, for example Entra ID. Give these groups a display name, so that users can find them.
-
-**In the browser,** open **Administration > Groups**, select the group and then **Rename**. An empty display name removes it. **Add a group > Directory group** adds a group that isn't in Packstation yet.
-
-**With the API:**
-
-1. **Search for the group.** `q` is a part of its name with at least 2 characters.
-
-    ```bash
-    curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/groups?q=5f0c' | jq
-    ```
-
-    To list all groups, leave out `q`. Packstation adds a group when it is first used in a token or a grant. To add it earlier, send its `name` with `POST /api/v1/groups`.
-
-2. **Set the display name** with the `id` of the group.
-
-    ```bash
-    curl -s -X PATCH -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      https://packstation.example.org/api/v1/groups/grp_3Pd8kV5wQx1B -d '{"display_name": "Research"}' | jq
-    ```
-
-Search results contain `seen`. It is `false` if the group was never part of a token. In this case, check the name for typos.
-
-Names that start with `local:`, `service:` or `ldap:` are reserved. If a token contains such a group, Packstation ignores it and writes a warning to the server log.
-
-Requires the `admin` role. Grants, audiences and the policy always use the name from the token, not the display name.
-
-## Groups of an LDAP directory
-
-To grant a role to a group of the directory or to release files to it, add the group to Packstation first.
-
-**In the browser:**
-
-1. Open **Administration > Groups** and select **Add from** with the name of your directory.
-2. Search for a part of the name with at least 2 characters. The results show where each group is in the directory.
-3. Select the groups, then **Add**.
-
-Each display name can exist only once. If the name of a group is taken, Packstation suggests one with its place in the directory, for example `Lab operators (Site B)`. You can change it.
-
-**With the API:**
-
-1. **Search for the group:**
-
-    ```bash
-    curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/directory-groups?source=default&q=lab' | jq
-    ```
-
-    The response contains up to 200 groups. If `more` is `true`, use a longer search text.
-
-2. **Add the group** with its `name` from the response. `display_name` is optional, the default is the name in the directory.
-
-    ```bash
-    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      https://packstation.example.org/api/v1/groups -d '{"name": "ldap:6f1c2b9e-0d54-4a7b-9b0e-5a4c1f7e2d30", "display_name": "Lab operators"}' | jq
-    ```
-
-## Packstation groups
-
-If you cannot change the groups of your identity provider, create a group in Packstation. Its name starts with `local:`.
-
-**In the browser,** open **Administration > Groups**, select **Add a group**, and then add the members. The page also shows where the group is used.
-
-To add one user to several groups, open the page of the user and select **Add to Group**.
-
-**With the API:**
-
-1. **Create the group.** The response contains its `id`.
-
-    ```bash
-    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      https://packstation.example.org/api/v1/groups -d '{"name": "local:finance-releasers", "display_name": "Finance releasers"}' | jq
-    ```
-
-2. **Add members.** A member is a `user_id` or a `group` of your identity provider.
-
-    ```bash
-    curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-      https://packstation.example.org/api/v1/groups/grp_3Pd8kV5wQx1B/members -d '{"group": "finance"}' | jq
-    ```
-
-3. **Grant a role** to `local:finance-releasers`, as for any other group.
-
-A Packstation group cannot contain another one and has at most 1000 members. For more users, add a group of your identity provider. You can delete a Packstation group if no grant, service account, active release or policy references it. `GET /api/v1/groups/{id}` lists these in `used_by`.
-
-### Default role
-
-All users are in the group `local:everyone`. Grant it the `submitter` role to let all users upload files. You can only grant it roles for own uploads.
-
-With [several identity providers](sign-in.md#several-identity-providers), the `everyone` setting of each provider controls whether its users are in the group. Local users are always in it, service accounts never.
-
-## Grant a role to a service account
-
-**In the browser,** open the page of the account and select **Assign Role**.
-
-**With the API,** use the `id` of the [service account](sign-in.md#service-accounts) as `user_id`:
-
-```bash
-curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-  https://packstation.example.org/api/v1/grants -d '{"role": "submitter", "user_id": "usr_7Qk2mX9aLr4T"}' | jq
-```
-
-You can also add it to a [Packstation group](#packstation-groups). It is not part of `local:everyone`.
-
-A service account cannot release files or [confirm releases](release-queue.md#confirm-releases-after-a-restore). Use an automatic rule in the policy. The roles `releaser`, `security_officer` and `admin` give it all their other permissions, for example to view all files, and to reject and revoke them. For an account that only changes the policy, create a [custom role](#custom-roles) with only `policy:manage`.
-
-For a client of the identity provider, request `/api/v1/me` with its token to get the `id`.
-
 ## Grant a role on the host
 
-Use this if no admin can sign in. See [Commands](backup.md#commands) to run it with Compose, `podman kube play` or Kubernetes. It uses the configuration of the server and is recorded as an audit event.
+Use this if no admin can sign in. See [Commands](commands.md) to run it with Compose, `podman kube play` or Kubernetes. It uses the configuration of the server and is recorded as an audit event.
 
 ```bash
 packstation grant --role admin --group new-admins

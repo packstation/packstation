@@ -4,50 +4,11 @@ Central Packstation is the server with the web interface and the API. Workers sc
 
 | | Use it for |
 |---|---|
-| [Kubernetes](#kubernetes) | A cluster, with the Helm charts |
+| [Kubernetes](kubernetes.md#install-packstation) | A cluster, with the Helm charts |
 | [Compose](compose.md) | One host, or a few |
-| [podman kube play](compose.md#use-podman-kube-play) | The same as Compose, with Podman only |
+| [podman kube play](podman.md) | The same as Compose, with Podman only |
 
 To try Packstation on your computer first, see [Getting started](getting-started.md).
-
-## Kubernetes
-
-Install Packstation with the [Helm charts](https://github.com/packstation/charts). You need a cluster and a PostgreSQL database. See [Kubernetes](kubernetes.md) for the requirements. Run the commands in a copy of the repository with the charts.
-
-> [!NOTE]
-> There is no published image yet. Until then, [build it yourself](https://github.com/packstation/charts#build-the-image).
-
-1. **Create the namespace and the Secrets** for the database and the certificate. First create the files `url` and `migration-url` with the [two URLs of the database](https://github.com/packstation/charts#database). Run `umask 077` before, so that only you can read them, and delete them afterwards.
-
-    ```bash
-    kubectl create namespace packstation
-    kubectl config set-context --current --namespace packstation
-    kubectl create secret generic packstation-database --from-file=url --from-file=migration-url
-    kubectl create secret tls packstation-tls --cert tls.crt --key tls.key
-    ```
-
-2. **Write `values.yaml`.** `config` contains the settings of [packstation.yaml](configuration.md), and `internal.namespaces` the namespaces of your workers:
-
-    ```yaml
-    config:
-      ui: {publicUrl: "https://packstation.example.org"}
-      auth: {local: {enabled: true}}
-    secrets: {database: packstation-database}
-    tls: {secret: packstation-tls}
-    internal: {namespaces: [packstation-worker]}
-    ```
-
-3. **Install Packstation** and create the first admin. The last command prints a setup code:
-
-    ```bash
-    helm install packstation charts/packstation -f values.yaml
-    kubectl rollout status deployment/packstation
-    kubectl exec deployment/packstation -- packstation init --admin-user ada
-    ```
-
-4. **Add a worker** with the [steps in the charts repository](https://github.com/packstation/charts#add-a-worker).
-
-See [Use it in production](https://github.com/packstation/charts#use-it-in-production) for an Ingress, a load balancer and S3.
 
 ## Limits for requests
 
@@ -55,7 +16,7 @@ Each user can run 10 requests at the same time, not counting uploads and downloa
 
 A client has 60 seconds to receive a response, not counting downloads. Then the connection is closed.
 
-With Compose and `podman kube play`, nginx also [limits the requests of each address](compose.md#limits-of-nginx).
+With Compose and `podman kube play`, nginx also [limits the requests of each address](reverse-proxy.md#limits-of-nginx).
 
 ## Sizing
 
@@ -79,7 +40,7 @@ The database of Docker Compose has 1 GB and 2 processors. It is for small sites 
 
 For about 10 seconds after a restart of PostgreSQL, pages load slowly.
 
-These numbers are for reading pages, without uploads and scans at the same time. They don't apply to slower disks or many more files, so test with your own numbers. For workers, see [Files at the same time](workers.md#files-at-the-same-time).
+These numbers are for reading pages, without uploads and scans at the same time. They don't apply to slower disks or many more files, so test with your own numbers. For workers, see [Files at the same time](clamav.md#files-at-the-same-time).
 
 ## Before production
 

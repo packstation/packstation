@@ -7,7 +7,7 @@ Run Packstation without direct access to the internet, with Compose or `podman k
 | Podman or Docker | A registry with the [images](#images) | A setting of Podman or Docker |
 | `signatures` | `database.clamav.net`, port 443, or your mirror | Yes, see [Signatures](#signatures) |
 | `central` | Your [identity provider](#sign-in) | Yes |
-| `central` | Your [LDAP servers](sign-in.md#ldap), port 636 or 389, if you use them | No |
+| `central` | Your [LDAP servers](ldap.md), port 636 or 389, if you use them | No |
 | `central` | Your S3 server and PostgreSQL, if you use them | No |
 | `gate`, on another host | Central Packstation, port 9443 | No. Allow this connection in your firewall. |
 
@@ -55,7 +55,7 @@ services:
     image: registry.example.org/docker-hub/clamav/clamav@sha256:...
 ```
 
-Name only the services that run on this host. After each [update](backup.md#update), compare the digests with the ones in `deploy/compose`. Otherwise you keep the old versions.
+Name only the services that run on this host. After each [update](update.md), compare the digests with the ones in `deploy/compose`. Otherwise you keep the old versions.
 
 ## Signatures
 
@@ -110,4 +110,4 @@ services:
     environment: {HTTPS_PROXY_FILE: /etc/packstation/secrets/proxy}
 ```
 
-See [HTTP proxy](configuration.md#http-proxy) for exceptions and [Trust a private CA](configuration.md#trust-a-private-ca) for the certificate of the identity provider.
+See [HTTP proxy](configuration.md#http-proxy) for exceptions and [Trust a private CA](reverse-proxy.md#trust-a-private-ca) for the certificate of the identity provider.

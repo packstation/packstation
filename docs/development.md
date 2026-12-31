@@ -46,7 +46,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 
 3. **Sign in with a browser** at <https://localhost:8080/sign-in>, for example as `ada@example.org`. The password is `password`. The browser warns about the certificate, because it was created on your computer.
 
-To try [local users](sign-in.md#local-users), create one with the token of `ada`, and set up the account at <https://localhost:8080/setup>. Local users are enabled.
+To try [local users](local-users.md), create one with the token of `ada`, and set up the account at <https://localhost:8080/setup>. Local users are enabled.
 
 Press Ctrl+C to stop it. The next start begins with an empty database.
 
@@ -72,7 +72,7 @@ make test-db PKG=./internal/access
 | Service | Code | Run and test it |
 |---|---|---|
 | Central | [serve.go](../internal/cli/serve.go) starts everything. [server](../internal/server) has the API for users and the one for workers, [ui](../internal/ui) the pages. | `make dev` starts it with a database and test users. `make test-db PKG=./internal/server` tests the API. |
-| Worker | [worker.go](../internal/cli/worker.go) starts it. [worker](../internal/worker) has the loop, [link](../internal/link) the connection to Central. The requests are in [api/internal.yaml](../api/internal.yaml). | `go test ./internal/worker ./internal/link` needs no database, no Central and no scanner. To run it against Central, see [Workers](workers.md#start-a-worker). |
+| Worker | [worker.go](../internal/cli/worker.go) starts it. [worker](../internal/worker) has the loop, [link](../internal/link) the connection to Central. The requests are in [api/internal.yaml](../api/internal.yaml). | `go test ./internal/worker ./internal/link` needs no database, no Central and no scanner. To run it against Central, see [Workers](workers.md#start-a-worker-without-compose). |
 | Gate | [gate](../internal/gate), started by [gate.go](../internal/cli/gate.go) | `go test ./internal/gate`. See also [Run the gate alone](#run-the-gate-alone). |
 | Scanner: ClamAV | [scanner-clamav](https://github.com/packstation/scanner-clamav) has a repository of its own, with the service, the settings and our own signatures. For the worker, it is a scanner like any other. | Its own tests use a real ClamAV. `make e2e` sends files through all parts. |
 | Scanner: your own | [httpscanner](../internal/httpscanner) is the client in the worker. [api/scanner.yaml](../api/scanner.yaml) describes the requests. The base for a service is in [scanner-base](https://github.com/packstation/scanner-base). | `go test ./internal/httpscanner`. With Python installed, it also tests a small example scanner. To check a running service, use `test/check.py` in scanner-base. |
@@ -142,7 +142,7 @@ A result passes six places, in this order:
 5. **The API for users:** add it to [internal/inspection/list.go](../internal/inspection/list.go) and [api/openapi.yaml](../api/openapi.yaml).
 6. **The page:** [internal/ui/scans.go](../internal/ui/scans.go).
 
-Then run the tests, and update the guides [Workers](workers.md#results) and [Custom scanners](custom-scanners.md):
+Then run the tests, and update the guides [Workers](clamav.md#results) and [Custom scanners](custom-scanners.md):
 
 ```bash
 go test ./internal/httpscanner ./internal/worker ./internal/ui

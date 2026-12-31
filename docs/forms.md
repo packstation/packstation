@@ -114,7 +114,7 @@ With the API:
 
 With `"reason_required": false`, a reason is still required for your own uploads and for files with the result Suspicious, Not fully scanned or Unsupported format.
 
-Both forms are versioned separately. A new version only applies to new releases. Earlier releases keep their answers and the wording of the questions. [Retrying a failed release](release-queue.md#retry-a-failed-release) doesn't require the reason or the answers again.
+Both forms are versioned separately. A new version only applies to new releases. Earlier releases keep their answers and the wording of the questions. [Retrying a failed release](shipments.md#retry-a-failed-release) doesn't require the reason or the answers again.
 
 ### Who can see the reason and the answers
 
