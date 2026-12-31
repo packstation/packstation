@@ -201,10 +201,10 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 	e := Evaluation{Decision: p.Evaluate(in), ID: id.New("evl"), PolicyVersion: inForce.Number, Settings: inForce.Settings, Policy: p, Input: in}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, uploader_groups_unknown, group_members, audience,
-			destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at, expire_after)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, nullif($13, ''), nullif($14, ''), $15, $16, $17)`,
+			destinations, outcome, reason_code, reason_scanner, reason_rule, valid_until, evaluated_at, expire_after, max_expire_after)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, nullif($13, ''), nullif($14, ''), $15, $16, $17, nullif($18, 0))`,
 		e.ID, submission, r != nil, inForce.Number, digest, in.UploaderGroups, in.UploaderGroupsUnknown, in.Members, in.Audience,
-		in.Destinations, e.Outcome, e.Code, e.Scanner, e.Rule, e.ValidUntil, in.At, int64(p.ExpireAfter.Seconds()))
+		in.Destinations, e.Outcome, e.Code, e.Scanner, e.Rule, e.ValidUntil, in.At, int64(p.ExpireAfter.Seconds()), int64(p.MaxExpireAfter.Seconds()))
 	if err != nil {
 		return fail(err)
 	}

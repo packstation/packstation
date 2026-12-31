@@ -43,7 +43,8 @@ type Policy struct {
 	Rules    []rule
 	Default  string
 
-	ExpireAfter time.Duration // when a release ends, unless its releaser says something else
+	ExpireAfter    time.Duration // when a release ends, unless its releaser says something else
+	MaxExpireAfter time.Duration // the latest end that a releaser can choose; 0: the policy has no limit
 
 	ReleaseToSelf              bool // whether a releaser can name themselves as a user
 	ReleaserInGroupCanDownload bool // whether a group in the audience counts for the releaser too
@@ -74,6 +75,8 @@ type written struct {
 	Rules       []ruleEntry        `yaml:"rules"`
 	Default     string             `yaml:"default"`
 	ExpireAfter span               `yaml:"expireAfter"`
+
+	MaxExpireAfter *span `yaml:"maxExpireAfter"` // nil: not in the document
 
 	ReleaseToSelf              bool `yaml:"releaseToSelf"`
 	ReleaserInGroupCanDownload bool `yaml:"releaserInGroupCanDownload"`
@@ -108,6 +111,22 @@ const (
 
 	spans = "Days are whole and stand alone, such as 3d. Otherwise use hours or minutes, such as 36h. At most 3650d."
 )
+
+// Period says how long d is, for people.
+func Period(d time.Duration) string {
+	for _, unit := range []struct {
+		time.Duration
+		name string
+	}{{24 * time.Hour, "day"}, {time.Hour, "hour"}, {time.Minute, "minute"}} {
+		if n := d / unit.Duration; n > 0 && d%unit.Duration == 0 {
+			if n == 1 {
+				return "1 " + unit.name
+			}
+			return fmt.Sprintf("%d %ss", n, unit.name)
+		}
+	}
+	return d.String()
+}
 
 var days = regexp.MustCompile(`^[1-9][0-9]{0,3}d$`) // so few digits that the nanoseconds fit into an int64
 
@@ -271,6 +290,11 @@ func (e *InvalidError) add(field, message string) {
 	e.Problems = append(e.Problems, Problem{field, message})
 }
 
+// Permits reports whether a release that starts now can end then.
+func (p *Policy) Permits(now, end time.Time) bool {
+	return p.MaxExpireAfter == 0 || !end.After(now.Add(p.MaxExpireAfter))
+}
+
 // Automatic reports whether a rule releases files without a person.
 func (p *Policy) Automatic() bool {
 	return slices.ContainsFunc(p.Rules, func(r rule) bool { return r.Action == release })
@@ -323,6 +347,14 @@ func (d *written) policy(e *InvalidError) *Policy {
 	oneOf("default", d.Default, review, deny)
 	if p.ExpireAfter < time.Hour {
 		e.add("expireAfter", "Use a time from 1h to 3650d, such as 1d. "+spans)
+	}
+	if d.MaxExpireAfter != nil {
+		p.MaxExpireAfter = time.Duration(*d.MaxExpireAfter)
+		if p.MaxExpireAfter < time.Hour {
+			e.add("maxExpireAfter", "Use a time from 1h to 3650d, such as 30d, or leave the setting out. "+spans)
+		} else if p.ExpireAfter > p.MaxExpireAfter {
+			e.add("expireAfter", "Use at most "+Period(p.MaxExpireAfter)+", the value of maxExpireAfter.")
+		}
 	}
 	names := map[string]bool{}
 	for i, w := range d.Rules {

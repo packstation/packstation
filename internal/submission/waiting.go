@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/workflow"
 )
 
@@ -62,12 +62,12 @@ func (m *Submissions) CancelWaiting(ctx context.Context) (n int, err error) {
 			if err != nil || !over {
 				return err
 			}
-			reason := "Nobody decided within " + period(m.KeepWaiting) + "."
+			reason := "Nobody decided within " + policy.Period(m.KeepWaiting) + "."
 			switch state {
 			case workflow.Quarantined:
-				reason = "The file was not scanned within " + period(m.KeepWaiting) + "."
+				reason = "The file was not scanned within " + policy.Period(m.KeepWaiting) + "."
 			case workflow.Inspecting:
-				reason = "The file was not scanned completely within " + period(m.KeepWaiting) + "."
+				reason = "The file was not scanned completely within " + policy.Period(m.KeepWaiting) + "."
 				if len(missing) > 0 {
 					reason = strings.TrimSuffix(reason, ".") + ": there was no result from " + strings.Join(missing, ", ") + "."
 				}
@@ -85,20 +85,4 @@ func (m *Submissions) CancelWaiting(ctx context.Context) (n int, err error) {
 			n++
 		}
 	}
-}
-
-// period says how long d is, for people.
-func period(d time.Duration) string {
-	for _, unit := range []struct {
-		time.Duration
-		name string
-	}{{24 * time.Hour, "day"}, {time.Hour, "hour"}, {time.Minute, "minute"}} {
-		if n := d / unit.Duration; n > 0 && d%unit.Duration == 0 {
-			if n == 1 {
-				return "1 " + unit.name
-			}
-			return fmt.Sprintf("%d %ss", n, unit.name)
-		}
-	}
-	return d.String()
 }
