@@ -264,6 +264,8 @@ type change struct {
 
 // stop is one step on the way of a file.
 type stop struct {
+	Scan    string // the ID, if the step is about one scan
+	Here    bool   // the link led to it
 	Head    condition
 	Time    string
 	Said    string // the words of a person
@@ -286,6 +288,7 @@ type filePage struct {
 	Mine     bool
 	Received bool // opened in the list Received
 	Stops    []stop
+	Shows    string // the ID of the scan that the link led to
 	Audience string
 	Places   string
 	Open     bool       // the request is still to be decided
@@ -398,6 +401,10 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	}
 	page.Idle = f.idle(scans)
 	page.Stops = u.stops(f, steps, scans, v.me)
+	if id := v.r.URL.Query().Get("scan"); slices.ContainsFunc(scans, func(s scan) bool { return s.ID == id }) {
+		page.Shows = id
+		showHere(page.Stops, id)
+	}
 	for i, s := range page.Stops {
 		if s.Digest != "" {
 			r := repeats(before)
@@ -627,6 +634,11 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 		case "INSPECTING", "RELEASING":
 			if c.To == "RELEASING" {
 				decided = c
+			}
+			if c.To == "INSPECTING" && ended < 0 && i < len(changes)-1 && worst(done) != nil { // withdrawn before all scanners were done
+				s.Head = condition{"minus", "", "Scan stopped"}
+				u.showScans(&s, done, false, full, false)
+				break
 			}
 			if i < len(changes)-1 {
 				continue

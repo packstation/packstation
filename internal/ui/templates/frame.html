@@ -77,6 +77,10 @@
 
 {{define "state"}}<span class="state{{with .Tone}} t-{{.}}{{end}}">{{template "icon" .Icon}}{{.Text}}</span>{{end}}
 
+{{define "shipments"}}<div class="page-head"><h1>Shipments</h1>{{with .From}}<p class="muted">Uploads from {{.}}</p>{{end}}</div>
+<nav class="tabs" aria-label="Shipments">{{range .Tabs}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}{{with .Count}} <span class="value">{{.}}</span>{{end}}</a>{{end}}</nav>
+{{with .NoWorker}}{{template "no-worker" .}}{{end}}{{end}}
+
 {{define "parcels"}}<div class="page-head"><h1>My Parcels</h1>{{if .Create}}<a class="btn btn-primary" href="/files/new">Upload a file</a>{{end}}</div>
 {{if .Sends}}<nav class="tabs" aria-label="My Parcels"><a href="/files"{{if .Sent}} aria-current="page"{{end}}>Sent</a><a href="/downloads"{{if not .Sent}} aria-current="page"{{end}}>Received</a></nav>{{end}}{{end}}
 

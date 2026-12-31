@@ -1,0 +1,21 @@
+{{define "content"}}{{with .Page}}{{template "shipments" .}}
+<form class="filters scans" role="search" action="{{.Tab.Path}}">
+  <div class="field"><label for="verdict">Result</label><select class="input" id="verdict" name="verdict"><option value="">Any</option>
+{{- range .Results}}<option value="{{.ID}}"{{if eq .ID $.Page.Search.verdict}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>
+  <details class="more fold" open{{with .Filters}} data-used{{end}}><summary>More filters{{with .Filters}} ({{.}}){{end}}</summary><div>{{if .Scanners}}<div class="field"><label for="scanner">Scanner</label><select class="input" id="scanner" name="scanner"><option value="">Any</option>
+{{- range .Scanners}}<option value="{{.}}"{{if eq . $.Page.Search.scanner}} selected{{end}}>{{visible .}}</option>{{end}}</select></div>{{end}}
+  <div class="field date"><label for="since">From</label><input class="input" id="since" name="since" type="date" value="{{.Search.since}}"></div>
+  <div class="field date"><label for="until">To</label><input class="input" id="until" name="until" type="date" value="{{.Search.until}}"></div></div></details>
+  <div class="row"><button class="btn btn-primary" type="submit">Search</button>{{if .Searching}}<a class="btn" href="{{.Tab.Path}}">Clear</a>{{end}}</div>
+</form>
+{{if .Slow}}<div class="blank" role="alert"><h2>The list takes too long</h2><p>Choose a shorter period</p></div>
+{{else if .Scans}}<p class="help zone">{{.Since}}, times in {{zone}}</p><table class="table rows"><caption class="vh">Scans, newest first</caption>
+<thead><tr><th scope="col" class="w-file">File</th><th scope="col" class="w-result">Result</th><th scope="col" class="w-scanner">Scanner</th><th scope="col">Uploaded by</th><th scope="col" class="w-mid end">Scanned</th></tr></thead><tbody>
+{{range .Scans}}<tr><td><a class="row-link" href="{{.Address}}"><span class="fn"><bdi>{{visible .File.Name}}</bdi></span></a></td>
+<td data-label="Result"><span>{{template "state" .Condition}}{{with .Says}}<small>{{.}}</small>{{end}}</span></td>
+<td data-label="Scanner"><span>{{visible .Scanner}}{{with .Worker}}<small>{{.}}</small>{{end}}</span></td>
+<td data-label="Uploaded by"><span>{{if .You}}You{{else}}{{with .File.Uploader}}{{visible .Name}}{{template "mark" .}}{{template "login" .}}{{end}}{{end}}</span></td>
+<td class="end" data-label="Scanned"><span class="value">{{at .Result.FinishedAt}}</span></td></tr>
+{{end}}</tbody></table>
+{{else}}<div class="blank"><h2>No {{if .Searching}}matching {{end}}scans {{.Period}}</h2></div>{{end}}
+{{if or .Older .Newest}}<p class="foot">{{with .Newest}}<a class="btn" href="{{.}}">Newest scans</a>{{end}}{{with .Older}}<a class="btn older" href="{{.}}">Older scans</a>{{end}}</p>{{end}}{{end}}{{end}}

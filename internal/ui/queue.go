@@ -25,13 +25,14 @@ type queueTab struct {
 	states []string // none: all
 	oldest bool     // first
 	paused bool     // releases, not files in a state
+	scans  bool     // of all files
 }
 
 // Waiting reports whether the files wait for a decision.
 func (t queueTab) Waiting() bool { return t.oldest }
 
 // All reports whether the tab has files in every state.
-func (t queueTab) All() bool { return t.states == nil && !t.paused }
+func (t queueTab) All() bool { return t.states == nil && !t.paused && !t.scans }
 
 // Paused reports whether the tab has the releases that wait for a confirmation after a restore.
 func (t queueTab) Paused() bool { return t.paused }
@@ -44,6 +45,7 @@ func queueTabs() []queueTab {
 		{link: link{Name: "Needs a retry", Path: retryPath}, states: []string{"INSPECTION_FAILED", "RELEASE_FAILED"}},
 		{link: link{Name: "Paused", Path: pausedPath}, paused: true},
 		{link: link{Name: "All files", Path: "/queue/all"}},
+		{link: link{Name: "Scans", Path: scansPath}, scans: true},
 	}
 }
 
@@ -207,7 +209,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		page.NoWorker = found.Idle
 	}
 	for i, t := range page.Tabs {
-		if t.All() || !known {
+		if t.states == nil && !t.paused || !known {
 			continue
 		}
 		n, more := 0, false
@@ -227,6 +229,9 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	page.Tabs = slices.DeleteFunc(page.Tabs, func(t queueTab) bool { return t.paused && !t.Current && known && found.Paused == 0 }) // most sites never see it
 	if page.Tab.paused {
 		return u.showPaused(v, status, page)
+	}
+	if page.Tab.scans {
+		return u.showScanList(v, page)
 	}
 	for _, id := range fileStates {
 		page.States = append(page.States, action{id, stateOf(id).Text})
@@ -279,7 +284,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		page.Everywhere = "/queue/all?" + kept.Encode()
 	}
 	for i, t := range page.Tabs {
-		if !t.paused { // it has no search
+		if !t.paused && !t.scans { // they have no search for files
 			page.Tabs[i].Path = with(t.Path, kept, "state", "") // only one tab can search for a state
 		}
 	}

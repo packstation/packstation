@@ -12,13 +12,28 @@ import (
 
 // scan is one scan by one scanner.
 type scan struct {
-	Scanner   string     `json:"scanner"`
-	Status    string     `json:"status"` // waiting, running, finished, failed or cancelled
-	Attempts  int        `json:"attempts"`
-	Error     string     `json:"error"` // of the last attempt
-	Result    *result    `json:"evidence"`
-	CreatedAt time.Time  `json:"created_at"`
-	Next      *time.Time `json:"next_attempt_at"` // only while it has to wait
+	ID        string      `json:"id"`
+	Scanner   string      `json:"scanner"`
+	Status    string      `json:"status"` // waiting, running, finished, failed or cancelled
+	Attempts  int         `json:"attempts"`
+	Error     string      `json:"error"` // of the last attempt
+	Result    *result     `json:"evidence"`
+	CreatedAt time.Time   `json:"created_at"`
+	Next      *time.Time  `json:"next_attempt_at"` // only while it has to wait
+	Worker    *scanWorker `json:"worker"`          // only for those who can read the file, and not just as its uploader
+}
+
+// scanWorker is the worker that scanned a file last.
+type scanWorker struct {
+	Name    string `json:"name"`
+	Removed bool   `json:"removed"`
+}
+
+func (w scanWorker) String() string {
+	if w.Removed { // a new one can have the same name
+		return visible(w.Name) + ", removed"
+	}
+	return visible(w.Name)
 }
 
 type result struct {
@@ -169,7 +184,7 @@ func few(items []string) (first string, rest []string) {
 // row says how the scan ended, what was not scanned and what was found, or why there is no result. The time is optional.
 func (s scan) row(name, at string) row {
 	state := s.condition()
-	r := row{Name: name, State: &state}
+	r := row{ID: s.ID, Name: name, State: &state}
 	parts := []string{at}
 	if s.Result != nil {
 		gaps, moreGaps := few(s.gaps())
@@ -235,6 +250,8 @@ func progress(running []scan) (rows []row) {
 
 // row is a name with a state, a text or both.
 type row struct {
+	ID    string // of a scan, for a link to it
+	Here  bool   // the link led to it
 	Name  string
 	State *condition
 	Text  string
@@ -246,6 +263,7 @@ type row struct {
 type folded struct {
 	Name string
 	Rows []row
+	Open bool
 }
 
 // showScans adds scans to a step, the newest first in all. Every result of a file counts, also those of earlier scans.
@@ -295,13 +313,34 @@ func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 		}
 	}
 	if named && len(s.Rows) == 1 && all[0].Result != nil {
-		s.Rows = all[0].details()
+		s.Scan, s.Rows = all[0].ID, all[0].details()
 	}
 	if full && versions != nil {
-		s.Folded = append(s.Folded, folded{"Scanner", versions})
+		s.Folded = append(s.Folded, folded{Name: "Scanner", Rows: versions})
 	}
 	if full && earlier != nil {
-		s.Folded = append(s.Folded, folded{"Earlier scans", earlier})
+		s.Folded = append(s.Folded, folded{Name: "Earlier scans", Rows: earlier})
+	}
+}
+
+// showHere marks the scan that a link led to, and opens the list that has it.
+func showHere(stops []stop, id string) {
+	if id == "" {
+		return
+	}
+	for i := range stops {
+		s := &stops[i]
+		s.Here = s.Scan == id
+		for j := range s.Rows {
+			s.Rows[j].Here = s.Rows[j].ID == id
+		}
+		for j := range s.Folded {
+			for k := range s.Folded[j].Rows {
+				if r := &s.Folded[j].Rows[k]; r.ID == id {
+					r.Here, s.Folded[j].Open = true, true
+				}
+			}
+		}
 	}
 }
 
