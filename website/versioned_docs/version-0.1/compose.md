@@ -4,7 +4,7 @@ Run Packstation, its database and a worker on one host. With Podman, you can als
 
 You need:
 
-- Podman or Docker, with Compose 2.25 or later. `docker compose version` shows the version.
+- Podman or Docker, with Compose 2.25 or later. `docker compose version` shows the version. With Podman, see [Compose with Podman](#compose-with-podman).
 - With Podman, a normal user without root. Compose connects to the Podman socket of this user. To turn it on, run `systemctl --user enable --now podman.socket`.
 - 13 GB of memory, and 20 GB of disk space plus the space for the files.
 - A host name for Packstation, and a certificate for it.
@@ -143,6 +143,21 @@ The container of Central Packstation is called `central`. In the diagrams, names
 [![One host runs Central Packstation and a worker. Browsers and scripts connect to nginx on port 443, and nginx passes the requests to Central Packstation. Central Packstation connects to the database, the quarantine and the released files, and optionally to an identity provider outside the host. The worker connects to the gate and to clamav. The gate connects to Central Packstation on port 9443 with mutual TLS. The container signatures downloads virus signatures from the ClamAV update server for clamav.](images/one-host.svg)](images/one-host.svg)
 
 The files were tested without root with Podman 4.9 and 5.7, with Podman 6.1 and SELinux on Fedora 45, and with Docker.
+
+## Compose with Podman
+
+**To install a newer Compose,** for example if your distribution only has version 1.29, download the program `docker-compose`. `docker compose` from the package `podman-docker` then uses it:
+
+```bash
+sudo curl -fL -o /usr/local/bin/docker-compose \
+  "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$(uname -m)"
+sudo chmod 755 /usr/local/bin/docker-compose
+docker compose version
+```
+
+**With Podman before 5.4,** `docker compose up -d` also restarts Central Packstation and the worker when nothing has changed. Uploads and downloads that take longer than 30 seconds can break off and have to be started again. Run the command when no large files are transferred, or use Podman 5.4 or later. `podman --version` shows the version.
+
+The cause is a bug in Podman: it reports the name of a network instead of its ID, so Compose replaces the containers.
 
 ## Add a worker
 

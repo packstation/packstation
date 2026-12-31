@@ -70,7 +70,9 @@ Run the commands in `packstation/site`:
 | | Command |
 |---|---|
 | Stop, and keep the data | `docker compose down` |
-| Remove everything | `docker compose down -v` |
+| Remove the containers and all data | `docker compose down -v` |
+
+The images and the directory `packstation` stay on your computer. To remove the images too, run `docker compose down -v --rmi all`. With Podman, `systemctl --user disable --now podman.socket` turns off the socket again.
 
 ## If something does not work
 
@@ -78,7 +80,7 @@ Run the commands in `packstation/site`:
 
 - **The setup code has expired:** run `docker compose up -d` and `docker compose logs init` again. If the log shows several setup codes, the last one is valid.
 - **The file is not scanned:** check the log with `docker compose logs central worker clamav signatures`. Files wait while the signatures of ClamAV are older than 48 hours. If it can't download new ones, for example behind a proxy, see [Closed networks](closed-networks.md#signatures).
-- **`docker compose` reports an error in the Compose file:** check the version with `docker compose version`. Versions before 2.25 can fail with `Additional property name is not allowed` or ``can't be used with `extends` ``.
+- **`docker compose` reports an error in the Compose file:** check the version with `docker compose version`. Versions before 2.25 can fail with `Additional property name is not allowed` or ``can't be used with `extends` ``, and version 1.29 with `'name' does not match any of the regexes`. With Podman, you can [install a newer version](compose.md#compose-with-podman).
 
 ## Next steps
 
