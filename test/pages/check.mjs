@@ -890,13 +890,50 @@ for (const path of ['/policy', '/policy/edit', '/compliance/edit', '/approval/ed
   await look(`uma as security officer: ${path}`);
 }
 
+// The list of the changes arrives while a button is held down. It waits then: Save would count a line as read that nobody could
+// read, and a longer list pushes the button away. change ends with a change event, how is mouse or space.
+const held = async (button, how, change) => {
+  const [x, y] = await run(`(() => {
+    const b = document.querySelector('button[value="${button}"]'), real = window.fetch;
+    b.scrollIntoView({ block: 'center' });
+    b.focus();
+    window.fetch = async (address, options) => {
+      const answer = await real(address, options);
+      if (new URLSearchParams(options?.body).get('do') === 'changes') { window.fetch = real; setTimeout(() => { window.came = true; }, 100); }
+      return answer;
+    };
+    window.came = false;
+    const { left, top, width, height } = b.getBoundingClientRect();
+    return [left + width / 2, top + height / 2];
+  })()`);
+  const press = (down) => how === 'mouse' ? cmd('Input.dispatchMouseEvent', { type: down ? 'mousePressed' : 'mouseReleased', x, y, button: 'left', clickCount: 1 })
+    : cmd('Input.dispatchKeyEvent', { type: down ? 'keyDown' : 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32, ...(down && { text: ' ' }) });
+  const list = `document.querySelector('[data-changes]').innerHTML`, before = await run(list);
+  await press(true);
+  await run(`{ ${change} } 0`);
+  await until('window.came');
+  if (await run(list) !== before) problem('the list of the changes moves while a button is held down', `${here}: ${button}, ${how}`);
+  await press(false);
+  await new Promise((done) => setTimeout(done, 500)); // a wrong Save opens another page
+};
+
 // The last Save stores a new version, also behind a question. The officer does it, at the end, because it changes what the pages above show.
 for (const path of ['/policy', '/compliance', '/approval']) {
   await open(`${path}/edit`);
   if (path === '/policy') {
-    await run(`document.querySelector('[name=default][value=deny]').click()`);
-    await stay('preview');
+    await held('preview', 'mouse', `document.querySelector('[name=default][value=deny]').click();`);
+    await until(`!!document.querySelector('button[value=save]')`);
   } else {
+    for (const how of ['mouse', 'space']) {
+      await stay('add');
+      await held('save', how, `
+        const label = [...document.querySelectorAll('[name^="label."]')].at(-1), choices = document.getElementsByName(label.name.replace('label', 'choices'))[0];
+        label.value = 'Held with ${how}'; choices.value = 'Yes';
+        choices.dispatchEvent(new Event('change', { bubbles: true }));`);
+      await until(`location.pathname !== '${path}/edit' || document.activeElement.matches('[data-changes] .notice') && document.activeElement.textContent.includes('Not saved yet')`)
+        .catch(() => problem('Save does not come back when the list of the changes arrives while it is held down', `${path}, ${how}`));
+      if (await run('location.pathname') !== `${path}/edit`) { problem('Save counts what nobody could read', `${path}, ${how}`); await open(`${path}/edit`); }
+    }
     await stay('add');
     await run(`{
       const label = [...document.querySelectorAll('[name^="label."]')].at(-1), choices = document.getElementsByName(label.name.replace('label', 'choices'))[0];
@@ -904,7 +941,7 @@ for (const path of ['/policy', '/compliance', '/approval']) {
       if (${path === '/approval'}) choices.dispatchEvent(new Event('change', { bubbles: true }));
     }`);
     // A new required question stops automation. The list says so after a change, and otherwise Save comes back with it once.
-    if (path === '/approval') await until(`document.querySelector('[data-changes]').textContent.includes('Automation has to change too')`);
+    if (path === '/approval') await until(`document.querySelector('[data-changes]').textContent.includes('checked_to_the_end')`);
     else {
       await stay('save');
       if (!await run(`document.activeElement.matches('[data-changes] .notice') && document.activeElement.textContent.includes('Not saved yet')`)) problem('Save does not say first what automation has to follow', here);
