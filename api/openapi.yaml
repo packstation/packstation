@@ -2154,7 +2154,7 @@ paths:
 
         An expired file is scanned again. Then it waits for a person, also if a policy rule would release it, or the policy rejects it.
 
-        A failed release continues with the same audience, destination and expiry. If the policy has changed since then, a scan result is too old, the expiry has passed, or the file is from before a restore, you get `evaluation_outdated` and nothing is released: the submission is evaluated or scanned again.
+        A failed release continues with the same audience, destination and expiry. If the policy has changed since then, a scan result is too old, the expiry has passed, or the file is from before a restore, you get `evaluation_outdated` and nothing is released: the submission is evaluated or scanned again. The same applies if the user who released the file is blocked, or was missing, disabled or expired in the LDAP directory at the last check.
       x-permission: submissions:retry
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"

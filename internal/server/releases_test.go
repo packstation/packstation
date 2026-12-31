@@ -928,6 +928,74 @@ default:`, 1))
 			t.Errorf("state %s", s.state(id))
 		}
 	})
+	directory := func(state string) string {
+		return "INSERT INTO directory_users (user_id, looked_at, state) SELECT id, now(), '" + state + "' FROM users WHERE id = $1"
+	}
+	for what, inactive := range map[string]string{
+		"blocked": "UPDATE users SET blocked_at = now() WHERE id = $1", "disabled": directory("disabled"), "not_found": directory("not_found"), "expired": directory("expired"),
+	} {
+		t.Run("the releaser is "+what, func(t *testing.T) {
+			s := newScanning(t)
+			s.policy(byHand)
+			id, repair := failed(s, "")
+			repair()
+			dbtest.AsOwner(t, s.db, inactive, s.user("bob:leads"))
+			expect(t, "retry", s.retry("lea:leads", id), 409, "evaluation_outdated")
+			if f := s.read("lea:leads", id); f["state"] != "PENDING_RELEASE" || f["authorization"] != nil {
+				t.Errorf("state %v, authorization %v", f["state"], f["authorization"])
+			}
+			if got := s.value("SELECT concat((SELECT count(*) FROM releases), (SELECT count(*) FROM jobs WHERE kind = 'release' AND status = 'waiting'))"); got != "00" || len(s.released.keys()) != 0 {
+				t.Errorf("releases and waiting copies: %s", got)
+			}
+			expect(t, "another releaser", s.release("lea:leads", id, toStaff, ""), 202, "")
+			s.copied(id, "RELEASED")
+			if got := s.value("SELECT string_agg(a.releaser, ',') FROM releases r JOIN authorizations a ON a.id = r.authorization_id"); got != s.user("lea:leads") {
+				t.Errorf("released by %s", got)
+			}
+		})
+	}
+	// must_change: they only need a new password.
+	for _, state := range []string{"active", "must_change"} {
+		t.Run("the releaser is "+state, func(t *testing.T) {
+			s := newScanning(t)
+			s.policy(byHand)
+			id, repair := failed(s, "")
+			repair()
+			dbtest.AsOwner(t, s.db, directory(state), s.user("bob:leads"))
+			expect(t, "retry", s.retry("lea:leads", id), 200, "")
+			s.copied(id, "RELEASED")
+		})
+	}
+	// Nobody has released the file, so nobody can be blocked.
+	t.Run("released by a rule", func(t *testing.T) {
+		s := newScanning(t)
+		s.policy(byHand + fast)
+		id := s.upload("ada:staff", "data", toStaff)
+		key := s.value("SELECT storage_key FROM objects WHERE submission_id = $1", id)
+		s.store.put(key, []byte("evil"), time.Now())
+		s.scan("CLEAN")
+		s.copied(id, "RELEASE_FAILED")
+		s.store.put(key, []byte("data"), time.Now())
+		dbtest.AsOwner(t, s.db, "UPDATE users SET blocked_at = now() WHERE id = $1", s.user("bob:leads"))
+		expect(t, "retry", s.retry("lea:leads", id), 200, "")
+		s.copied(id, "RELEASED")
+	})
+	// Only the block of the releaser counts, and only now. A role that they have lost since then does not.
+	t.Run("the releaser is not blocked", func(t *testing.T) {
+		s := newScanning(t)
+		s.policy(byHand)
+		id, repair := failed(s, "")
+		repair()
+		bob, ada := "/api/v1/users/"+s.user("bob:leads"), "/api/v1/users/"+s.user("ada:staff")
+		expect(t, "block", call(t, s, admin, "PATCH", bob, block), 200, "")
+		expect(t, "unblock", call(t, s, admin, "PATCH", bob, unblock), 200, "")
+		expect(t, "block the uploader", call(t, s, admin, "PATCH", ada, block), 200, "")
+		dbtest.AsOwner(t, s.db, directory("disabled"), s.user("eve:staff"))
+		s.user("bob:staff")
+		expect(t, "bob has no role now", s.retry("bob:staff", id), 404, "not_found")
+		expect(t, "retry", s.retry("lea:leads", id), 200, "")
+		s.copied(id, "RELEASED")
+	})
 	t.Run("too old", func(t *testing.T) {
 		s := newScanning(t)
 		s.policy(byHand)

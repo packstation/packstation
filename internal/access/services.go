@@ -80,19 +80,22 @@ type Responsible struct {
 	Users  []ResponsibleUser `json:"users"`
 }
 
-// ResponsibleUser is a user who can know a token of the account. Inactive says that this user is blocked, or was missing, disabled
-// or expired in the LDAP directory at the last check. False only means that nothing of this is known.
+// Inactive is SQL: whether the user r is blocked, or was missing, disabled or expired in the LDAP directory at the last check.
+// False only means that nothing of this is known.
+const Inactive = `(r.blocked_at IS NOT NULL OR EXISTS (SELECT FROM directory_users WHERE user_id = r.id AND state IN ('not_found', 'disabled', 'expired')))`
+
+// ResponsibleUser is a user who can know a token of the account.
 type ResponsibleUser struct {
 	Person
-	Inactive bool `json:"inactive,omitempty"`
+	Inactive bool `json:"inactive,omitempty"` // see Inactive
 }
 
 // selectResponsible reads the Responsible of a service account a.
 const selectResponsible = `jsonb_build_object(
 	'groups', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name, 'display_name', display_name) ORDER BY name), '[]') FROM groups WHERE name = ANY (a.responsible_groups)),
 	'users', (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id', r.id, 'name', r.name, 'source', r.issuer, 'username', r.username,
-			'inactive', r.blocked_at IS NOT NULL OR coalesce(d.state IN ('not_found', 'disabled', 'expired'), false))) ORDER BY r.name, r.id), '[]')
-		FROM users r LEFT JOIN directory_users d ON d.user_id = r.id WHERE r.id = ANY (a.responsible_users)))`
+			'inactive', ` + Inactive + `)) ORDER BY r.name, r.id), '[]')
+		FROM users r WHERE r.id = ANY (a.responsible_users)))`
 
 var selectServices = `
 	SELECT u.id, u.name, u.issuer, a.description, ` + selectResponsible + `, a.disabled_at IS NOT NULL, u.blocked_at IS NOT NULL, u.created_at,
