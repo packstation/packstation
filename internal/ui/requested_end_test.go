@@ -10,7 +10,7 @@ import (
 func TestRequestedEnd(t *testing.T) {
 	const field, over = `name="until" type="date" value="`, "This day is over. Choose another one"
 	const byPolicy, byUploader = "3 days after the release, from the policy", "Requested by the uploader"
-	const today = "The uploader asked for 13:00 CET, which is over. Choose another day"
+	const today = "This time is over. Choose another day"
 	asked := func(end, limit string) map[string]string {
 		if end != "null" {
 			end = `"` + end + `"`
@@ -27,7 +27,7 @@ func TestRequestedEnd(t *testing.T) {
 		sent         string   // if nobody changes anything, empty for the time of the policy, or "refused"
 	}{
 		"nothing":                 {"null", "null", "2026-12-31", []string{byPolicy}, []string{byUploader, "asked for", over}, ""},
-		"earlier":                 {"2026-12-29T23:00:00Z", "null", "2026-12-29", []string{byUploader}, []string{byPolicy, byUploader + ",", "asked for", over}, "2026-12-29T23:00:00Z"},
+		"earlier":                 {"2026-12-29T23:00:00Z", "null", "2026-12-29", []string{byUploader}, []string{byPolicy, byUploader + ",", over}, "2026-12-29T23:00:00Z"},
 		"in ten minutes":          {"2026-12-28T12:10:00Z", "null", "2026-12-28", []string{byUploader + ", until 13:10 CET"}, []string{byPolicy, over}, "2026-12-28T12:10:00Z"},
 		"later":                   {"2027-01-30T23:00:00Z", "null", "2026-12-31", []string{byPolicy, "The uploader asked for 30 Jan 2027"}, []string{byUploader, over}, ""},
 		"later, during a day":     {"2027-01-30T14:00:00Z", "null", "2026-12-31", []string{byPolicy, "The uploader asked for 30 Jan 2027, 15:00 CET"}, []string{byUploader, over}, ""},
@@ -35,8 +35,8 @@ func TestRequestedEnd(t *testing.T) {
 		"the same day, earlier":   {"2026-12-31T11:59:59Z", "null", "2026-12-31", []string{byUploader + ", until 12:59 CET"}, []string{byPolicy}, "2026-12-31T11:59:59Z"},
 		"the same day, later":     {"2026-12-31T23:00:00Z", "null", "2026-12-31", []string{byPolicy, "The uploader asked for 31 Dec 2026"}, []string{byUploader}, ""},
 		"the same time":           {"2026-12-31T12:00:00Z", "null", "2026-12-31", []string{byPolicy}, []string{byUploader, "asked for"}, ""},
-		"over":                    {"2026-12-26T23:00:00Z", "null", "2026-12-26", []string{over}, []string{byPolicy, byUploader, "asked for", "Not released"}, "refused"},
-		"over in this second":     {"2026-12-28T12:00:00Z", "null", "2026-12-28", []string{today}, []string{byPolicy, byUploader, over}, "refused"},
+		"over":                    {"2026-12-26T23:00:00Z", "null", "2026-12-26", []string{over, "The uploader asked for 26 Dec 2026"}, []string{byPolicy, byUploader, "Not released"}, "refused"},
+		"over in this second":     {"2026-12-28T12:00:00Z", "null", "2026-12-28", []string{today, "The uploader asked for 28 Dec 2026, 13:00 CET"}, []string{byPolicy, byUploader, over}, "refused"},
 		"over, no day is allowed": {"2026-12-26T23:00:00Z", "3600", "2026-12-31", []string{byPolicy, "The uploader asked for 26 Dec 2026"}, []string{over}, ""},
 	} {
 		h, f, _ := newUI(t, asked(c.asked, c.limit))
@@ -82,7 +82,7 @@ func TestRequestedEnd(t *testing.T) {
 	}
 
 	h, _, _ := newUI(t, asked("2026-12-29T23:00:00Z", "null"))
-	has(t, "bar", ask(h, "GET", "/files/sub_1?release").Body.String(), `data-lasts="until 29 Dec 2026"`)
+	has(t, "bar", ask(h, "GET", "/files/sub_1?release").Body.String(), `data-lasts="until 29 Dec 2026"`, `<span class="by-other">The uploader asked for 29 Dec 2026<`) // once another day is chosen
 	h, _, _ = newUI(t, asked("2026-12-29T14:00:00Z", "null"))
 	has(t, "bar, during a day", ask(h, "GET", "/files/sub_1?release").Body.String(), `data-lasts="until 29 Dec 2026, 15:00 CET"`)
 	h, _, _ = newUI(t, asked("2026-12-26T23:00:00Z", "null"))

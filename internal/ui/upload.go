@@ -161,7 +161,7 @@ func (u *ui) createFile(v *visit) error {
 		case strings.HasPrefix(name, "requested_audience"):
 			f.For.Error = text
 		case name == "requested_expires_at":
-			f.UntilError = text
+			f.UntilError = text + " A day counts until its end, so choose an earlier one" // the limit itself is not known here
 		}
 	}
 	if len(f.Mistakes()) == 0 {

@@ -42,17 +42,18 @@ func TestReleaseLimit(t *testing.T) {
 	}
 
 	// The page was open for long, or the policy is stricter now. The day stays, so that it can be corrected.
-	answers := limited("5400", "2592000")
-	answers[releaseIt] = `422 {"code":"invalid","message":"x","fields":[{"field":"expires_at","message":"The policy allows at most 30 days."}]}`
-	h, _, _ := newUI(t, answers)
-	w := send(h, "/files/sub_1/release", aRelease(map[string]string{"until": "2027-01-27", "filled": "2026-12-28"}))
-	if w.Code != http.StatusUnprocessableEntity {
+	h, f, _ := newUI(t, limited("5400", "2592000"))
+	w := send(h, "/files/sub_1/release", aRelease(map[string]string{"until": "2027-01-27", "filled": "2026-12-28", "audience_chosen": ""}))
+	if w.Code != http.StatusUnprocessableEntity || sent(t, f, releaseIt) != nil {
 		t.Errorf("status %d", w.Code)
 	}
 	has(t, "too late", w.Body.String(), `value="2027-01-27"`, `max="2027-01-26"`, `aria-invalid="true"`, `id="until-error"`)
-	has(t, "too late", text(w), "Not released The policy allows at most 30 days, so the latest day is 26 Jan 2027")
+	has(t, "too late, with another mistake", text(w), "Name a person or group", "The policy allows at most 30 days, so the latest day is 26 Jan 2027")
 
-	// The day fits by now, or it is about something else: then only the server knows why.
+	// The day fits by the clock of this page: then only the API knows why not.
+	answers := limited("5400", "2592000")
+	answers[releaseIt] = `422 {"code":"invalid","message":"x","fields":[{"field":"expires_at","message":"The policy allows at most 30 days."}]}`
+	h, _, _ = newUI(t, answers)
 	w = send(h, "/files/sub_1/release", aRelease(map[string]string{"until": "2027-01-26", "filled": "2026-12-28"}))
 	has(t, "in time", text(w), "Not released The policy allows at most 30 days.")
 	hasNot(t, "in time", text(w), "latest day")

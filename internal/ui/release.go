@@ -23,9 +23,8 @@ type releaseForm struct {
 	FilledFrom  string // where this day comes from
 	FilledLate  bool   // see TooLate, for this day
 	ByUploader  bool   // it is the day that the uploader has asked for
-	FilledUntil string // and the exact time
 	Over        string // what to say if that end is over, so that somebody has to choose another day
-	Asks        string // what the uploader has asked for, if it was not filled in
+	Asks        string // when the release should end, if the uploader has asked for that
 	Default     string // how long a release lasts by the policy
 	DefaultDay  string // on which it would end
 	Limit       string // how long a release can last at most, if the policy says it
@@ -120,13 +119,13 @@ func (u *ui) ends(form *releaseForm, f file) {
 	form.OnlyFilled = last < now.Format(time.DateOnly)
 	switch {
 	case asked != nil && !asked.After(now) && !form.OnlyFilled:
-		form.Over = overDay
-		if day := u.lastOf(*asked); day == now.Format(time.DateOnly) {
-			form.Over = "The uploader asked for " + asked.In(u.Zone).Format(clockFormat) + ", which is over. Choose another day"
+		form.Over, form.Asks = overDay, u.until(*asked)
+		if u.lastOf(*asked) == now.Format(time.DateOnly) {
+			form.Over = "This time is over. Choose another day"
 		}
 		form.fill(u.lastOf(*asked), "", false)
 	case asked != nil && asked.After(now) && asked.Before(now.Add(lasts)):
-		form.ByUploader, form.FilledUntil = true, u.until(*asked)
+		form.ByUploader, form.Asks = true, u.until(*asked)
 		from := "Requested by the uploader"
 		if !u.wholeDay(*asked) { // the field only shows the day
 			from += ", until " + asked.In(u.Zone).Format(clockFormat)
@@ -430,6 +429,10 @@ func (u *ui) releaseFile(v *visit) error {
 	switch {
 	case !f.Untouched():
 		end, f.UntilError = u.lastDay(f.Until)
+		if last, err := time.Parse(time.DateOnly, f.Last); err == nil && f.UntilError == "" && f.Limit != "" && f.Until > f.Last {
+			// A day counts as a whole, so the day in 7 days is not within 7 days.
+			f.UntilError = "The policy allows at most " + f.Limit + ", so the latest day is " + last.Format(dayFormat)
+		}
 	case f.Over != "":
 		f.UntilError = f.Over
 	case shown == "uploader" && !f.ByUploader:
@@ -574,10 +577,6 @@ func (f *releaseForm) invalid(no *refusal) {
 			}
 		case wrong.Field == "expires_at":
 			f.UntilError = wrong.Message
-			if last, err := time.Parse(time.DateOnly, f.Last); err == nil && f.Limit != "" && f.Until > f.Last {
-				// A day counts as a whole, so the day in 7 days is not within 7 days.
-				f.UntilError = "The policy allows at most " + f.Limit + ", so the latest day is " + last.Format(dayFormat)
-			}
 		case wrong.Field == "reason":
 			f.NeedsReason, f.ReasonError = true, wrong.Message
 		default:
