@@ -77,7 +77,7 @@ To add one user to several groups, open the page of the user and select **Add to
       https://packstation.example.org/api/v1/groups -d '{"name": "local:finance-releasers", "display_name": "Finance releasers"}' | jq
     ```
 
-2. **Add members.** A member is a `user_id` or a `group` of your identity provider.
+2. **Add members.** A member is a `user_id` or a `group` of your identity provider or LDAP directory.
 
     ```bash
     curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
@@ -86,7 +86,7 @@ To add one user to several groups, open the page of the user and select **Add to
 
 3. **Grant a role** to `local:finance-releasers`, as for any other group.
 
-A Packstation group cannot contain another one and has at most 1000 members. For more users, add a group of your identity provider. You can delete a Packstation group if no grant, service account, active release or policy references it. `GET /api/v1/groups/{id}` lists these in `used_by`.
+A Packstation group cannot contain another one and has at most 1000 members. For more users, add a group of your identity provider or LDAP directory. You can delete a Packstation group if no grant, service account, active release or policy references it. `GET /api/v1/groups/{id}` lists these in `used_by`.
 
 ### Default role
 
