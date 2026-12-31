@@ -44,7 +44,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
     curl --cacert dist/dev/tls.crt -H "Authorization: Bearer $(make -s token WHO=uma)" https://localhost:8080/api/v1/me
     ```
 
-3. **Sign in with a browser** at <https://localhost:8080/sign-in>, for example as `ada@example.org`. The password is `password`. The browser warns about the certificate, because it was created on your computer.
+3. **Sign in with a browser** at <https://localhost:8080/sign-in>, for example as `ada@example.org`. The password is `password`. The browser shows a warning, because the certificate is self-signed.
 
 To try [local users](local-users.md), create one with the token of `ada`, and set up the account at <https://localhost:8080/setup>. Local users are enabled.
 

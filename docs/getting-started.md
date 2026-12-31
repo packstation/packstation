@@ -5,7 +5,7 @@ Try Packstation on your computer: upload a file, watch the scan and release the 
 You need:
 
 - Podman or Docker, with Compose 2.25 or later. `docker compose version` shows the version.
-- `git` and `make`.
+- `git`.
 - 4 GB of free memory for small files. For large files, ClamAV can use up to 6 GB.
 
 Only with Podman: turn on its socket, because Compose connects to it:
@@ -19,12 +19,11 @@ systemctl --user enable --now podman.socket
 
 ## Start Packstation
 
-1. **Build the image.** There is no published image yet. With Docker, replace the last command with `make image IMAGE=packstation:trial ENGINE=docker`.
+1. **Get the files** of the release:
 
     ```bash
-    git clone https://github.com/packstation/packstation.git
+    git clone --depth 1 --branch v0.1.0 https://github.com/packstation/packstation.git
     cd packstation
-    make image IMAGE=packstation:trial
     ```
 
 2. **Copy the settings.** `deploy/trial` contains the settings of a trial. Run all `docker compose` commands in the copy:
@@ -53,7 +52,7 @@ systemctl --user enable --now podman.socket
     docker compose logs init
     ```
 
-5. **Open <https://localhost:8443/setup>** and enter the setup code. Then choose a password, connect an authenticator app, and sign in with the next code from the app. The browser warns about the certificate, because Packstation created it on your computer.
+5. **Open <https://localhost:8443/setup>** and enter the setup code. Then choose a password, connect an authenticator app, and sign in with the next code from the app. The browser shows a warning, because the certificate is self-signed.
 
 ## Release a first file
 
