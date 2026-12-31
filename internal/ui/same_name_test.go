@@ -18,7 +18,7 @@ func TestUserAndGroupWithOneName(t *testing.T) {
 		answers := releaseAnswers()
 		answers[findGroups], answers[findUsers] = group, users
 		h, f, _ := newUI(t, answers)
-		w := send(h, "/files/sub_1/release", aRelease(map[string]string{"audience": "bo", "uploader": ""}))
+		w := send(h, "/files/sub_1/release", aRelease(map[string]string{"audience": "bo", "audience_chosen": ""}))
 		body := sent(t, f, releaseIt)
 		if (w.Code == http.StatusSeeOther) != alone || (body != nil) != alone || strings.Contains(text(w), ask) == alone {
 			t.Errorf("release, %s: %d, sent %v", name, w.Code, body)

@@ -68,7 +68,7 @@ func TestUsernamesOnPages(t *testing.T) {
 }
 
 func TestUsernamesOfRequested(t *testing.T) {
-	kims := `"requested_audience":{"uploader":true,"users":[{"id":"usr_1","name":"Kim","username":"kim.a","email":"a@example.org","source":"https://sso"},{"id":"usr_2","name":"Kim","username":"kim.b","email":"b@example.org","source":"https://sso"}]`
+	kims := `"requested_audience":{"uploader":true,"users":[{"id":"usr_3","name":"Kim","username":"kim.a","email":"a@example.org","source":"https://sso"},{"id":"usr_2","name":"Kim","username":"kim.b","email":"b@example.org","source":"https://sso"}]`
 	answers := releaseAnswers()
 	answers[oneFile] = strings.Replace(answers[oneFile], `"requested_audience":{"uploader":true,"users":[]`, kims, 1)
 	h, _, _ := newUI(t, answers)

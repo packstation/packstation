@@ -76,7 +76,7 @@ func TestReleaseAgain(t *testing.T) {
 	h, f, _ := newUI(t, answers)
 	form := ask(h, "GET", "/files/sub_1?release")
 	has(t, "form", text(form), "Release again a.bin", "Release Again Back Reject")
-	has(t, "form", form.Body.String(), `name="after" value="rel_1"`, `data-late="2027-01-04"`, `id="until-late" hidden`)
+	has(t, "form", form.Body.String(), `name="after" value="rel_1"`, `data-late="2027-01-04"`, `class="late again" hidden`)
 	// The last release went to Operations, although the uploader had asked for Research.
 	has(t, "audience", form.Body.String(), `data-title="Operations"`)
 	hasNot(t, "audience", form.Body.String(), `data-title="Research"`)
@@ -90,12 +90,12 @@ func TestReleaseAgain(t *testing.T) {
 	}
 
 	// The day of the late release is chosen, and the form comes back for another reason.
-	w := send(h, "/files/sub_1/release", aRelease(map[string]string{"after": "rel_1", "uploader": "", "until": "2027-01-04"}))
-	if strings.Contains(w.Body.String(), `id="until-late" hidden`) {
+	w := send(h, "/files/sub_1/release", aRelease(map[string]string{"after": "rel_1", "audience_chosen": "", "until": "2027-01-04"}))
+	if strings.Contains(w.Body.String(), `class="late again" hidden`) {
 		t.Error("does not say that the file cannot be released again")
 	}
-	w = send(h, "/files/sub_1/release", aRelease(map[string]string{"after": "rel_1", "uploader": "", "until": "2027-01-03"}))
-	has(t, "a day before", w.Body.String(), `id="until-late" hidden`)
+	w = send(h, "/files/sub_1/release", aRelease(map[string]string{"after": "rel_1", "audience_chosen": "", "until": "2027-01-03"}))
+	has(t, "a day before", w.Body.String(), `class="late again" hidden`)
 }
 
 // Between the page and the click, the file has changed.

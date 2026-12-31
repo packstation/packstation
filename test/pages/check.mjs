@@ -717,7 +717,11 @@ for (const [id, why] of Object.entries({ sub_more0: 'with your email address', s
 
 await send('rob', '/files/sub_more2?release'); // mistakes
 await send('rob', '/files/sub_more1?reject');
-await send('rob', '/files/sub_more4?release', { uploader: true, reason: 'Checked' });
+await open('/files/sub_more4?release');
+await run(`document.getElementById('audience').click()`); // the focus alone does not open the list
+await until(`document.querySelector('#audience-options li')`);
+if (!await run(`'uploader' in document.querySelector('#audience-options li').dataset`)) problem('does not offer the uploader first', here);
+await send('rob', '/files/sub_more4?release', { audience: 'james.okafor', reason: 'Checked' });
 await says('Releasing');
 await loads(() => run(`history.back()`)); // the page of the form comes from the server again
 if (await run(`!!document.querySelector('[name=reason]')`)) problem('Back shows a release form that was sent', here);
