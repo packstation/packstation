@@ -255,7 +255,10 @@ func Move(ctx context.Context, tx pgx.Tx, s Step) error {
 	}
 	// Jobs belong to these states. In any other one, whoever still works on one must not be able to finish it.
 	if s.To != Quarantined && s.To != Inspecting && s.To != Releasing {
-		_, err := tx.Exec(ctx, "UPDATE jobs SET status = 'cancelled' WHERE submission_id = $1 AND status IN ('waiting', 'running')", s.Submission)
+		_, err := tx.Exec(ctx, `
+			WITH cancelled AS (UPDATE jobs SET status = 'cancelled' WHERE submission_id = $1 AND status IN ('waiting', 'running') RETURNING id, attempts)
+			UPDATE scan_attempts a SET ended_at = clock_timestamp(), outcome = 'cancelled' FROM cancelled c
+			WHERE a.job_id = c.id AND a.attempt = c.attempts AND a.ended_at IS NULL`, s.Submission)
 		if err != nil {
 			return fmt.Errorf("cancel jobs: %w", err)
 		}

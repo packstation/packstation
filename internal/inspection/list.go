@@ -19,11 +19,22 @@ type Inspection struct {
 	Scanner       string     `json:"scanner"`
 	Status        string     `json:"status"`
 	Attempts      int        `json:"attempts"`
+	History       []Attempt  `json:"history"`
 	Error         *string    `json:"error"` // of the last failed attempt
 	Evidence      *Evidence  `json:"evidence"`
 	CreatedAt     time.Time  `json:"created_at"`
 	NextAttemptAt *time.Time `json:"next_attempt_at"`  // nil if it does not have to wait
 	Worker        **Worker   `json:"worker,omitempty"` // that scans the file, or did so last. Left out if the caller is only the uploader, null if there was none.
+}
+
+// Attempt is one attempt at a scan. It is deleted some time after its end, unlike the scan.
+type Attempt struct {
+	Attempt   int        `json:"attempt"`
+	Worker    *Worker    `json:"worker,omitempty"` // left out if the caller is only the uploader
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at"`
+	Outcome   *string    `json:"outcome"` // finished, failed, returned, lost or cancelled; nil while it runs
+	Error     *string    `json:"error"`
 }
 
 // Worker is the worker of a scan, for those who may read the file.
@@ -84,6 +95,8 @@ func (i Inspection) Position() Position { return Position{i.CreatedAt, i.ID} }
 // List returns the scans of a submission, newest first. Whether user can see the file is checked before.
 func List(ctx context.Context, db *pgxpool.Pool, user access.User, file access.File, id string, after *Position, limit int) ([]Inspection, error) {
 	args := pgx.NamedArgs{"submission": id, "limit": limit}
+	args["worker"] = user.CanOn(file, access.SubmissionsRead) // not Can: outside their limit, a releaser is only the uploader
+	args["worker_id"] = user.Can(access.ComponentsManage)
 	page := ""
 	if after != nil {
 		page = "AND (j.created_at, j.id) < (@time, @id)"
@@ -91,23 +104,27 @@ func List(ctx context.Context, db *pgxpool.Pool, user access.User, file access.F
 	}
 	rows, err := db.Query(ctx, `
 		SELECT j.id, j.scanner, j.status, j.attempts - j.returned, j.error, j.created_at, CASE WHEN j.status = 'waiting' AND j.run_after > clock_timestamp() THEN j.run_after END,
+			coalesce((
+				SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('worker', CASE WHEN @worker THEN
+						jsonb_build_object('id', CASE WHEN @worker_id THEN w.id END, 'name', w.name, 'removed', w.removed_at IS NOT NULL) END))
+					|| jsonb_build_object('attempt', a.attempt, 'started_at', a.started_at, 'ended_at', a.ended_at, 'outcome', a.outcome, 'error', a.error) ORDER BY a.attempt)
+				FROM scan_attempts a JOIN components w ON w.id = a.worker WHERE a.job_id = j.id), '[]'),
 			`+workerColumns+", "+evidenceColumns+`
-		FROM jobs j LEFT JOIN evidence v ON v.job_id = j.id LEFT JOIN components w ON w.id = j.holder
+		FROM jobs j LEFT JOIN evidence v ON v.job_id = j.id LEFT JOIN components w ON w.id = j.holder AND @worker
 		WHERE j.submission_id = @submission AND j.kind = 'scan' `+page+`
 		ORDER BY j.created_at DESC, j.id DESC LIMIT @limit`, args)
 	if err != nil {
 		return nil, fmt.Errorf("read scans: %w", err)
 	}
-	seesWorker := user.CanOn(file, access.SubmissionsRead) // not Can: outside their limit, a releaser is only the uploader
 	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (i Inspection, err error) {
 		var worker, name *string
 		var removed bool
 		e := Evidence{Digest: submission.Digest{Algorithm: "sha256"}}
-		err = row.Scan(append([]any{&i.ID, &i.Scanner, &i.Status, &i.Attempts, &i.Error, &i.CreatedAt, &i.NextAttemptAt, &worker, &name, &removed}, e.fields()...)...)
+		err = row.Scan(append([]any{&i.ID, &i.Scanner, &i.Status, &i.Attempts, &i.Error, &i.CreatedAt, &i.NextAttemptAt, &i.History, &worker, &name, &removed}, e.fields()...)...)
 		if e.ID != "" {
 			i.Evidence = &e
 		}
-		if seesWorker {
+		if args["worker"] == true {
 			w := newWorker(user, worker, name, removed)
 			i.Worker = &w
 		}

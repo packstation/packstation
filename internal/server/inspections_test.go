@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/packstation/packstation/internal/audit"
+	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/inspection"
 	"github.com/packstation/packstation/internal/queue"
 )
@@ -20,6 +21,8 @@ type scanning struct {
 
 func newScanning(t *testing.T) scanning {
 	u := newContent(t)
+	// Removed, so that most tests have no worker. An attempt at a scan still needs one.
+	dbtest.AsOwner(t, u.db, "INSERT INTO components (id, kind, name, scanners, created_at, removed_at) VALUES ('cmp_1', 'worker', 'scan-1', '{clamav}', now(), now())")
 	return scanning{t, u, inspection.Inspections{DB: u.db, Queue: queue.New(u.db, queue.Config{Hold: time.Minute, MaxScanTime: time.Hour, Attempts: 2})}}
 }
 
@@ -200,6 +203,47 @@ func TestListInspections(t *testing.T) {
 	expect(t, "somebody else", call(t, s, "eve:staff", "GET", path, ""), 404, "not_found")
 	expect(t, "another ID", call(t, s, "bob:leads", "GET", submissions+"/sub_none/inspections", ""), 404, "not_found")
 	expect(t, "a bad cursor", call(t, s, "bob:leads", "GET", path+"?cursor=x", ""), 400, "bad_request")
+}
+
+// The uploader sees the attempts and their errors, but not who scanned the file.
+func TestAttemptsOfAFile(t *testing.T) {
+	s := newScanning(t)
+	s.policy(byHand)
+	s.grant("releaser", "finance-leads", `,"uploads_from":{"groups":["finance"]}`)
+	id := s.upload("rob:finance-leads,staff", "1", toStaff) // outside the limit of rob
+	history := func(who string) string {
+		t.Helper()
+		a := call(t, s, who, "GET", submissions+"/"+id+"/inspections", "")
+		expect(t, who, a, 200, "")
+		var all []string
+		for _, one := range a.items()[0].(map[string]any)["history"].([]any) {
+			attempt := one.(map[string]any)
+			if attempt["started_at"] == nil || (attempt["ended_at"] == nil) != (attempt["outcome"] == nil) {
+				t.Errorf("times: %v", attempt)
+			}
+			all = append(all, strings.TrimSpace(fmt.Sprintln(attempt["attempt"], attempt["outcome"], attempt["error"], attempt["worker"])))
+		}
+		return strings.Join(all, ", ")
+	}
+	want := func(what, attempts string) { // with a %s for the worker
+		t.Helper()
+		for who, worker := range map[string]string{
+			"rob:finance-leads,staff": "<nil>", "bob:leads": "map[name:scan-1 removed:true]", admin: "map[id:cmp_1 name:scan-1 removed:true]",
+		} {
+			if got, want := history(who), strings.ReplaceAll(attempts, "WORKER", worker); got != want {
+				t.Errorf("%s, %s: got %s, want %s", what, who, got, want)
+			}
+		}
+	}
+	want("waiting", "")
+	s.scan("")
+	want("failed", "1 failed the scan took too long WORKER")
+	h := s.take("clamav")
+	want("running", "1 failed the scan took too long WORKER, 2 <nil> <nil> WORKER")
+	if err := s.submit(h, "CLEAN"); err != nil {
+		t.Fatal(err)
+	}
+	want("finished", "1 failed the scan took too long WORKER, 2 finished <nil> WORKER")
 }
 
 // A releaser with a limit gets the same answer for a file outside it as for one that does not exist.

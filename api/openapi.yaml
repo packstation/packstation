@@ -4287,7 +4287,7 @@ components:
     Inspection:
       type: object
       description: One scan by one scanner
-      required: [id, scanner, status, attempts, error, evidence, created_at, next_attempt_at]
+      required: [id, scanner, status, attempts, history, error, evidence, created_at, next_attempt_at]
       properties:
         id: {$ref: "#/components/schemas/InspectionId"}
         scanner: {type: string, examples: [clamav]}
@@ -4296,6 +4296,10 @@ components:
           description: "`failed` means no attempts are left"
           enum: [waiting, running, finished, failed, cancelled]
         attempts: {type: integer, minimum: 0, description: "Without those that were interrupted, for example by a restart of the worker"}
+        history:
+          type: array
+          description: All attempts, oldest first, also interrupted ones. Packstation deletes each one some time after its end, 30 days by default. So it can be empty for an old scan.
+          items: {$ref: "#/components/schemas/ScanAttempt"}
         error: {type: [string, "null"], description: What went wrong in the last attempt}
         evidence:
           description: The result; `null` until the scan has finished
@@ -4309,6 +4313,30 @@ components:
           oneOf:
             - $ref: "#/components/schemas/ScanWorker"
             - type: "null"
+
+    ScanAttempt:
+      type: object
+      required: [attempt, started_at, ended_at, outcome, error]
+      properties:
+        attempt: {type: integer, minimum: 1, description: The number in the log of the worker}
+        worker:
+          $ref: "#/components/schemas/ScanWorker"
+          description: Only with `submissions:read` for this file
+        started_at: {type: string, format: date-time}
+        ended_at: {type: [string, "null"], format: date-time, description: "`null` while the attempt is running"}
+        outcome:
+          description: "`null` while the attempt is running"
+          oneOf:
+            - type: string
+              description: |
+                - `finished`: the scan has a result
+                - `failed`: see `error`
+                - `returned`: interrupted, for example by a restart of the worker or the scanner. The scan is repeated.
+                - `lost`: the worker stopped responding
+                - `cancelled`: the result was no longer needed, for example because the file was withdrawn
+              enum: [finished, failed, returned, lost, cancelled]
+            - type: "null"
+        error: {type: [string, "null"]}
 
     ScanWorker:
       type: object

@@ -24,7 +24,7 @@ func filesOf(a answer) (ids []string) {
 
 func (s scanning) worker(id, name string) {
 	s.Helper()
-	dbtest.AsOwner(s.T, s.db, "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ($1, 'worker', $2, '{clamav}', now())", id, name)
+	dbtest.AsOwner(s.T, s.db, "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ($1, 'worker', $2, '{clamav}', now()) ON CONFLICT (id) DO UPDATE SET removed_at = NULL", id, name)
 }
 
 // lists checks the files that somebody finds, the newest scan first.
@@ -184,11 +184,11 @@ func TestWorkersOfScans(t *testing.T) {
 		expect(t, who, a, 200, "")
 		return fmt.Sprint(a.items()[0].(map[string]any)["worker"])
 	}
+	dbtest.AsOwner(t, s.db, "UPDATE jobs SET holder = 'cmp_none'")
 	if got := worker("bob:leads"); got != "<nil>" {
 		t.Errorf("unknown: %s", got)
 	}
-	s.worker("cmp_1", "scan-1")
-	dbtest.AsOwner(t, s.db, "UPDATE components SET removed_at = now()")
+	dbtest.AsOwner(t, s.db, "UPDATE jobs SET holder = 'cmp_1'")
 	s.worker("cmp_2", "scan-1") // the same name
 	if got := worker("bob:leads"); got != "map[name:scan-1 removed:true]" {
 		t.Errorf("a releaser: %s", got)

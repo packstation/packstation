@@ -226,6 +226,7 @@ func TestRightsOfTheServer(t *testing.T) {
 		"submissions":            "SELECT INSERT UPDATE(before_restore,state,state_changed_at,state_reason)",
 		"objects":                "SELECT INSERT UPDATE(removed_at)",
 		"jobs":                   "SELECT INSERT UPDATE(attempts,error,held_until,holder,later,returned,run_after,status,stops,taken_at)",
+		"scan_attempts":          "SELECT INSERT UPDATE(ended_at,error,outcome) DELETE",
 		"evidence":               "SELECT INSERT",
 		"evaluations":            "SELECT INSERT",
 		"evaluation_evidence":    "SELECT INSERT",

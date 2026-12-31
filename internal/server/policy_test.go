@@ -14,7 +14,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/packstation/packstation/internal/access"
-	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/inspection"
 	"github.com/packstation/packstation/internal/policy"
@@ -791,7 +790,7 @@ func TestDropAScannerDuringScans(t *testing.T) {
 		s.scan("CLEAN")
 	}
 	expect(t, "one scanner", s.save(byHand), 200, "")
-	by := audit.Source{Actor: audit.Actor{Type: audit.Worker, ID: "cmp_2", Name: "scan-2"}, CorrelationID: "scan"}
+	by := scanBy
 	var all sync.WaitGroup
 	for range 3 {
 		all.Go(func() {
@@ -842,7 +841,7 @@ func TestDropAScannerWhileItScans(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newScanning(t)
-			by := audit.Source{Actor: audit.Actor{Type: audit.Worker, ID: "cmp_2", Name: "scan-2"}, CorrelationID: "scan"}
+			by := scanBy
 			take := func() queue.Job {
 				t.Helper()
 				s.exec("UPDATE jobs SET run_after = now()")
@@ -903,7 +902,7 @@ func TestScannersWithoutWorker(t *testing.T) {
 	if got := read(); got != "[clamav]" {
 		t.Errorf("without a worker: %s", got)
 	}
-	dbtest.AsOwner(t, s.db, "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'clamv', '{clamav,other}', now())")
+	dbtest.AsOwner(t, s.db, "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_3', 'worker', 'clamv', '{clamav,other}', now())")
 	if got := read(); got != "[]" {
 		t.Errorf("with a worker: %s", got)
 	}
