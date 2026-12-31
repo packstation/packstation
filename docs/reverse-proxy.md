@@ -45,7 +45,7 @@ real_ip_header   X-Forwarded-For;
 Make sure that your proxy passes uploads and downloads on without storing them first, and has no time limit for a whole request. It must replace `X-Forwarded-For`, or add the address of the client at its end.
 
 > [!WARNING]
-> Check the IP address in a new [audit event](audit-events.md) from another computer. If all users have the same address, failed sign-ins of one user block the others. This happens with Podman without root when a container publishes a port: every client appears with the address of the container.
+> Check the IP address in a new [audit event](audit-events.md) from another computer. If all users have the same address, 100 [failed sign-ins](local-users.md#failed-sign-ins) for any usernames make everybody wait, up to 15 minutes. Browsers in which the user has signed in before, and sign-ins with an identity provider, aren't affected. This happens with Podman without root when a container publishes a port: every client appears with the address of the container.
 
 ## HSTS
 

@@ -21,7 +21,7 @@ If you have an identity provider, use it for everyone who has an account there. 
 
     To run without an identity provider, leave out `auth.oidc`.
 
-    Packstation also needs its own certificate in [`tls`](configuration.md#server), or `trustedProxies` if a reverse proxy handles HTTPS. Otherwise it does not start: all users would share the address of the proxy, and failed sign-ins of one user would block the others.
+    Packstation also needs its own certificate in [`tls`](configuration.md#server), or `trustedProxies` if a reverse proxy handles HTTPS. Otherwise it does not start: all users would share the address of the proxy, so their [failed sign-ins](#failed-sign-ins) would count together.
 
 3. **Back up the key,** but not together with the database. Packstation encrypts the secrets of the authenticator apps with it. `packstation init` creates it as `local.key` in [`keysDir`](configuration.md#internal-port).
 
