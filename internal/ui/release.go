@@ -85,8 +85,6 @@ func (f *releaseForm) fill(day, from string, late bool) {
 	}
 }
 
-const overDay = "This day is over. Choose another one"
-
 // Correct says what is wrong with the last day, also before the form was sent.
 func (f *releaseForm) Correct() string {
 	if f.UntilError == "" && f.Untouched() {
@@ -119,11 +117,12 @@ func (u *ui) ends(form *releaseForm, f file) {
 	form.OnlyFilled = last < now.Format(time.DateOnly)
 	switch {
 	case asked != nil && !asked.After(now) && !form.OnlyFilled:
-		form.Over, form.Asks = overDay, u.until(*asked)
-		if u.lastOf(*asked) == now.Format(time.DateOnly) {
-			form.Over = "This time is over. Choose another day"
+		day := u.lastOf(*asked)
+		form.Over, form.Asks = "This day is over. Choose another one", u.until(*asked)
+		if day == now.Format(time.DateOnly) { // its end is still possible, so it must count as chosen
+			form.Over, day = "This time is over. Choose a day", ""
 		}
-		form.fill(u.lastOf(*asked), "", false)
+		form.fill(day, "", false)
 	case asked != nil && asked.After(now) && asked.Before(now.Add(lasts)):
 		form.ByUploader, form.Asks = true, u.until(*asked)
 		from := "Requested by the uploader"
@@ -436,7 +435,7 @@ func (u *ui) releaseFile(v *visit) error {
 	case f.Over != "":
 		f.UntilError = f.Over
 	case shown == "uploader" && !f.ByUploader:
-		f.UntilError = overDay
+		f.UntilError = "The last day has changed to the policy default"
 	case shown == "uploader" && f.ByUploader:
 		end = now.AskedUntil
 	}

@@ -1,16 +1,18 @@
 package ui
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The uploader has asked for a last day. It is 28 December, 13:00 in Berlin, and a release lasts 3 days by the policy.
 func TestRequestedEnd(t *testing.T) {
 	const field, over = `name="until" type="date" value="`, "This day is over. Choose another one"
 	const byPolicy, byUploader = "3 days after the release, from the policy", "Requested by the uploader"
-	const today = "This time is over. Choose another day"
+	const today = "This time is over. Choose a day"
 	asked := func(end, limit string) map[string]string {
 		if end != "null" {
 			end = `"` + end + `"`
@@ -36,7 +38,7 @@ func TestRequestedEnd(t *testing.T) {
 		"the same day, later":     {"2026-12-31T23:00:00Z", "null", "2026-12-31", []string{byPolicy, "The uploader asked for 31 Dec 2026"}, []string{byUploader}, ""},
 		"the same time":           {"2026-12-31T12:00:00Z", "null", "2026-12-31", []string{byPolicy}, []string{byUploader, "asked for"}, ""},
 		"over":                    {"2026-12-26T23:00:00Z", "null", "2026-12-26", []string{over, "The uploader asked for 26 Dec 2026"}, []string{byPolicy, byUploader, "Not released"}, "refused"},
-		"over in this second":     {"2026-12-28T12:00:00Z", "null", "2026-12-28", []string{today, "The uploader asked for 28 Dec 2026, 13:00 CET"}, []string{byPolicy, byUploader, over}, "refused"},
+		"over in this second":     {"2026-12-28T12:00:00Z", "null", "", []string{today, "The uploader asked for 28 Dec 2026, 13:00 CET"}, []string{byPolicy, byUploader, over}, "refused"},
 		"over, no day is allowed": {"2026-12-26T23:00:00Z", "3600", "2026-12-31", []string{byPolicy, "The uploader asked for 26 Dec 2026"}, []string{over}, ""},
 	} {
 		h, f, _ := newUI(t, asked(c.asked, c.limit))
@@ -103,8 +105,37 @@ func TestRequestedEnd(t *testing.T) {
 			t.Errorf("%s: status %d", name, w.Code)
 		}
 	}
+	// Today, up to its end, can be the only day that is left.
+	h, f, _ := newUI(t, asked("2026-12-28T11:00:00Z", "86400"))
+	for until, end := range map[string]any{"2026-12-28": "2026-12-29T00:00:00+01:00", "2026-12-29": nil} {
+		f.got, f.bodies = nil, nil
+		send(h, "/files/sub_1/release", aRelease(map[string]string{"until": until, "filled": "", "filled_from": "uploader"}))
+		if got := sent(t, f, releaseIt)["expires_at"]; got != end {
+			t.Errorf("only today is left, %s: sent %v", until, got)
+		}
+	}
+	// The page said in the evening that the day is over. In the morning, no whole day fits into the limit any more, so only the
+	// policy is left. That was not what the page said.
+	zone, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := testNow.Add(9 * time.Hour)
+	h = Handler(f, Options{Zone: zone, KeepFinished: 7 * 24 * time.Hour, Providers: map[string]string{"https://sso": "Example"}, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now }})
+	f.answers = asked("2026-12-27T23:00:00Z", "39600")
+	page := ask(h, "GET", "/files/sub_1?release")
+	has(t, "evening", text(page), over)
+	has(t, "evening", page.Body.String(), field+`2026-12-27"`, `name="filled_from" value="uploader"`)
+	now, f.got, f.bodies = now.Add(11*time.Hour), nil, nil
+	w := send(h, "/files/sub_1/release", aRelease(map[string]string{"until": "2026-12-27", "filled": "2026-12-27", "filled_from": "uploader"}))
+	if w.Code != http.StatusUnprocessableEntity || sent(t, f, releaseIt) != nil {
+		t.Errorf("morning: %d, sent %v", w.Code, sent(t, f, releaseIt))
+	}
+	has(t, "morning", text(w), "Not released The last day has changed to the policy default", byPolicy)
+	hasNot(t, "morning", w.Body.String(), `name="filled_from"`)
+
 	// What was shown counts: the policy, also if the end that was asked for is the earlier one by now.
-	h, f, _ := newUI(t, asked("2026-12-30T23:00:00Z", "null"))
+	h, f, _ = newUI(t, asked("2026-12-30T23:00:00Z", "null"))
 	if w := send(h, "/files/sub_1/release", aRelease(map[string]string{"until": "2026-12-31", "filled": "2026-12-31"})); w.Code != http.StatusSeeOther || sent(t, f, releaseIt)["expires_at"] != nil {
 		t.Errorf("shown from the policy: %d, sent %v", w.Code, sent(t, f, releaseIt))
 	}
