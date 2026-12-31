@@ -183,9 +183,11 @@ func (a *api) updateGroup(w http.ResponseWriter, r *http.Request, c caller) erro
 	if err := json.Unmarshal(in.DisplayName, &value); err != nil {
 		return invalid(field{"display_name", "This has the wrong type."})
 	}
-	displayName, problem := readDisplayName(value)
-	if len(problem) > 0 {
-		return invalid(problem...)
+	displayName := ""
+	if value != nil {
+		if displayName = *value; displayName == "" { // only null removes it
+			return invalid(field{"display_name", wrongDisplayName})
+		}
 	}
 	var g access.Group
 	err := a.change(r, c, func(tx pgx.Tx) (err error) {
@@ -271,12 +273,14 @@ func (a *api) removeMember(w http.ResponseWriter, r *http.Request, c caller) err
 	return nil
 }
 
+const wrongDisplayName = "Use 1 to 255 visible characters, without spaces at the start or end, and not local:, service: or ldap: at the start."
+
 func readDisplayName(s *string) (string, []field) {
 	if s == nil {
 		return "", nil
 	}
 	if !access.ValidDisplayName(*s) {
-		return "", []field{{"display_name", "Use 1 to 255 visible characters, without spaces at the start or end, and not local:, service: or ldap: at the start."}}
+		return "", []field{{"display_name", wrongDisplayName}}
 	}
 	return *s, nil
 }
@@ -300,6 +304,8 @@ func groupProblem(err error, nameField string) error {
 		return &problem{status: http.StatusConflict, code: "already_exists", message: "This group already exists. Search for it to change its display name."}
 	case errors.Is(err, access.ErrDisplayNameTaken):
 		return invalid(field{"display_name", "Another group has this name or display name."})
+	case errors.Is(err, access.ErrDisplayName):
+		return invalid(field{"display_name", wrongDisplayName})
 	case errors.Is(err, access.ErrIsDisplayName):
 		return invalid(field{nameField, "This is the display name of another group. Use the name from the token."})
 	case errors.Is(err, access.ErrIsID):

@@ -59,9 +59,10 @@ func TestGroups(t *testing.T) {
 	}
 }
 
-// The database cannot store such a name. The ID is what counts, so an admin can add the group with another name.
-func TestGroupWithANameThatCannotBeStored(t *testing.T) {
-	for _, name := range []string{"Lab\xff", "Lab\x00"} {
+// The database cannot store such a name, or nobody could see all of it. The ID is what counts, so an admin can add the group with
+// another name.
+func TestGroupWithANameThatCannotBeUsed(t *testing.T) {
+	for _, name := range []string{"Lab\xff", "Lab\x00", "Lab\u3164"} {
 		p := newPlace(t)
 		p.dir.groups, p.dir.names = []string{"g1"}, map[string]string{"g1": name}
 		p.want("a member signs in", "jane", right, "", "192.0.2.1", "ok")

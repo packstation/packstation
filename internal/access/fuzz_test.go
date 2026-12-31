@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/legible"
 )
 
 // FuzzNames checks what the names and addresses have in common that Packstation accepts: they are one line that can be stored, and
@@ -14,7 +15,7 @@ import (
 func FuzzNames(f *testing.F) {
 	for _, s := range []string{
 		"", " ", "ada", "Ada", "a.b-c_d", ".a", "-", "ada\n", "\u0430da", "ada@example.org", "Ada.B+x@Example.org", "\"a@b\"@c.de", "ada@\u00e4rzte.de", "@x", "a@", "a@b@", "@@x", "a b@c", " a@b", "a@b\r\nBcc: c@d", "a@b\x00", "a@\xff",
-		"\u0130@x", "Forschung & Entwicklung (K\u00f6ln)", "\u7814\u7a76", "local:x", "LOCAL:x", "\u2003local:x", "service:x", "ldap:x", "local", "\uff4cocal:x", "a\u202eb", "a\u200bb", "a\u2028b", "a\u200db", "e\u0301", strings.Repeat("a", 64), strings.Repeat("a", 65), strings.Repeat("\u00f6", 255), strings.Repeat("\u00f6", 256),
+		"\u0130@x", "Forschung & Entwicklung (K\u00f6ln)", "\u7814\u7a76", "local:x", "LOCAL:x", "\u2003local:x", "service:x", "ldap:x", "local", "\uff4cocal:x", "a\u202eb", "a\u200bb", "a\u2028b", "a\u200db", "e\u0301", "\u0301", "\u3164", "Finance\u2800", strings.Repeat("a", 64), strings.Repeat("a", 65), strings.Repeat("\u00f6", 255), strings.Repeat("\u00f6", 256),
 	} {
 		f.Add(s)
 	}
@@ -35,7 +36,7 @@ func FuzzNames(f *testing.F) {
 				t.Fatalf("%q is accepted as an email address, and compared as %q", s, same)
 			}
 		}
-		if display && auth.Reserved(s) {
+		if display && (auth.Reserved(s) || !legible.All(s)) {
 			t.Fatalf("%q is accepted as a display name", s)
 		}
 	})

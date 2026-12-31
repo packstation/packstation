@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +16,7 @@ import (
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/id"
+	"github.com/packstation/packstation/internal/legible"
 )
 
 var (
@@ -26,6 +26,8 @@ var (
 	ErrGroupExists = errors.New("this group already exists")
 	// ErrDisplayNameTaken means that another group has this name or display name.
 	ErrDisplayNameTaken = errors.New("another group has this name or display name")
+	// ErrDisplayName means that a display name cannot be shown without misleading anyone.
+	ErrDisplayName = errors.New("this display name cannot be used")
 	// ErrIsDisplayName means that a name was given that is the display name of another group.
 	ErrIsDisplayName = errors.New("this is the display name of a group, not its name in the token")
 	// ErrReserved means that only Packstation itself uses such a name.
@@ -156,9 +158,7 @@ func lockGroups(ctx context.Context, tx pgx.Tx) error {
 
 // ValidDisplayName reports whether a display name can be shown without misleading anyone.
 func ValidDisplayName(s string) bool {
-	n := utf8.RuneCountInString(s)
-	return n >= 1 && n <= auth.MaxLength && utf8.ValidString(s) && strings.TrimSpace(s) == s && !auth.Reserved(s) &&
-		!strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.C, unicode.Zl, unicode.Zp) })
+	return utf8.RuneCountInString(s) <= auth.MaxLength && utf8.ValidString(s) && strings.TrimSpace(s) == s && !auth.Reserved(s) && legible.All(s)
 }
 
 // checkName says whether there is a group with this name, or why there cannot be one. seen says that the name comes from a
@@ -260,7 +260,8 @@ func RegisterGroup(ctx context.Context, tx pgx.Tx, name, displayName string, by 
 	})
 }
 
-// SetDisplayName changes how a group is shown, and records it. displayName is empty to remove it.
+// SetDisplayName changes how a group is shown, and records it. displayName is empty to remove it. A group keeps the name that it
+// has, also if no group could get it now.
 func SetDisplayName(ctx context.Context, tx pgx.Tx, group, displayName string, by audit.Source) (Group, error) {
 	var g Group
 	err := lockGroups(ctx, tx)
@@ -269,6 +270,9 @@ func SetDisplayName(ctx context.Context, tx pgx.Tx, group, displayName string, b
 	}
 	if err == nil && g.Name == Everyone {
 		err = ErrNotManaged
+	}
+	if err == nil && displayName != "" && !ValidDisplayName(displayName) && (g.DisplayName == nil || *g.DisplayName != displayName) {
+		err = ErrDisplayName
 	}
 	if err == nil && displayName != "" {
 		err = freeDisplayName(ctx, tx, displayName, g.ID)
