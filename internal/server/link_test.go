@@ -1,9 +1,15 @@
 package server
 
 import (
+	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -134,6 +140,83 @@ func TestLinkRenews(t *testing.T) {
 	if err := l.Renew(t.Context()); err == nil || !strings.Contains(err.Error(), "create a new join token") {
 		t.Errorf("after the end: %v", err)
 	}
+}
+
+// caFor returns a CA whose certificate ends at different times. Its key and its name are always the same.
+func caFor(t *testing.T) func(end time.Time) *pki.CA {
+	t.Helper()
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(end time.Time) *pki.CA {
+		t.Helper()
+		c := &x509.Certificate{
+			SerialNumber: big.NewInt(end.Unix()), Subject: pkix.Name{CommonName: "a"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: end,
+			KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
+		}
+		der, err := x509.CreateCertificate(rand.Reader, c, c, key.PublicKey(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})...)
+		path := filepath.Join(t.TempDir(), pki.File)
+		if err := pki.CreatePrivate(path, content); err != nil {
+			t.Fatal(err)
+		}
+		ca, err := pki.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ca
+	}
+}
+
+// A worker trusts the certificate that the CA had when it joined. It gets the next one with a renewal, before that one ends.
+func TestLinkGetsTheNextCertificateOfTheCA(t *testing.T) {
+	const day = 24 * time.Hour
+	start := func(t *testing.T, end time.Duration) (*port, func(time.Time) *pki.CA, string, *link.Link) {
+		p, ca := newPort(t), caFor(t)
+		p.restart(ca(time.Now().Add(end)))
+		_, token := newWorker(t, p.public, "scan-1")
+		dir := t.TempDir()
+		return p, ca, dir, p.mustOpen(dir, token)
+	}
+	renew := func(t *testing.T, l *link.Link) {
+		t.Helper()
+		if err := l.Renew(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("years before the end", func(t *testing.T) {
+		p, ca, dir, l := start(t, 90*day)
+		p.restart(ca(time.Now().Add(1000 * day)))
+		for range 5 { // until day 105
+			p.later(21 * day)
+			renew(t, l)
+			p.works("renewed", l, "invalid")
+		}
+		p.restart(p.ca) // a connection that is still open would hide the end
+		p.works("after the first end", l, "invalid")
+		p.works("after the first end and a restart of the worker", p.mustOpen(dir, ""), "invalid")
+	})
+	t.Run("on the last day", func(t *testing.T) {
+		p, ca, dir, l := start(t, 25*day)
+		for range 24 { // the certificate of the worker ends with the CA, so it asks again and again
+			p.later(day)
+			renew(t, l)
+		}
+		p.restart(ca(time.Now().Add(1000 * day)))
+		renew(t, l)
+		p.later(2 * day)
+		p.restart(p.ca)
+		p.works("after the end", l, "invalid")
+		p.works("after the end and a restart of the worker", p.mustOpen(dir, ""), "invalid")
+	})
 }
 
 func TestLinkKeepsTheToken(t *testing.T) {

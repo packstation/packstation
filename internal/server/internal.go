@@ -327,7 +327,7 @@ func (a *internal) renew(w http.ResponseWriter, r *http.Request, p peer) error {
 		return err
 	}
 	a.Log.Info("certificate renewed", "component_id", p.ID, "name", p.Name, "certificate_expires", cert.NotAfter)
-	write(w, http.StatusCreated, map[string][]byte{"certificate": cert.Raw})
+	write(w, http.StatusCreated, map[string][]byte{"certificate": cert.Raw, "ca": a.CA.Certificate.Raw})
 	return nil
 }
 

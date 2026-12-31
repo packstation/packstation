@@ -124,6 +124,12 @@ func parse(content []byte) (*CA, error) {
 	return &CA{Certificate: cert, key: key}, nil
 }
 
+// Same says whether two certificates are for the same CA: a certificate that was issued with one of them also fits the
+// other. A CA keeps its key and its name when its certificate is renewed. The bytes of the name count, not its text.
+func Same(a, b *x509.Certificate) bool {
+	return bytes.Equal(a.RawSubject, b.RawSubject) && bytes.Equal(a.RawSubjectPublicKeyInfo, b.RawSubjectPublicKeyInfo)
+}
+
 // ParseRequest returns the key of a certificate request. Everything else in it is ignored, because Central Packstation
 // decides what a certificate says.
 func ParseRequest(der []byte) (*mldsa.PublicKey, error) {

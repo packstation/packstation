@@ -3,12 +3,17 @@ package link
 import (
 	"bytes"
 	"context"
+	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,7 +35,8 @@ type centralPackstation struct {
 	*httptest.Server
 	answer atomic.Pointer[string]
 	renews atomic.Int32
-	log    bytes.Buffer // read it after Run has ended
+	nextCA atomic.Pointer[[]byte] // in the answer to a renewal
+	log    bytes.Buffer           // read it after Run has ended
 	dir    string
 	waits  chan struct{}
 }
@@ -90,8 +96,12 @@ func newCentral(t *testing.T) (*centralPackstation, *Link) {
 		if r.URL.Path == "/internal/v1/renew" {
 			m.renews.Add(1)
 		}
+		out := map[string]any{"component_id": "cmp_1", "name": "a", "certificate": issue(in.Request), "key": []byte("x")}
+		if ca := m.nextCA.Load(); ca != nil {
+			out["ca"] = *ca
+		}
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{"component_id": "cmp_1", "name": "a", "certificate": issue(in.Request), "key": []byte("x"), "ca": []byte("x")})
+		_ = json.NewEncoder(w).Encode(out)
 	}))
 	m.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
 	m.TLS = ca.ServerTLS(time.Now, slog.New(slog.DiscardHandler))
@@ -163,6 +173,82 @@ func TestRenewalDuringARequest(t *testing.T) {
 	if err := <-done; err != nil || !bytes.Equal(long, old) {
 		t.Errorf("the long request: %v", err)
 	}
+}
+
+// A new certificate of the CA is only taken for the key and the name that the component trusts already.
+func TestRenewalWithTheCA(t *testing.T) {
+	other, _ := newCentral(t)
+	otherFile, err := load(filepath.Join(other.dir, File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		ca    func(of *x509.Certificate) []byte
+		taken bool
+	}{
+		"none":              {func(*x509.Certificate) []byte { return nil }, false},
+		"not a certificate": {func(*x509.Certificate) []byte { return []byte("x") }, false},
+		"another key":       {func(*x509.Certificate) []byte { return otherFile.CA }, false},
+		"another name":      {func(of *x509.Certificate) []byte { return signed(t, pkix.Name{CommonName: "b"}, nil, of, signer) }, false},
+		"the same name in another encoding": {func(of *x509.Certificate) []byte {
+			text, err := asn1.MarshalWithParams(of.Subject.CommonName, "utf8")
+			if err != nil {
+				t.Fatal(err)
+			}
+			name, err := asn1.Marshal(pkix.RDNSequence{{{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: asn1.RawValue{FullBytes: text}}}})
+			if err != nil || bytes.Equal(name, of.RawSubject) {
+				t.Fatalf("%x, %v", name, err)
+			}
+			return signed(t, pkix.Name{}, name, of, signer)
+		}, false},
+		"the same CA": {func(of *x509.Certificate) []byte { return signed(t, pkix.Name{}, of.RawSubject, of, signer) }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, l := newCentral(t)
+			before := l.current().CA
+			next := test.ca(l.current().ca)
+			m.nextCA.Store(&next)
+			if err := l.Renew(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			want := before
+			if test.taken {
+				want = next
+			}
+			stored, err := load(filepath.Join(m.dir, File))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(l.current().CA, want) || !bytes.Equal(stored.CA, want) {
+				t.Error("it trusts the wrong certificate")
+			}
+			if !l.connections().TLSClientConfig.RootCAs.Equal(pki.ClientTLS(stored.ca, nil, nil).RootCAs) {
+				t.Error("the connections use another one")
+			}
+			var shown []byte
+			if err := l.Call(t.Context(), http.MethodPost, "/who", nil, &shown); err != nil || !bytes.Equal(shown, l.current().Certificate) {
+				t.Errorf("the next request: %v", err)
+			}
+		})
+	}
+}
+
+// signed returns another certificate for the key of a CA. Whoever has signed it does not matter to a component.
+func signed(t *testing.T, name pkix.Name, raw []byte, of *x509.Certificate, by *mldsa.PrivateKey) []byte {
+	t.Helper()
+	c := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: name, RawSubject: raw, NotBefore: of.NotBefore, NotAfter: of.NotAfter.Add(time.Hour),
+		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, c, &x509.Certificate{Subject: pkix.Name{CommonName: "Example Root"}}, of.PublicKey, by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
 }
 
 func TestBadAnswerKeepsTheCertificate(t *testing.T) {

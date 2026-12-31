@@ -343,11 +343,16 @@ func (l *Link) Renew(ctx context.Context) error {
 	next.Key = key
 	var answer struct {
 		Certificate []byte `json:"certificate"`
+		CA          []byte `json:"ca"`
 	}
 	if err := l.Call(ctx, http.MethodPost, "/internal/v1/renew", map[string]any{"certificate_request": request}, &answer); err != nil {
 		return err
 	}
 	next.Certificate = answer.Certificate
+	// The certificate of the CA ends too, and Central Packstation may have the next one. Another CA is never taken.
+	if ca, err := x509.ParseCertificate(answer.CA); err == nil && pki.Same(ca, old.ca) {
+		next.CA = ca.Raw
+	}
 	if err := next.parse(); err != nil {
 		return err
 	}
@@ -356,9 +361,9 @@ func (l *Link) Renew(ctx context.Context) error {
 	}
 	l.mu.Lock()
 	before := l.tr
-	l.state, l.tr = &next, l.transport(before.TLSClientConfig.Clone())
+	l.state, l.tr = &next, l.transport(pki.ClientTLS(next.ca, l.certificate, l.now))
 	l.mu.Unlock()
 	before.CloseIdleConnections() // the others end with their requests
-	l.log.Info("certificate renewed", "certificate_expires", next.cert.Leaf.NotAfter)
+	l.log.Info("certificate renewed", "certificate_expires", next.cert.Leaf.NotAfter, "ca_expires", next.ca.NotAfter)
 	return nil
 }

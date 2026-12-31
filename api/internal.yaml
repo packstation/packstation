@@ -77,10 +77,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [certificate]
+                required: [certificate, ca]
                 additionalProperties: false
                 properties:
                   certificate: {$ref: "#/components/schemas/Certificate"}
+                  ca:
+                    type: string
+                    contentEncoding: base64
+                    description: Certificate of the CA in DER. Store it in place of the one that you have, but only if key and name are the same. The CA can get a new certificate before the old one ends.
         default: {$ref: "#/components/responses/Failed"}
 
   /internal/v1/jobs:
