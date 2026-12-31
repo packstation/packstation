@@ -57,7 +57,7 @@ With the API, to list paused, expired and revoked releases too, use `received=tr
 
 ## Who can download
 
-Packstation checks the audience of the release for each download: the users and groups it was [released to](release-queue.md#release-a-file), and the uploader if they are included. The roles `releaser` and `admin` let you view a release, but not download it. The identity provider groups are those from your last sign-in.
+Packstation checks the audience of the release for each download: the users and groups it was [released to](release-queue.md#release-a-file), and the uploader if they are included. The roles `releaser`, `security_officer` and `admin` let you view a release, but not download it. The identity provider groups are those from your last sign-in.
 
 ## Details for API clients
 

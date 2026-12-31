@@ -47,15 +47,16 @@ const (
 // Admin is the role that can give roles to others.
 const Admin = "admin"
 
+// releaser is what the role releaser may do. A security officer may do it too.
+var releaser = []Permission{SubmissionsRead, SubmissionsRelease, SubmissionsReject, SubmissionsRetry, ReleasesRead, ReleasesRevoke}
+
 // roles are the default roles. The custom ones are in the database, see Role. None has submissions:release-own, admin neither:
 // a second person looks at each file, unless an admin decides something else with a custom role.
 var roles = map[string][]Permission{
-	"submitter": {SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn},
-	"releaser": {
-		SubmissionsRead, SubmissionsRelease, SubmissionsReject, SubmissionsRetry, ReleasesRead, ReleasesRevoke,
-	},
+	"submitter":        {SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn},
+	"releaser":         releaser,
 	"auditor":          {AuditRead},
-	"security_officer": {PolicyManage, FormsManage},
+	"security_officer": slices.Concat(releaser, []Permission{PolicyManage, FormsManage}),
 	Admin: {
 		SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn, SubmissionsRead, SubmissionsRelease, SubmissionsReject,
 		SubmissionsRetry, ReleasesRead, ReleasesRevoke, ReleasesConfirmAll, AuditRead, AccessManage, PolicyManage, PolicyAutomaticRelease, ComponentsManage, FormsManage,

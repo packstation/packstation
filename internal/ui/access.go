@@ -329,7 +329,7 @@ func defaultRoles() []role {
 		{ID: "releaser", Name: "Releaser", What: "Sees files, releases, rejects and revokes"},
 		{ID: "submitter", Name: "Submitter", What: "Uploads files and sees their own", ForEveryone: true},
 		{ID: "auditor", Name: "Auditor", What: "Reads the audit trail"},
-		{ID: "security_officer", Name: "Security officer", What: "Changes the policy and the forms"},
+		{ID: "security_officer", Name: "Security officer", What: "Everything a releaser can, plus the policy and the forms"},
 	}
 }
 

@@ -109,6 +109,18 @@ func TestRightsForAFile(t *testing.T) {
 	}
 }
 
+// A security officer is a releaser who can also change the policy and the forms.
+func TestAnOfficerCanWhatAReleaserCan(t *testing.T) {
+	can := map[string][]Permission{}
+	for _, r := range DefaultRoles() {
+		can[r.ID] = r.Permissions
+	}
+	want := slices.Sorted(slices.Values(append(slices.Clone(can["releaser"]), PolicyManage, FormsManage)))
+	if got := slices.Sorted(slices.Values(can["security_officer"])); len(can["releaser"]) == 0 || !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
 // What the rules say about the roles of Packstation, and about others.
 func TestRulesForRoles(t *testing.T) {
 	var limited, everyone []string
@@ -125,7 +137,7 @@ func TestRulesForRoles(t *testing.T) {
 		got  []string
 		want string
 	}{
-		{"can be limited", limited, "releaser test:reader test:mixed"},
+		{"can be limited", limited, "releaser security_officer test:reader test:mixed"},
 		{"for everyone", everyone, "submitter test:uploads"},
 	} {
 		if got := strings.Join(tt.got, " "); got != tt.want {
@@ -150,7 +162,7 @@ func TestLimitsOfGrants(t *testing.T) {
 		field string
 	}{
 		{NewGrant{Role: Admin, Group: "x", Limit: &Limit{Groups: []string{"a"}}}, ErrLimitRole, ""},
-		{NewGrant{Role: "security_officer", Group: "x", Limit: &Limit{Groups: []string{"a"}}}, ErrLimitRole, ""},
+		{NewGrant{Role: "auditor", Group: "x", Limit: &Limit{Groups: []string{"a"}}}, ErrLimitRole, ""},
 		{limited(nil, nil), ErrLimitEmpty, ""},
 		{limited([]string{"a", "local:unknown"}, nil), ErrNoLocalGroup, "groups[1]"},
 		{limited([]string{"shown"}, nil), ErrIsDisplayName, "groups[0]"},
