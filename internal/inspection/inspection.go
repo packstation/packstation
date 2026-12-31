@@ -221,12 +221,13 @@ func Judge(ctx context.Context, tx pgx.Tx, submission string, r *Request) (Evalu
 func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) error {
 	fail := func(err error) error { return fmt.Errorf("evaluate submission: %w", err) }
 	var h policy.History
+	var requested *time.Time
 	e, err := Judge(ctx, tx, submission, nil)
 	if err != nil {
 		return err
 	}
-	err = tx.QueryRow(ctx, "SELECT "+policy.ReadHistory+", "+policy.Rounds("s.id", "$2", "$3")+" FROM submissions s WHERE s.id = $1", submission, e.ID, e.Settings).
-		Scan(&h.Refused, &h.Restored, &h.Released, &h.Decided, &h.Away, &h.Rounds)
+	err = tx.QueryRow(ctx, "SELECT s.requested_expires_at, "+policy.ReadHistory+", "+policy.Rounds("s.id", "$2", "$3")+" FROM submissions s WHERE s.id = $1", submission, e.ID, e.Settings).
+		Scan(&requested, &h.Refused, &h.Restored, &h.Released, &h.Decided, &h.Away, &h.Late, &h.Rounds)
 	if err != nil {
 		return fail(err)
 	}
@@ -237,7 +238,7 @@ func Evaluate(ctx context.Context, tx pgx.Tx, submission, correlationID string) 
 	}
 	switch next {
 	case policy.Release:
-		_, end, err := Authorize(ctx, tx, submission, Authorization{Evaluation: e.ID, Rule: e.Rule, ExpireAfter: e.Policy.ExpireAfter})
+		_, end, err := Authorize(ctx, tx, submission, Authorization{Evaluation: e.ID, Rule: e.Rule, ExpireAfter: e.Policy.ExpireAfter, NotAfter: requested})
 		if err != nil {
 			return fail(err)
 		}
@@ -283,6 +284,7 @@ type Authorization struct {
 	Declared    *compliance.Declaration // the answers of the releaser; nil: a rule
 	ExpiresAt   *time.Time
 	ExpireAfter time.Duration // from now on, if there is no ExpiresAt
+	NotAfter    *time.Time    // the latest end, whatever the other two say; nil: they count
 }
 
 // Authorize stores the permission and adds the job that copies the file. It goes into the transaction that moves the
@@ -296,9 +298,9 @@ func Authorize(ctx context.Context, tx pgx.Tx, submission string, a Authorizatio
 	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO authorizations (id, evaluation_id, releaser, policy_rule, own_upload, reason, form_version, answers, expires_at, created_at, not_by_group)
-		SELECT $1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''), $9, $10, coalesce($7, t + make_interval(secs => $8)), t, $11 FROM clock_timestamp() t
+		SELECT $1, $2, nullif($3, ''), nullif($4, ''), $5, nullif($6, ''), $9, $10, least(coalesce($7, t + make_interval(secs => $8)), $12), t, $11 FROM clock_timestamp() t
 		RETURNING expires_at`,
-		authorization, a.Evaluation, a.Releaser, a.Rule, a.OwnUpload, a.Reason, a.ExpiresAt, a.ExpireAfter.Seconds(), form, answers, a.NotByGroup).Scan(&end)
+		authorization, a.Evaluation, a.Releaser, a.Rule, a.OwnUpload, a.Reason, a.ExpiresAt, a.ExpireAfter.Seconds(), form, answers, a.NotByGroup, a.NotAfter).Scan(&end)
 	if err != nil {
 		return "", end, fmt.Errorf("authorize release: %w", err)
 	}

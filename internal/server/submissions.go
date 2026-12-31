@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -90,6 +91,7 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 		Filename     string       `json:"filename"`
 		Audience     *audience    `json:"requested_audience"`
 		Destinations []string     `json:"requested_destinations"`
+		ExpiresAt    *time.Time   `json:"requested_expires_at"`
 		Compliance   *declaration `json:"compliance"`
 	}
 	body, err := decode(w, r, &in)
@@ -97,7 +99,7 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 		return err
 	}
 	wrong := checkFilename(in.Filename)
-	n := submission.New{Filename: in.Filename, Destinations: []string{access.Central}}
+	n := submission.New{Filename: in.Filename, Destinations: []string{access.Central}, ExpiresAt: in.ExpiresAt}
 	var sent audience // check removes what is there twice
 	if in.Audience != nil {
 		sent = *in.Audience
@@ -108,10 +110,20 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 	n.Form, n.Answers, bad = in.Compliance.read(formVersion, "form-4")
 	wrong = append(wrong, bad...)
 	wrong = append(wrong, checkDestinations("requested_destinations", in.Destinations)...)
+	wrong = append(wrong, checkEnd("requested_expires_at", in.ExpiresAt)...)
 	if len(wrong) > 0 {
 		return invalid(wrong...)
 	}
 	return a.once(w, r, c, body, http.StatusCreated, func(tx pgx.Tx) (any, error) {
+		if in.ExpiresAt != nil {
+			p, err := policy.Readable(r.Context(), tx) // a damaged policy stops no upload, and the release checks it again
+			if err != nil {
+				return nil, err
+			}
+			if !p.Permits(time.Now(), *in.ExpiresAt) {
+				return nil, invalid(tooLong("requested_expires_at", p.MaxExpireAfter))
+			}
+		}
 		s, err := a.Submissions.Create(r.Context(), tx, c.User, n, c.source)
 		if no := (*submission.AudienceError)(nil); errors.As(err, &no) {
 			return nil, invalid(sent.unknown("requested_audience", no)...)

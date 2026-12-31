@@ -23,6 +23,8 @@ func TestNext(t *testing.T) {
 		{"automatic, from a provider that is not in use", Decision{Outcome: AllowAutomatic}, History{Away: true}, Wait, "was removed or changed"},
 		{"automatic, released before", Decision{Outcome: AllowAutomatic}, History{Released: true}, Wait, "released before"},
 		{"automatic, a person has decided", Decision{Outcome: AllowAutomatic}, History{Decided: true}, Wait, "A person has decided"},
+		{"automatic, not needed any more", Decision{Outcome: AllowAutomatic}, History{Late: true}, Wait, "asked for is over, so a person decides"},
+		{"deny, not needed any more", Decision{Outcome: Deny}, History{Late: true}, Reject, ""},
 		{"automatic, refused content", Decision{Outcome: AllowAutomatic}, History{Refused: true}, Wait, "same content was refused before"},
 		{"approval, refused content", Decision{Outcome: RequireApproval}, History{Refused: true}, Wait, ""},
 		{"deny, refused content", Decision{Outcome: Deny}, History{Refused: true}, Reject, ""},

@@ -75,7 +75,7 @@ func (a *api) createGrant(w http.ResponseWriter, r *http.Request, c caller) erro
 			}
 		}
 	}
-	wrong = append(wrong, checkEnd(in.ExpiresAt)...)
+	wrong = append(wrong, checkEnd("expires_at", in.ExpiresAt)...)
 	if len(wrong) > 0 {
 		return invalid(wrong...)
 	}
