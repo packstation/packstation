@@ -98,6 +98,12 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("POST /files/{id}/reject", u.page(u.rejectFile))
 	mux.HandleFunc("POST /files/{id}/revoke", u.page(u.revokeRelease))
 	mux.HandleFunc("POST /files/{id}/confirm", u.page(u.confirmRelease))
+	for what, page := range map[string]string{"release": "?release#release", "reject": "?reject", "revoke": "?revoke", "withdraw": "?withdraw", "confirm": "", "retry": ""} {
+		// A form that was refused stands at this address. Back leads here from the next page.
+		mux.HandleFunc("GET /files/{id}/"+what, u.page(func(v *visit) error {
+			return v.goTo("/files/" + url.PathEscape(v.r.PathValue("id")) + page)
+		}))
+	}
 	mux.HandleFunc("GET "+parcelsPath, u.page(u.showParcels))
 	mux.HandleFunc("GET /downloads", u.page(u.showDownloads))
 	mux.HandleFunc("GET /downloads/{id}", u.page(u.download))
