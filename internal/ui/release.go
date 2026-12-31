@@ -15,14 +15,18 @@ type releaseForm struct {
 	Evaluation  string // what the releaser has seen
 	Policy      string // the version of the policy then
 	After       string // the newest release then, empty if there was none
-	Uploader    bool
 	People      picker
 	ByOthers    bool   // it was asked for the releaser too, who cannot release it to themselves
 	Until, Last string // Last is the last day that can be chosen
+	First       string // today
+	Filled      string // the day that the form has filled in
+	FilledFrom  string // where this day comes from
+	FilledLate  bool   // see TooLate, for this day
+	Default     string // how long a release lasts by the policy
+	DefaultDay  string // on which it would end
 	Late        string // the first day after which the file cannot be released again
 	UntilError  string
 	Zone        string
-	Ends        string // how long the release lasts without a last day
 	NeedsReason bool
 	Reason      string
 	ReasonError string
@@ -48,12 +52,36 @@ func (f *releaseForm) Mistakes() []Mistake {
 const maxYears = 10 // that the API accepts until a release ends
 
 // TooLate reports whether the file will have left quarantine by the end of the release.
-func (f *releaseForm) TooLate() bool { return f.Until >= f.Late }
+func (f *releaseForm) TooLate() bool {
+	if f.Untouched() {
+		return f.FilledLate
+	}
+	return f.UntilError == "" && f.Until >= f.Late
+}
+
+// Longer reports whether somebody has chosen a later day than the one of the policy.
+func (f *releaseForm) Longer() bool {
+	return f.Default != "" && !f.Untouched() && f.UntilError == "" && f.Until > f.DefaultDay
+}
+
+// Untouched reports whether nobody has chosen another day than the one that was filled in. Then the release ends after the exact
+// time of the policy, which is earlier than the end of that day.
+func (f *releaseForm) Untouched() bool { return f.Until == "" || f.Until == f.Filled }
+
+// fill sets the day on which the release ends if nobody chooses another one, and says where it comes from. A day that somebody has chosen stays, together with
+// the one that was filled in then: the default can have become the same day since.
+func (f *releaseForm) fill(day, from string, late bool) {
+	f.FilledFrom, f.FilledLate = from, late
+	if f.Untouched() {
+		f.Until, f.Filled = day, day
+	}
+}
 
 func (u *ui) newReleaseForm(v *visit) *releaseForm {
 	return &releaseForm{
-		People: picker{Name: "audience", Label: "People and groups", Finds: "readers", Help: "Only people who have signed in before", Offers: v.me.can("access:manage")},
+		People: picker{Name: "audience", Label: "For", Finds: "readers", Hint: "Search for a person or group", Help: "Only people who have signed in before", Offers: true},
 		Zone:   u.Zone.String(),
+		First:  u.Now().In(u.Zone).Format(time.DateOnly),
 		Last:   u.Now().In(u.Zone).AddDate(maxYears, 0, -1).Format(time.DateOnly), // it counts as a whole
 		Late:   u.Now().Add(u.KeepFinished - 1).In(u.Zone).Format(time.DateOnly),
 	}
@@ -64,7 +92,9 @@ func (f *releaseForm) start(a *audience, m *me) {
 	if a == nil {
 		return
 	}
-	f.Uploader = a.Uploader
+	if a.Uploader && f.People.Uploader != nil {
+		f.People.Chosen = append(f.People.Chosen, *f.People.Uploader)
+	}
 	for _, g := range a.Groups {
 		f.People.Chosen = append(f.People.Chosen, entry{Group: true, ID: g.Name, Title: g.title(), Kind: "Group", Mine: m.in(g.Name)})
 	}
@@ -73,6 +103,14 @@ func (f *releaseForm) start(a *audience, m *me) {
 		e.Email = visible(p.Email)
 		f.People.Chosen = append(f.People.Chosen, e)
 	}
+	if f.People.Uploader != nil {
+		f.People.Chosen = f.People.Uploader.in(f.People.Chosen)
+	}
+}
+
+// about says which file the form releases, before anybody is chosen.
+func (f *releaseForm) about(now file, m *me) {
+	f.People.File, f.People.Uploader = now.ID, now.uploaderEntry(m)
 }
 
 // limit applies what the policy says about a release to the releaser, or to a group with them. asked is whom it is for so far.
@@ -274,7 +312,9 @@ func (u *ui) lastDay(day string) (end *time.Time, mistake string) {
 	if err != nil {
 		return nil, "Enter a day such as 2026-12-31"
 	}
-	t = t.AddDate(0, 0, 1) // the last day counts as a whole
+	if t = t.AddDate(0, 0, 1); t.Year() > 9999 { // the last day counts as a whole, and the API reads four digits
+		return nil, "Enter a day such as 2026-12-31"
+	}
 	if !t.After(u.Now()) {
 		return nil, "This day has passed"
 	}
@@ -295,13 +335,14 @@ func (u *ui) releaseFile(v *visit) error {
 		return err
 	}
 	f := u.newReleaseForm(v)
-	f.Evaluation, f.Policy, f.Uploader = in.Get("evaluation"), in.Get("policy"), in.Has("uploader")
+	f.Evaluation, f.Policy = in.Get("evaluation"), in.Get("policy")
 	f.After = in.Get("after")
-	f.Until, f.Reason = in.Get("until"), strings.TrimSpace(in.Get("reason"))
+	f.Until, f.Filled, f.Reason = in.Get("until"), in.Get("filled"), strings.TrimSpace(in.Get("reason"))
 	if f.Asked, err = v.asked(approvalForm); err != nil {
 		return err
 	}
 	f.Asked.read(in)
+	f.about(now, v.me)
 	now.limit(f, now.Audience, v.me)
 	if err := v.readPicker(&f.People); err != nil {
 		return err
@@ -316,11 +357,13 @@ func (u *ui) releaseFile(v *visit) error {
 		return u.drawFile(v, http.StatusConflict, drawing{Form: f})
 	}
 
-	if !f.Uploader && len(f.People.Chosen) == 0 && f.People.Error == "" {
+	if len(f.People.Chosen) == 0 && f.People.Error == "" {
 		f.People.Error = "Name a person or group"
 	}
 	var end *time.Time
-	end, f.UntilError = u.lastDay(f.Until)
+	if !f.Untouched() {
+		end, f.UntilError = u.lastDay(f.Until)
+	}
 	if f.NeedsReason && f.Reason == "" {
 		f.ReasonError = "Enter a reason"
 	}
@@ -328,16 +371,19 @@ func (u *ui) releaseFile(v *visit) error {
 		return u.drawFile(v, http.StatusUnprocessableEntity, drawing{Form: f})
 	}
 
-	users, groups := []string{}, []string{}
+	users, groups, uploader := []string{}, []string{}, false
 	for _, e := range f.People.Chosen {
-		if e.Group {
+		switch {
+		case e.Group:
 			groups = append(groups, e.ID)
-		} else {
+		case e.Uploader:
+			uploader = true
+		default:
 			users = append(users, e.ID)
 		}
 	}
 	request := map[string]any{
-		"evaluation_id": f.Evaluation, "audience": map[string]any{"uploader": f.Uploader, "users": users, "groups": groups},
+		"evaluation_id": f.Evaluation, "audience": map[string]any{"uploader": uploader, "users": users, "groups": groups},
 		"destination": "central", "expires_at": end, "compliance": f.Asked.request(),
 	}
 	if f.Reason != "" {
@@ -388,7 +434,7 @@ func (f *releaseForm) named(field string) (named entry, ok bool) {
 		return entry{}, false
 	}
 	for _, e := range f.People.Chosen {
-		if e.Group == (kind == "groups") {
+		if !e.Uploader && e.Group == (kind == "groups") { // the uploader has a field of their own
 			if n == 0 {
 				return e, true
 			}

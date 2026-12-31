@@ -26,8 +26,8 @@ In the API, `refused_before` is `true` if the same content was [refused in anoth
 ## Release a file
 
 1. Select the file, then **Release**. The form starts with the requested audience.
-2. Under **Who**, select the uploader, or add users and groups.
-3. Optional: set the last day. Without one, the release ends after the duration shown in the form, by default 24 hours.
+2. In **For**, add or remove users and groups. If the uploader is not in the list, they are the first suggestion.
+3. **Last day** shows when the release ends by the [policy](policy.md), by default 24 hours after it starts. If you choose another day, it ends at the end of that day.
 4. Enter a reason and answer the questions, if there are any. The [Approval Form](compliance-form.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious, Not fully scanned or Unsupported format.
 5. Select **Release File**.
 

@@ -748,6 +748,11 @@ dialog .picked { max-height: 17rem; overflow-y: auto; }
 .picked small { display: block; color: var(--color-muted); font-size: var(--text-xs); }
 .not-by-group, .options .not-by-group { display: none; }
 [data-not-by-group] .picked .not-by-group { display: block; }
+[data-ends] > span { display: block; }
+@media (scripting: enabled) { [data-ends=filled] > .by-day { display: none; } } /* without scripts, somebody can still choose a day */
+[data-ends=day] > .by-filled { display: none; }
+.picked input { display: none; }
+@media (scripting: none) { .picked input { display: block; margin: var(--space-sm); } } /* unticked, the entry is out */
 .picked button { display: grid; place-items: center; width: var(--control); height: var(--control); padding: 0; border: 0; background: none; color: var(--color-muted); cursor: pointer; }
 .picked button:focus-visible { outline-offset: -2px; }
 .options li { padding: var(--space-xs) var(--space-sm); cursor: pointer; overflow-wrap: anywhere; }

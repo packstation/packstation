@@ -23,7 +23,8 @@ type entry struct {
 	Kind   string `json:"kind,omitempty"`  // where groups and users are mixed, and of the own groups
 
 	Username string `json:"username,omitempty"`
-	Mine     bool   `json:"mine,omitempty"` // a group with the person who asks, where releasers choose
+	Mine     bool   `json:"mine,omitempty"`     // a group with the person who asks, where releasers choose
+	Uploader bool   `json:"uploader,omitempty"` // of the file that a releaser decides about
 
 	// Only where uploaders choose. They get no email addresses.
 	Raw    string `json:"raw,omitempty"` // the name, if the title shows hidden characters of it
@@ -68,7 +69,9 @@ type picker struct {
 	Chosen []entry
 	Offers bool // shows entries before something is typed
 
-	NotByGroup bool // the person who asks cannot download what they release to a group of theirs
+	File       string // the ID of the file that a releaser decides about
+	Uploader   *entry // of this file, also if the search does not find them
+	NotByGroup bool   // the person who asks cannot download what they release to a group of theirs
 	Error      string
 }
 
@@ -90,6 +93,9 @@ func (v *visit) readPicker(p *picker) error {
 			return err
 		}
 	}
+	if p.Uploader != nil {
+		p.Chosen = p.Uploader.in(p.Chosen)
+	}
 	if p.One && len(p.Chosen) > 1 {
 		p.Chosen = p.Chosen[:1]
 	}
@@ -100,7 +106,7 @@ func (v *visit) readPicker(p *picker) error {
 	if finds == "others" { // their own name must not become somebody else of that name
 		finds = "readers"
 	}
-	found, _, err := v.find(finds, p.Text)
+	found, _, err := v.findWith(p.Uploader, finds, p.Text)
 	if err != nil {
 		return err
 	}
@@ -394,6 +400,43 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 	return found, more, nil
 }
 
+// uploaderEntry is the uploader where a releaser chooses. Only the ID says that somebody is the uploader.
+func (f file) uploaderEntry(m *me) *entry {
+	e := f.Uploader.entry()
+	e.Email, e.Kind, e.Uploader = visible(f.Uploader.Email), "Uploader", true
+	if e.ID == m.ID {
+		e = entry{ID: e.ID, Title: "Me", Called: e.Title, Login: m.Username, Email: e.Email, Kind: e.Kind, Uploader: true} // as on Upload
+	}
+	return &e
+}
+
+// in returns the list with the uploader once, and with nobody else called the uploader.
+func (e entry) in(list []entry) (all []entry) {
+	for _, o := range list {
+		if o.Uploader = false; o.same(e) {
+			o = e
+		}
+		if !o.Uploader || !slices.ContainsFunc(all, e.same) {
+			all = append(all, o)
+		}
+	}
+	return all
+}
+
+// findWith is find with the uploader of a file, who comes first: always if nothing was typed, and also if the API does not find them.
+func (v *visit) findWith(uploader *entry, what, text string) (found []entry, more bool, err error) {
+	if found, more, err = v.find(what, text); err != nil || uploader == nil {
+		return found, more, err
+	}
+	low := strings.ToLower(text)
+	named := len([]rune(text)) >= 2 && slices.ContainsFunc([]string{uploader.Title, uploader.Called, uploader.Signs()}, func(s string) bool { return strings.Contains(strings.ToLower(s), low) })
+	if text != "" && !named && !slices.ContainsFunc(found, uploader.same) && !strings.EqualFold(text, uploader.Email) && text != uploader.ID {
+		return found, more, nil
+	}
+	found = append([]entry{*uploader}, slices.DeleteFunc(found, uploader.same)...)
+	return found, more || text == "" && !v.me.can("access:manage"), nil // the others come with a search
+}
+
 // showFound answers a search box with the entries that match.
 func (u *ui) showFound(v *visit) error {
 	q := v.r.URL.Query()
@@ -401,7 +444,15 @@ func (u *ui) showFound(v *visit) error {
 	if !slices.Contains([]string{"groups", "audience", "users", "actors", "all", "people", "members", "readers", "others"}, what) {
 		what = "all"
 	}
-	found, more, err := v.find(what, strings.TrimSpace(q.Get("q")))
+	var uploader *entry
+	if id := q.Get("file"); id != "" && (what == "readers" || what == "others") {
+		var f file
+		if err := v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(id), nil, &f); err != nil {
+			return err
+		}
+		uploader = f.uploaderEntry(v.me)
+	}
+	found, more, err := v.findWith(uploader, what, strings.TrimSpace(q.Get("q")))
 	if err != nil {
 		return err
 	}

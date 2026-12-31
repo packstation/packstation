@@ -85,7 +85,7 @@ func TestSourceInLabelsAndLists(t *testing.T) {
 	answers := releaseAnswers()
 	answers[oneFile] = strings.Replace(answers[oneFile], `"name":"Ada","source":"https://sso"`, `"name":"Jane","source":"https://b"`, 1)
 	h, _, _ := newUIFor(t, map[string]string{"https://sso": "Berlin", "https://b": "Partner"}, answers)
-	has(t, "uploader", ask(h, "GET", "/files/sub_1?release").Body.String(), `data-title="Jane (Partner)"`, `<span>Jane <span class="tag">Partner</span></span><span class="help">Uploader`)
+	has(t, "uploader", ask(h, "GET", "/files/sub_1?release").Body.String(), `data-full="Jane (Partner)" data-uploader>`, `<div>Jane <span class="tag">Partner</span><small>Uploader</small>`)
 
 	answers["GET /api/v1/me"], answers[counts] = aRevoker, `200 {"counts":{},"paused_releases":1}`
 	answers[listPaused] = grants(rel("paused", `,"released_by":`+jane))

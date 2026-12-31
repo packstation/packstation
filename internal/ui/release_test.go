@@ -46,9 +46,11 @@ func releaseAnswers() map[string]string {
 	}
 }
 
+const theUploader = `{"id":"usr_1","title":"Ada","uploader":true}`
+
 // aRelease is the form as the browser sends it. change replaces fields; an empty value takes one away.
 func aRelease(change map[string]string) url.Values {
-	in := url.Values{"evaluation": {"evl_1"}, "policy": {"policy-17"}, "uploader": {"yes"}, "until": {""}, "audience": {""}, "form_version": {"approval-2"}}
+	in := url.Values{"evaluation": {"evl_1"}, "policy": {"policy-17"}, "audience_chosen": {theUploader}, "until": {""}, "audience": {""}, "form_version": {"approval-2"}}
 	for k, v := range change {
 		if in.Set(k, v); v == "" {
 			in.Del(k)
@@ -114,8 +116,8 @@ func TestReleaseForm(t *testing.T) {
 				hasNot(t, "page", w.Body.String(), "/release", `name="evaluation"`)
 				return
 			}
-			has(t, "form", text(w), c.form, "Research", "Last day, optional", "Until the end of the day, Europe/Berlin. If empty, 90 minutes after the release")
-			has(t, "form", w.Body.String(), `name="evaluation" value="evl_1"`, `name="policy" value="policy-17"`, `name="audience_chosen"`, `data-title="Ada" checked`, `max="2036-12-27"`)
+			has(t, "form", text(w), c.form, "Research", "Last day", "90 minutes after the release, from the policy Another day: Until the end of the day, Europe/Berlin")
+			has(t, "form", w.Body.String(), `name="evaluation" value="evl_1"`, `name="policy" value="policy-17"`, `name="audience_chosen"`, ` data-uploader>`, `"checkbox" name="audience_chosen"`, `max="2036-12-27"`)
 			has(t, "form", w.Body.String(), `<textarea class="input" id="reason"`)
 			button, risky := `<button class="btn btn-primary" type="submit">Release File</button>`, !strings.HasPrefix(c.form, "Release ")
 			if risky || strings.Contains(c.form, "your own file") || strings.Contains(c.form, "misleading name") {
@@ -158,7 +160,7 @@ func sent(t *testing.T, f *fake, to string) map[string]any {
 func TestReleaseFile(t *testing.T) {
 	h, f, _ := newUI(t, releaseAnswers())
 	in := aRelease(map[string]string{"until": "2026-12-31"})
-	in["audience_chosen"] = []string{pickedGroup("research"), `{"id":"usr_3","title":"Bo"}`, pickedGroup("ops")}
+	in["audience_chosen"] = []string{theUploader, pickedGroup("research"), `{"id":"usr_3","title":"Bo"}`, pickedGroup("ops")}
 	w := send(h, "/files/sub_1/release", in)
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/files/sub_1" {
 		t.Fatalf("%d to %q: %s", w.Code, w.Header().Get("Location"), text(w))
@@ -177,7 +179,7 @@ func TestReleaseFile(t *testing.T) {
 		change map[string]string
 		want   []string
 	}{
-		"for no one":     {"", map[string]string{"uploader": ""}, []string{"Not released Name a person or group"}},
+		"for no one":     {"", map[string]string{"audience_chosen": ""}, []string{"Not released Name a person or group"}},
 		"day has passed": {"", map[string]string{"until": "2026-12-20"}, []string{"Not released This day has passed", "Ada"}},
 		"no day":         {"", map[string]string{"until": "soon"}, []string{"Enter a day such as 2026-12-31"}},
 		"no reason":      {judged("evl_1", "suspicious", "policy-17", ""), map[string]string{"reason": " "}, []string{"Not released Enter a reason"}},
@@ -297,7 +299,7 @@ func TestReleaseRefused(t *testing.T) {
 			answers[releaseIt] = c.answer
 			h, _, _ := newUI(t, answers)
 			in := aRelease(nil)
-			in["audience_chosen"] = []string{pickedGroup("research"), `{"id":"usr_3","title":"Bo"}`, pickedGroup("ops"), `{"id":"usr_9","title":"Rob"}`}
+			in["audience_chosen"] = []string{theUploader, pickedGroup("research"), `{"id":"usr_3","title":"Bo"}`, pickedGroup("ops"), `{"id":"usr_9","title":"Rob"}`}
 			w := send(h, "/files/sub_1/release", in)
 			if w.Code != c.status {
 				t.Errorf("status %d", w.Code)

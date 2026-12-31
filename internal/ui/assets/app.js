@@ -324,7 +324,7 @@ const plain = (part) => { part.querySelectorAll('mark').forEach((m) => m.replace
 
 // What a search box shows while somebody types. The server draws the options, see /access/find.
 // finds: what to search. offers: shows options before something is typed. free: other text is fine too, so nothing is marked and Enter sends it.
-function suggest(box, { label, finds, offers, free, chosen = () => [], choose }) {
+function suggest(box, { label, finds, file, offers, free, chosen = () => [], choose }) {
   const typing = document.activeElement === box, find = document.createElement('div'), found = document.createElement('div');
   const list = document.createElement('ul'), note = document.createElement('p'), said = document.createElement('span');
   find.className = 'find'; found.className = 'found'; list.className = 'options'; note.className = 'note-line'; said.className = 'vh';
@@ -374,7 +374,7 @@ function suggest(box, { label, finds, offers, free, chosen = () => [], choose })
     if (q && short && finds !== 'groups') { wait(false); list.replaceChildren(); return show(false, said.textContent = 'Type 2 characters'); }
     wait(true);
     try {
-      const answer = await fetch(`/access/find?${new URLSearchParams({ in: finds, q })}`, { cache: 'no-store' });
+      const answer = await fetch(`/access/find?${new URLSearchParams({ in: finds, ...(file && { file }), q })}`, { cache: 'no-store' });
       const html = await answer.text();
       if (mine !== asked) return; // somebody has typed on
       if (!answer.ok || answer.redirected) throw new Error(String(answer.status)); // redirected: to the sign-in page
@@ -440,6 +440,7 @@ function startPicker(picker) {
   const tidy = () => { box.hidden = one && picked.children.length > 0; picker.dispatchEvent(new Event('picked', { bubbles: true })); };
   const mended = () => { box.removeAttribute('aria-invalid'); picker.querySelector('.error')?.remove(); };
   const addRemove = (li) => {
+    li.querySelector('input').type = 'hidden'; // without scripts, it is a check box to take the entry out
     const b = document.createElement('button');
     b.type = 'button'; b.setAttribute('aria-label', `Remove ${full(li)}`);
     b.innerHTML = '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
@@ -447,12 +448,12 @@ function startPicker(picker) {
     li.append(b);
   };
   const say = suggest(box, {
-    label: picker.querySelector('label').textContent, finds: picker.dataset.in, offers: 'offers' in picker.dataset,
+    label: picker.querySelector('label').textContent, finds: picker.dataset.in, file: picker.dataset.file, offers: 'offers' in picker.dataset,
     chosen: () => [...picked.querySelectorAll('input')].map((i) => i.value),
     choose: (option) => {
       box.value = '';
       const li = document.createElement('li'), value = document.createElement('input');
-      for (const k of ['title', 'full', 'service']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
+      for (const k of ['title', 'full', 'service', 'uploader']) if (k in option.dataset) li.dataset[k] = option.dataset[k];
       value.type = 'hidden'; value.name = `${box.name}_chosen`; value.value = option.dataset.value;
       li.append(option.firstElementChild, value); addRemove(li); picked.append(li);
       mended(); tidy();
@@ -640,21 +641,24 @@ function startPage(part = document) {
   // One line that says what the button will do.
   const release = part.querySelector('form.release');
   if (release) {
-    const sum = release.querySelector('.sum'), until = release.elements.until, late = document.getElementById('until-late');
+    const sum = release.querySelector('.sum'), until = release.elements.until, late = document.querySelector('#until-late .again'), longer = document.querySelector('#until-late .longer'), when = document.getElementById('until-when');
     const say = () => {
-      const names = [...release.querySelectorAll('[name=uploader]:checked, .picked > li')].map(full), typed = release.querySelector('.picker .input').value.trim();
+      const names = [...release.querySelectorAll('.picked > li')].map(full), typed = release.querySelector('.picker .input').value.trim();
       // The server also takes a full name that was not chosen from the list. It comes first, so that it is never one of "2 more".
       if (typed && !names.some((name) => name.toLowerCase() === typed.toLowerCase())) names.unshift(`"${typed}"`);
       const some = names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names;
-      const day = until.value && new Date(`${until.value}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-      sum.textContent = !names.length ? 'No audience yet' : [some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0], ...(day ? [`until ${day}`] : [])].join(', ');
-      late.hidden = until.value < until.dataset.late;
+      const filled = !until.value || until.value === until.dataset.filled; // the server decides it in the same way
+      const day = !filled && new Date(`${until.value}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      sum.textContent = !names.length ? 'No audience yet' : [some.length > 1 ? `${some.slice(0, -1).join(', ')} and ${some.at(-1)}` : some[0], ...(day ? [`until ${day}`] : until.dataset.lasts ? [`for ${until.dataset.lasts}`] : [])].join(', ');
+      late.hidden = filled ? !('filledLate' in until.dataset) : until.value < until.dataset.late;
+      if (longer) longer.hidden = filled || until.value <= until.dataset.default;
+      if (when.querySelector('.by-filled')) when.dataset.ends = filled ? 'filled' : 'day';
     };
     for (const type of ['input', 'change', 'picked']) release.addEventListener(type, say);
     // The answer of the policy is over when nobody that it blocks is chosen anymore.
     const changed = () => {
       const no = release.querySelector('[data-blocks]'), now = [...release.querySelectorAll('.picked > li')].map(full);
-      if (release.elements.uploader.checked) now.push('the uploader');
+      if (release.querySelector('.picked > [data-uploader]')) now.push('the uploader');
       if (no && !no.dataset.blocks.split('\n').some((name) => now.includes(name))) no.remove();
     };
     for (const type of ['change', 'picked']) release.addEventListener(type, changed);

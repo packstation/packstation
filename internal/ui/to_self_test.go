@@ -108,9 +108,9 @@ func TestCountsAsTheReleaser(t *testing.T) {
 		"a service account":       {[]string{`{"id":"usr_4","title":"build","source":"service"}`}, refused("users[0]"), "You are responsible for build (Service account), " + include},
 		"called like the text":    {[]string{`{"id":"usr_4","title":"the uploader"}`}, refused("users[0]"), "the uploader counts as you, " + include},
 		"themselves and another":  {[]string{`{"id":"usr_9","title":"Rob"}`, `{"id":"usr_4","title":"van Berg"}`}, refused("users[0]", "users[1]"), "Rob and van Berg count as you, " + include},
-		"the uploader":            {nil, refused("uploader"), "The uploader counts as you, " + include},
-		"the uploader and others": {[]string{`{"id":"usr_4","title":"van Berg"}`}, refused("users[0]", "uploader"), "van Berg and the uploader count as you, " + include},
-		"nobody named":            {nil, refused(), "You cannot release a file to yourself"},
+		"the uploader":            {[]string{theUploader}, refused("uploader"), "The uploader counts as you, " + include},
+		"the uploader and others": {[]string{theUploader, `{"id":"usr_4","title":"van Berg"}`}, refused("users[0]", "uploader"), "van Berg and the uploader count as you, " + include},
+		"nobody named":            {[]string{theUploader}, refused(), "You cannot release a file to yourself"},
 	} {
 		answers := allowing("false", "false")
 		answers[releaseIt] = c.answer

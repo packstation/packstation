@@ -461,6 +461,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 			if f.AgainUntil != nil && page.Released != nil { // the page has just shown this one
 				start = page.Released.Audience
 			}
+			d.Form.about(f, v.me)
 			d.Form.start(start, v.me)
 			f.limit(d.Form, start, v.me)
 		} else {
@@ -474,7 +475,11 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 		}
 		d.Form.NeedsReason = d.Form.NeedsReason || d.Form.Asked.Reason
 		if after := f.Evaluation.EndsAfter; after > 0 {
-			d.Form.Ends = period(time.Duration(after) * time.Second)
+			lasts := time.Duration(after) * time.Second
+			d.Form.Default, d.Form.DefaultDay = period(lasts), u.Now().Add(lasts).In(u.Zone).Format(time.DateOnly)
+			d.Form.fill(d.Form.DefaultDay, d.Form.Default+" after the release, from the policy", lasts >= u.KeepFinished)
+		} else {
+			d.Form.fill("", "", false) // a day that is not sent must not stand there
 		}
 	}
 	if a := f.Authorization; a != nil {
