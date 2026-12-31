@@ -72,9 +72,10 @@ Send the whole file again to the same submission. By default, it has to be compl
 | `409 form_outdated` | The Parcel Form has changed since the version in `form_version` |
 | `409 upload_in_progress` | Another upload to this submission is running |
 | `409 state_conflict` | The submission already has a file, was cancelled or is older than the time limit, one hour by default |
+| `409 limit_reached` | You have too many open submissions or too many bytes in quarantine. The field `limit` shows the limit that you reached. Wait until a submission is finished, or [withdraw a file](files.md#withdraw-a-file). |
 | `413 too_large` | The file is larger than `uploads.maxBytes` |
 | `422 digest_mismatch` | The file differs from `X-Checksum-Sha256` |
-| `429 limit_reached` | You have too many open submissions, too many bytes in quarantine or too many running uploads. The field `limit` shows the limit that you reached. |
+| `429 limit_reached` | You have too many running uploads. Try again when one has ended. |
 | `503 unavailable` | Too many uploads are running, or a service that Packstation depends on is down. Wait for the time in `Retry-After`, then try again. |
 | `503 storage_full` | The quarantine has no space for new files. Retry later. |
 

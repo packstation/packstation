@@ -1744,7 +1744,10 @@ paths:
       tags: [Submissions]
       operationId: createSubmission
       summary: Create a submission
-      description: Registers a file. Upload its bytes next, to `upload.path` in the response and before `upload.expires_at`.
+      description: |
+        Registers a file. Upload its bytes next, to `upload.path` in the response and before `upload.expires_at`.
+
+        If you already have the maximum number of open submissions, you get `limit_reached` until one is finished or cancelled.
       x-permission: submissions:create
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1768,7 +1771,6 @@ paths:
         "403": {$ref: "#/components/responses/Forbidden"}
         "409": {$ref: "#/components/responses/Conflict"}
         "422": {$ref: "#/components/responses/Invalid"}
-        "429": {$ref: "#/components/responses/LimitReached"}
         default: {$ref: "#/components/responses/Failed"}
     get:
       tags: [Submissions]
@@ -1955,6 +1957,8 @@ paths:
 
         The body is the file itself. Forms, a `Content-Encoding` and a `Content-Range` get `400`. With curl, use `-T file`.
         An upload without data for one minute ends with `400`. It must be complete before `upload.expires_at` of the submission, by default one hour after it was created.
+
+        If the file doesn't fit into your limit for files in quarantine, you get `409` with `limit_reached`, and `limit.name` is `quarantine_bytes`.
       x-permission: submissions:create
       parameters:
         - name: X-Checksum-Sha256
@@ -1986,7 +1990,13 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
         "422": {$ref: "#/components/responses/Invalid"}
-        "429": {$ref: "#/components/responses/LimitReached"}
+        "429":
+          description: "`limit_reached`: you already run the maximum number of uploads. `limit.name` is `running_uploads`."
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/submissions/{id}/inspections:
@@ -3038,6 +3048,7 @@ components:
           schema: {$ref: "#/components/schemas/Error"}
           examples:
             outdated: {$ref: "#/components/examples/ErrorEvaluationOutdated"}
+            limitReached: {$ref: "#/components/examples/ErrorLimitReached"}
     Invalid:
       description: "`invalid`: `fields` names each problem. `digest_mismatch`: the bytes differ from the expected SHA-256. `policy_denied`: `rule` is the policy rule, and `fields` names each denied part as you sent it: `audience.groups[0]`, `audience.users[0]` or `audience.uploader`. It names only `audience` if the policy denies the combination and none of its parts."
       headers:
@@ -3049,15 +3060,6 @@ components:
             reasonMissing: {$ref: "#/components/examples/ErrorReasonMissing"}
             answerMissing: {$ref: "#/components/examples/ErrorAnswerMissing"}
             policyDenied: {$ref: "#/components/examples/ErrorPolicyDenied"}
-    LimitReached:
-      description: "`limit_reached`: you have too many open submissions, too many bytes in quarantine or too many running uploads"
-      headers:
-        X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
-      content:
-        application/json:
-          schema: {$ref: "#/components/schemas/Error"}
-          examples:
-            limitReached: {$ref: "#/components/examples/ErrorLimitReached"}
     Failed:
       description: "`unavailable` (503): something Packstation needs is down, try again later. `directory_unavailable` (503): you are signed in, but the LDAP directory has not answered for an hour, so Packstation can't check your account. `restore_mode` (503): only admins can work, and this is paused for them too. `storage_full` (503): no space for new uploads. `internal` (500): a fault in Packstation. `limit_reached` (429): too many of your requests are running at the same time."
       headers:

@@ -132,7 +132,7 @@ func (u *ui) createFile(v *visit) error {
 	}
 	if no := (*refusal)(nil); errors.As(err, &no) && no.Code == "limit_reached" {
 		f.Taken = &taken{no.Limit.Used, no.Limit.Max}
-		return again(http.StatusTooManyRequests)
+		return again(http.StatusConflict)
 	}
 	if isRefusal(err, "form_outdated") { // in this moment
 		if f.Asked, err = v.asked(parcelForm); err != nil {
