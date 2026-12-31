@@ -33,7 +33,7 @@ The database, the uploaded files and the keys are in volumes, not in these direc
 3. **Set the new image** in `site/.env`:
 
     ```text
-    PACKSTATION_IMAGE=packstation:1.1.0
+    PACKSTATION_IMAGE=ghcr.io/packstation/packstation:0.2.0
     ```
 
     The version of scanner-clamav is set in `deploy`. If you have set `SCANNER_CLAMAV_IMAGE`, copy the new version into your registry and change it too.

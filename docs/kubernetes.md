@@ -15,9 +15,6 @@ Install Packstation with the [Helm charts](https://github.com/packstation/charts
 
 Install Packstation with the [Helm charts](https://github.com/packstation/charts). You need a cluster and a PostgreSQL database. See [Kubernetes](kubernetes.md) for the requirements. Run the commands in a copy of the repository with the charts.
 
-> [!NOTE]
-> There is no published image yet. Until then, [build it yourself](https://github.com/packstation/charts#build-the-image).
-
 1. **Create the namespace and the Secrets** for the database and the certificate. First create the files `url` and `migration-url` with the [two URLs of the database](https://github.com/packstation/charts#database). Run `umask 077` before, so that only you can read them, and delete them afterwards.
 
     ```bash

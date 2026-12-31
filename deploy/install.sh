@@ -11,7 +11,7 @@ usage: deploy/install.sh --host NAME --certificate FILE --key FILE --image IMAGE
   --host         host name of Packstation, for example packstation.example.org
   --certificate  certificate of this host name, followed by the intermediate certificates
   --key          private key of the certificate
-  --image        image of Packstation, for example packstation:1.0.0
+  --image        image of Packstation, for example ghcr.io/packstation/packstation:0.1.0
   --kube-play    for podman kube play instead of Compose
   --no-worker    without a worker on this host
 TEXT

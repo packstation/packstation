@@ -8,7 +8,7 @@ You need:
 - With Podman, a normal user without root. Compose connects to the Podman socket of this user. To turn it on, run `systemctl --user enable --now podman.socket`.
 - 13 GB of memory, and 20 GB of disk space plus the space for the files.
 - A host name for Packstation, and a certificate for it.
-- The images of Packstation and [scanner-clamav](https://github.com/packstation/scanner-clamav). For Packstation, run `make image`: there is no published image yet. Compose loads the one of scanner-clamav from `ghcr.io`.
+- Access to `docker.io` and `ghcr.io` for the images. Without it, see [Closed networks](closed-networks.md#images).
 
 To run the worker on another host, leave it out here as described in [Add a worker](#add-a-worker), and follow [Worker on another host](#worker-on-another-host). This host then needs 4 GB of memory.
 
@@ -21,7 +21,7 @@ To run the worker on another host, leave it out here as described in [Add a work
     sudo sysctl --system
     ```
 
-2. **Copy the directory [deploy](../deploy)** to the host, for example as `/opt/packstation/deploy`, and go to `/opt/packstation`. Step 3 creates `site` next to it, see [the two directories](update.md).
+2. **Copy the directory [deploy](https://github.com/packstation/packstation/tree/v0.1.0/deploy)** of the release to the host, for example as `/opt/packstation/deploy`, and go to `/opt/packstation`. Step 3 creates `site` next to it, see [the two directories](update.md).
 
 3. **Set it up.** The script creates the directory `site` with your settings, the database, the user `admin` and a worker. It ends with the setup code of `admin`. The certificate file contains the certificate, followed by the intermediate certificates:
 
@@ -30,7 +30,7 @@ To run the worker on another host, leave it out here as described in [Add a work
       --host packstation.example.org \
       --certificate /path/to/fullchain.pem \
       --key /path/to/privkey.pem \
-      --image packstation:1.0.0
+      --image ghcr.io/packstation/packstation:0.1.0
     ```
 
     If a step fails, the script removes `site` again. Correct the cause, and run the same command again. It never changes an existing `site`. See also [The database already has an admin](#the-database-already-has-an-admin).
@@ -177,25 +177,24 @@ Then add `../deploy/compose/compose.worker.yaml` to `COMPOSE_FILE` in `.env`, as
     cd site
     ```
 
-3. Make the image of Packstation available on that host: use a registry, or copy it with `docker save` and `docker load`. The other images come from `docker.io` and `ghcr.io`. If the host can't reach them, see [Closed networks](closed-networks.md#images).
-4. Change `.env`. The URL uses a host name or IP address of Central Packstation. The certificate doesn't need to include it:
+3. Change `.env`. The URL uses a host name or IP address of Central Packstation. The certificate doesn't need to include it:
 
     ```bash
     COMPOSE_FILE=../deploy/compose/compose.worker.yaml:compose.yaml
-    PACKSTATION_IMAGE=packstation:1.0.0
+    PACKSTATION_IMAGE=ghcr.io/packstation/packstation:0.1.0
     PACKSTATION_CENTRAL_URL=https://packstation.internal:9443
     ```
 
     The container `gate` connects to this address. The worker reaches Central Packstation only through it.
 
-5. [Register the worker](workers.md#register-a-worker), and save its join token:
+4. [Register the worker](workers.md#register-a-worker), and save its join token:
 
     ```bash
     install -T -m 644 /dev/stdin secrets/worker/join-token
     ```
 
     Paste the token, press Enter and then Ctrl+D.
-6. Start the worker and check its log:
+5. Start the worker and check its log:
 
     ```bash
     docker compose up -d

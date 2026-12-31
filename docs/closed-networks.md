@@ -21,7 +21,7 @@ The files in `deploy` pin each image by its digest. List the images in `site`:
 grep -ohE '(docker|ghcr)\.io/[^ }]+@sha256:[0-9a-f]+' ../deploy/compose/*.yaml | sort -u
 ```
 
-The image of Packstation is not in this list, because you set it in `site/.env`. See [step 3 of the installation](compose.md#start-packstation).
+The image of Packstation is not in this list, because you set it as `PACKSTATION_IMAGE` in `site/.env`. Copy it too, for example `ghcr.io/packstation/packstation:0.1.0`.
 
 If your registry is not a mirror of Docker Hub, copy the images into it. Use the digest without the tag for the source, and `--all`. Without `--all`, the copy has another digest:
 
@@ -45,7 +45,7 @@ location = "registry.example.org/ghcr/packstation"
 
 This works for Compose and `podman kube play`, and stays the same after an update. If the registry needs a login, run [`podman login`](https://docs.podman.io/en/latest/markdown/podman-login.1.html). If it has a certificate from a private CA, save the CA in [`certs.d`](https://docs.podman.io/en/latest/markdown/podman-login.1.html#cert-dir-path).
 
-**With Docker,** set [`registry-mirrors`](https://docs.docker.com/docker-hub/image-library/mirror/) if your registry is a mirror of Docker Hub. Otherwise change the images in `site/compose.yaml`. For [scanner-clamav](https://github.com/packstation/scanner-clamav), set `SCANNER_CLAMAV_IMAGE` in `site/.env` in both cases, because it is not on Docker Hub. If the registry needs a login, run [`docker login`](https://docs.docker.com/reference/cli/docker/login/). For a private CA, see [the documentation of Docker](https://docs.docker.com/engine/security/certificates/).
+**With Docker,** set [`registry-mirrors`](https://docs.docker.com/docker-hub/image-library/mirror/) if your registry is a mirror of Docker Hub. Otherwise change the images in `site/compose.yaml`. Packstation and [scanner-clamav](https://github.com/packstation/scanner-clamav) are not on Docker Hub, so set their images in `site/.env` in both cases. If the registry needs a login, run [`docker login`](https://docs.docker.com/reference/cli/docker/login/). For a private CA, see [the documentation of Docker](https://docs.docker.com/engine/security/certificates/).
 
 ```yaml
 services:
@@ -60,6 +60,7 @@ services:
 ```
 
 ```bash
+PACKSTATION_IMAGE=registry.example.org/ghcr/packstation/packstation@sha256:...
 SCANNER_CLAMAV_IMAGE=registry.example.org/ghcr/packstation/scanner-clamav@sha256:...
 ```
 
