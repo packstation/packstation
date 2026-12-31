@@ -1,5 +1,6 @@
 // Works out the next version from the commits since the last release tag; tags and publishes nothing.
 // Writes version=<x.y.z> to $GITHUB_OUTPUT; writes nothing when no release is due.
+// With TAG_PREFIX (default: v) and FOLDER, it is about the tags with this prefix and the commits that changed this folder.
 // Before 1.0.0, a breaking change leads to the next minor version. STABLE=true leads from there to 1.0.0.
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
@@ -7,10 +8,11 @@ import { analyzeCommits } from "@semantic-release/commit-analyzer";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 
-const last = git("tag", "--list", "v*", "--merged", "HEAD", "--sort=-v:refname")
+const { TAG_PREFIX: prefix = "v", FOLDER: folder } = process.env;
+const last = git("tag", "--list", `${prefix}*`, "--merged", "HEAD", "--sort=-v:refname")
   .split("\n")
-  .find((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
-const commits = git("log", "--format=%H%x1f%B%x1e", last ? `${last}..HEAD` : "HEAD")
+  .find((tag) => /^\d+\.\d+\.\d+$/.test(tag.slice(prefix.length)));
+const commits = git("log", "--format=%H%x1f%B%x1e", last ? `${last}..HEAD` : "HEAD", ...(folder ? ["--full-history", "--", folder] : []))
   .split("\x1e")
   .map((entry) => entry.trim())
   .filter(Boolean)
@@ -25,7 +27,7 @@ const type = await analyzeCommits({ parserOpts }, { commits, logger: console, cw
 
 const next = () => {
   if (!last) return "0.1.0";
-  const [major, minor, patch] = last.slice(1).split(".").map(Number);
+  const [major, minor, patch] = last.slice(prefix.length).split(".").map(Number);
   if (major === 0 && process.env.STABLE === "true") return "1.0.0";
   if (!type) return "";
   if (type === "patch") return `${major}.${minor}.${patch + 1}`;
