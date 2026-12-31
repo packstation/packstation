@@ -8,6 +8,11 @@ IMAGE   ?= packstation:$(VERSION)
 ENGINE  ?= podman
 GOLANGCILINT_VERSION ?= v2.16.0
 
+# To use scanner-clamav from a directory in "image" and all tests, set SCANNER_CLAMAV_DIR.
+ifneq ($(SCANNER_CLAMAV_DIR),)
+export SCANNER_CLAMAV_IMAGE := localhost/scanner-clamav:local
+endif
+
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
@@ -25,9 +30,9 @@ build:
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(DIST)/packstation ./cmd/packstation
 	@echo "built $(DIST)/packstation ($(VERSION))"
 
-## image: build the container image, and the one of scanner-clamav if it is missing
+## image: build the container image (SCANNER_CLAMAV_DIR=../scanner-clamav also builds the one of scanner-clamav, and the tests use it)
 image:
-	@ENGINE="$(ENGINE)" scripts/scanner-clamav.sh
+	$(if $(SCANNER_CLAMAV_DIR),$(ENGINE) build --build-arg VERSION=local -t $(SCANNER_CLAMAV_IMAGE) -f $(SCANNER_CLAMAV_DIR)/Containerfile $(SCANNER_CLAMAV_DIR))
 	$(ENGINE) build --build-arg VERSION=$(VERSION) -t $(IMAGE) -f Containerfile .
 
 ## dev: run Packstation with a new database and test users (needs podman; PORT=8080, LDAP=activeDirectory or other for an LDAP directory)
@@ -67,9 +72,9 @@ test-dex:
 test-ldap:
 	@GO="$(GO)" scripts/test-ldap.sh $(RACE)
 
-## test-scanner-clamav: check that scanner-clamav was tested with the ClamAV image in deploy (needs the internet)
+## test-scanner-clamav: check that the image of scanner-clamav is public, and was tested with the ClamAV image in deploy (needs the internet)
 test-scanner-clamav:
-	@scripts/scanner-clamav.sh check
+	@scripts/scanner-clamav.sh
 
 ## test-pages: check every page of the web interface in Chrome with axe-core (needs podman, Node.js and Chrome)
 test-pages: build

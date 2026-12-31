@@ -36,7 +36,7 @@ The database, the uploaded files and the keys are in volumes, not in these direc
     PACKSTATION_IMAGE=packstation:1.1.0
     ```
 
-    The version of scanner-clamav is set in `deploy`. On a host with a worker, make its new image available too: `make image` builds both.
+    The version of scanner-clamav is set in `deploy`. If you have set `SCANNER_CLAMAV_IMAGE`, copy the new version into your registry and change it too.
 
 4. **Only if you have your own `site/nginx.conf` or files in `site/kube`:** compare them with the new files in `deploy`.
 5. **Start all containers again,** so that they use the new files. Packstation is not available for a moment, because the database is restarted too. `migrate` updates the tables before `central` starts.

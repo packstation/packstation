@@ -200,7 +200,7 @@ answers
 echo "ok    an update waits for a running upload"
 # With Docker, only the label tells Compose that the program in the volume is another one. With Podman, it replaces them anyway.
 before=$(container clamav)
-"$ENGINE" tag "$("$root/scripts/image.sh" scanner-clamav)" "localhost/scanner-clamav:$name"
+"$ENGINE" tag "$("$ENGINE" inspect "$(container scanner-clamav)" --format '{{.Image}}')" "localhost/scanner-clamav:$name"
 setting SCANNER_CLAMAV_IMAGE "localhost/scanner-clamav:$name"
 c up -d clamav
 [ "$(container clamav)" != "$before" ] || fail "ClamAV goes on with the old version of scanner-clamav"

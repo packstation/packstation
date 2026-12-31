@@ -245,6 +245,7 @@ no_downloads "$only_new" >/dev/null
 read -r _ join <<<"$(register scanner-2)"
 echo "$join" >secrets/worker/join-token
 printf '%s\n' "PACKSTATION_IMAGE=\"$IMAGE\"" "PACKSTATION_CENTRAL_URL='https://$host:$worker_port'" "PACKSTATION_NAME=$name-2" >.env
+own_scanner_clamav
 env -u PACKSTATION_IMAGE -u PACKSTATION_NAME ../deploy/kube/play.sh worker
 wait_for 120 "the scanner of the second worker works" works "$name-2-worker-packstation"
 scan clean

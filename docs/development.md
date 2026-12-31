@@ -15,7 +15,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-s3` | Runs the storage tests against an S3 server in a container | yes |
 | `make test-dex` | Tests the sign-in with a real identity provider in a container | yes |
 | `make test-ldap` | Reads users and groups from Samba (as Active Directory) and OpenLDAP in containers, and signs in with them | yes |
-| `make test-scanner-clamav` | Checks that [scanner-clamav](https://github.com/packstation/scanner-clamav) was tested with the ClamAV image in `deploy`. Needs the internet. | |
+| `make test-scanner-clamav` | Checks that the image of [scanner-clamav](https://github.com/packstation/scanner-clamav) in `deploy` is public, and was tested with the ClamAV image there. Needs the internet. | |
 | `make e2e` | Tests the container image together with a worker, ClamAV, PostgreSQL, an S3 server and an identity provider. After a failure, the logs are in `dist/e2e`. | yes |
 | `make test-compose` | Starts the files in `deploy/compose`, scans files and checks the network access of the containers. To use Docker, add `ENGINE=docker`. | yes |
 | `make test-compose-alone` | The same with two separately deployed workers, as on other hosts | yes |
@@ -26,7 +26,7 @@ Requires `make` and the Go version in [go.mod](../go.mod). Some targets also nee
 | `make test-pages` | Checks every page of the web interface in Chrome with [axe-core](https://github.com/dequelabs/axe-core). Also needs Node.js and Chrome. | yes |
 | `make test-release` | Tests the scripts of a release without publishing anything. Also needs Node.js. | |
 | `make lint` | Runs golangci-lint | |
-| `make image` | Builds the container image, and the one of scanner-clamav if it is missing. To build that one from a directory, set `SCANNER_CLAMAV_DIR`. | yes |
+| `make image` | Builds the container image. With `SCANNER_CLAMAV_DIR=../scanner-clamav`, it also builds scanner-clamav from that directory. The tests with containers then use it, for example `make test-compose SCANNER_CLAMAV_DIR=../scanner-clamav`. | yes |
 | `make docs` | Builds the documentation site from `docs`, and fails on a broken link. Needs Node.js 22.12 or newer. | |
 | `make docs-serve` | Shows the documentation site and reloads it after every change | |
 

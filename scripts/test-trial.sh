@@ -46,7 +46,7 @@ id=$("$ENGINE" create "$COMPOSE_IMAGE" /none)
 # As in the guide. For the test: only the new signatures, which take a third of the memory, and no downloads
 cp -r deploy "$dir/deploy"
 cp -r "$dir/deploy/trial" "$dir/site"
-(cd "$dir/site" && no_downloads "$only_new" >>compose.yaml)
+(cd "$dir/site" && own_scanner_clamav && no_downloads "$only_new" >>compose.yaml)
 
 setup_code() { c logs --no-log-prefix init | sed -n 's/^setup code: //p' | tail -1; }
 wait_for() { # seconds, what, command
