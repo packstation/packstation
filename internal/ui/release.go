@@ -151,9 +151,12 @@ func (u *ui) ends(form *releaseForm, f file) {
 	form.Last = max(last, form.Filled) // the day that is filled in is always possible, because its exact time is sent
 }
 
+// newUsers says why somebody can be missing in a search.
+const newUsers = "New users can be missing until their first sign-in"
+
 func (u *ui) newReleaseForm(v *visit) *releaseForm {
 	return &releaseForm{
-		People: picker{Name: "audience", Label: "For", Finds: "readers", Hint: "Search for a person or group", Help: "Only people who have signed in before", Offers: true},
+		People: picker{Name: "audience", Label: "For", Finds: "readers", Hint: "Search for a person or group", Help: newUsers, Offers: true},
 		Zone:   u.Zone.String(),
 		First:  u.Now().In(u.Zone).Format(time.DateOnly),
 		Last:   u.Now().In(u.Zone).AddDate(maxYears, 0, -1).Format(time.DateOnly), // it counts as a whole
@@ -193,7 +196,7 @@ func (f file) limit(form *releaseForm, asked *audience, m *me) {
 	if f.ToSelf == nil || *f.ToSelf {
 		return
 	}
-	form.People.Finds, form.People.Help = "others", "Only others who have signed in before"
+	form.People.Finds, form.People.Help = "others", "You can't choose yourself. "+newUsers
 	form.ByOthers = asked.has(m)
 	if form.Evaluation == "" { // nobody has changed it yet
 		form.People.Chosen = slices.DeleteFunc(form.People.Chosen, func(e entry) bool { return !e.Group && e.ID == m.ID })

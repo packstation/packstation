@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strconv"
@@ -154,11 +155,72 @@ func TestDraft(t *testing.T) {
 	hasNot(t, "full", page, "Add a question")
 }
 
+// Save comes back once with what automation has to follow, if the page has not shown it yet.
+func TestSaveFormShowsWhatIsBreaking(t *testing.T) {
+	const at, warning = "/compliance/edit", "Changes Not saved yet, automation has to change too "
+	inForce := formInForce("form-4", saved4, class, personal, ticketID)
+	answers := map[string]string{"GET /api/v1/me": anOfficer, theForm: inForce, saveForm + "?replaces=form-4": inForce, saveForm + "?replaces=form-5": inForce}
+	h, f, _ := newUI(t, answers)
+	comesBack := func(name string, w *httptest.ResponseRecorder, want string) *httptest.ResponseRecorder {
+		t.Helper()
+		has(t, name, text(w), want)
+		has(t, name, w.Body.String(), `<div class="notice t-wait" role="alert" tabindex="-1" autofocus>`)
+		if w.Code != http.StatusOK || strings.Count(w.Body.String(), "autofocus") != 1 {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+		if got := f.changes(); got != "" {
+			t.Errorf("%s: sent %s", name, got)
+		}
+		return w
+	}
+	saves := func(name string, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusSeeOther || f.changes() == "" {
+			t.Errorf("%s: %d, sent %q", name, w.Code, f.changes())
+		}
+		f.got, f.bodies = nil, nil
+	}
+
+	page := comesBack("first", send(h, at, filled(t, ask(h, "GET", at), "save", "id.2", "invoice")), warning+"Removed ticket New question invoice Save as form-5")
+	page = comesBack("one more", send(h, at, filled(t, page, "save", "type.1", "text")), warning)
+	saves("seen", send(h, at, filled(t, page, "save")))
+
+	page = send(h, at, aDraft("remove.1", nil)) // the page shows it with the next button
+	has(t, "shown before", text(page), "Changes Automation has to change too Removed personal")
+	saves("shown before", send(h, at, filled(t, page, "save")))
+	page = send(h, at, aDraft("changes", map[string]string{"required.2": "yes"})) // or in the list, by the script
+	if got, want := strings.TrimSpace(page.Body.String()), `<div class="notice t-wait">`; !strings.HasPrefix(got, want) || strings.Contains(got, "<form") {
+		t.Errorf("the list: %s", got)
+	}
+	has(t, "the list", page.Body.String(), `<input type="hidden" form="draft" name="seen" value="Now required ticket">`)
+	has(t, "nothing", send(h, at, aDraft("changes", nil)).Body.String(), "None yet")
+
+	for name, change := range map[string]map[string]string{"wording": {"help.2": "CHG-1"}, "optional": {"required.1": ""}, "nothing": nil} {
+		saves(name, send(h, at, aDraft("save", change)))
+	}
+
+	// What was shown was about another form.
+	page = comesBack("before", send(h, at, aDraft("save", map[string]string{"required.2": "yes"})), warning+"Now required ticket")
+	answers[theForm] = formInForce("form-5", saved4, class, ticketID)
+	page = send(h, at, filled(t, page, "save"))
+	has(t, "another form", text(page), "Not saved, ", "Changes Automation has to change too New required question personal Now required ticket")
+	if page.Code != http.StatusConflict || f.changes() != "" {
+		t.Errorf("another form: %d, sent %s", page.Code, f.changes())
+	}
+	saves("another form", send(h, at, filled(t, page, "save")))
+
+	// A reason that releasers must give is breaking too.
+	const approval, save = "/approval/edit", "PUT /api/v1/approval-form?replaces=approval-4"
+	answers[theApproval], answers[save] = strings.Replace(formInForce("approval-4", saved4), "{", `{"reason_required":false,`, 1), "200 {}"
+	page = comesBack("reason", send(h, approval, filled(t, ask(h, "GET", approval), "save", "reason_required", "yes")), warning+"The reason is required")
+	saves("reason", send(h, approval, filled(t, page, "save")))
+}
+
 func TestSaveForm(t *testing.T) {
 	inForce := formInForce("form-4", saved4, class, personal, ticketID)
 	answers := map[string]string{"GET /api/v1/me": anOfficer, theForm: inForce, saveForm + "?replaces=form-4": inForce}
 	h, f, _ := newUI(t, answers)
-	w := send(h, "/compliance/edit", aDraft("save", map[string]string{"required.2": "yes"}))
+	w := send(h, "/compliance/edit", aDraft("save", map[string]string{"required.2": "yes", "seen": "Now required ticket"}))
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/compliance" {
 		t.Errorf("saved: %d %s", w.Code, text(w))
 	}

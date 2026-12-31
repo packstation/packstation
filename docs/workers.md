@@ -124,4 +124,4 @@ To join again, set the new token and restart the worker.
 
 ## Remove a worker
 
-Select **Remove**, or send `DELETE /api/v1/components/{id}`. Packstation rejects the next request of the worker. If no other worker in contact has one of its scanners, the browser shows a warning.
+Select the bin next to the worker, or send `DELETE /api/v1/components/{id}`. Packstation rejects the next request of the worker. If no other worker in contact has one of its scanners, the browser shows a warning.

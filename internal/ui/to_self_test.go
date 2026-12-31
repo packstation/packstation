@@ -11,7 +11,7 @@ const (
 	aGrouped  = `200 {"id":"usr_9","name":"Rob","username":"rob.k","source":"https://sso","groups":[{"id":"grp_1","name":"research","display_name":"Research"}],"permissions":["submissions:read","submissions:release"],"limits":[]}`
 	forRob    = `,"requested_audience":{"uploader":true,"users":[{"id":"usr_9","name":"Rob","username":"rob.k","source":"https://sso"},{"id":"usr_3","name":"Bo","source":"https://sso"}],"groups":[{"id":"grp_1","name":"research","display_name":"Research"},{"id":"grp_2","name":"ops"}]}`
 	itself    = "You were requested too. To get the file, leave the release to another releaser"
-	exceptYou = "Only others who have signed in before"
+	exceptYou = "You can&#39;t choose yourself. New users can be missing until their first sign-in"
 	notByMine = "You can't download it through this group"
 )
 

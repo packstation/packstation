@@ -7,7 +7,7 @@
 <fieldset class="part"><legend>Who</legend><div class="part-body">
   <div class="checks across"><label class="check"><input type="radio" name="kind" value="group"{{if not .User}} checked{{end}}><span>Group</span></label><label class="check"><input type="radio" name="kind" value="user"{{if .User}} checked{{end}}><span>User</span></label></div>
   <div class="for-group">{{template "picker" .Groups}}</div>
-  <div class="for-user">{{template "picker" .Users}}<p class="help">Only users who have signed in once</p></div>
+  <div class="for-user">{{template "picker" .Users}}<p class="help">New users can be missing until their first sign-in</p></div>
 </div></fieldset>
 <fieldset class="part"{{if .RoleError}} aria-describedby="role-error"{{end}}><legend>Roles</legend><div class="part-body">
   <div class="checks" id="role">{{range .Default}}{{template "choose-role" .}}{{end}}</div>

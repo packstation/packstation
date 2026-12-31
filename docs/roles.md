@@ -25,7 +25,7 @@ Open **Administration > Roles**. The page lists the roles and how many groups an
 In the form of **Assign Role**:
 
 - **Group** finds groups by name or display name. For a group that isn't in Packstation yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
-- **User** finds users who have signed in at least once, and service accounts.
+- **User** finds users and service accounts. Users of an identity provider or LDAP directory appear after their first sign-in, local users at once.
 - **Uploads from** [limits a releaser or a security officer](#limit-a-releaser) to the files of certain groups or users. The form names the selected roles that this limit does not change.
 - **Last day** is the last day on which the grants are valid, in the zone of `ui.timeZone`. A role that the group or user already has keeps its own.
 

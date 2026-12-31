@@ -709,7 +709,8 @@ function startPage(part = document) {
 
   // A tick opens what belongs to it. The list of the changes follows every other change, and the form stays as it is.
   if (part.querySelector('[data-changes]')) {
-    let mine = 0;
+    let mine = 0, held = false; // whether the space key is down on a button. In Firefox that is not :active
+    for (const type of ['keydown', 'keyup', 'focusout']) draft.parentElement.addEventListener(type, (e) => { held = type === 'keydown' && e.key === ' ' && e.target.matches('button'); });
     const follow = async (e) => {
       const now = ++mine;
       if (e.target.matches('[data-acts]')) { draft.requestSubmit(draft.querySelector('.vh')); return; }
@@ -717,7 +718,8 @@ function startPage(part = document) {
       body.set('do', 'changes');
       try {
         const answer = await fetch(draft.action, { method: 'POST', body, cache: 'no-store' }), list = await answer.text();
-        if (answer.ok && !answer.redirected && now === mine && draft.isConnected && !draft.dataset.sent) document.querySelector('[data-changes]').innerHTML = list;
+        // While a button is pressed, the list would push it away, or Save would count it as read.
+        if (answer.ok && !answer.redirected && now === mine && draft.isConnected && !draft.dataset.sent && !held && !document.querySelector('button:active')) document.querySelector('[data-changes]').innerHTML = list;
       } catch { /* the next button shows them */ }
     };
     for (const type of ['change', 'picked']) draft.addEventListener(type, follow);

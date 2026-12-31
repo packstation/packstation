@@ -95,7 +95,8 @@ func filled(t *testing.T, page *httptest.ResponseRecorder, do string, changes ..
 			return n.Attr[i].Val, true
 		}
 		id, _ := at("id")
-		inside = inside || n.Data == "form" && id == "draft"
+		form, _ := at("form")
+		inside = inside || n.Data == "form" && id == "draft" || form == "draft"
 		name, _ := at("name")
 		kind, _ := at("type")
 		if value, _ := at("value"); inside && name != "" {
@@ -376,6 +377,10 @@ func TestMoveRulesInTheForm(t *testing.T) {
 		t.Errorf("down: %s", got)
 	}
 	has(t, "down", text(page), "Order of the rules: lab-results, builds")
+	const row, button = `<li tabindex="-1" autofocus>`, `" autofocus>`
+	if html := page.Body.String(); strings.Count(html, "autofocus") != 1 || !strings.Contains(html, row) { // the last one has no button that is on
+		t.Errorf("down to the end, the focus: %s", html)
+	}
 	if in := filled(t, page, ""); in.Get("rule") != "3" || in.Get("name.3") != "" || !in.Has("name.3") {
 		t.Errorf("the open rule: %v", in)
 	}
@@ -383,10 +388,20 @@ func TestMoveRulesInTheForm(t *testing.T) {
 	if got := drafted(t, page); got != threeScanners {
 		t.Errorf("up again: %v", got)
 	}
+	if html := page.Body.String(); strings.Count(html, "autofocus") != 1 || !strings.Contains(html, row) {
+		t.Errorf("up to the start, the focus: %s", html)
+	}
 	for _, do := range []string{"up.1", "down.3", "up.0", "down.2", "up.9", "edit.-1", "remove.x", "scanner.9", ""} {
 		if got := drafted(t, send(h, editForm, filled(t, page, do))); got != threeScanners {
 			t.Errorf("%q changed something: %s", do, got)
 		}
+	}
+
+	// With a third one, the rule can still go further, and the button keeps the focus.
+	h, _, _ = aForm(t, fullAdmin, strings.Replace(threeScanners, "rules:\n", "rules:\n  - {name: first, to: {uploader: true, destinations: [central]}, action: review}\n", 1))
+	page = send(h, editForm, filled(t, ask(h, "GET", editForm), "up.4"))
+	if html := page.Body.String(); strings.Count(html, "autofocus") != 1 || !strings.Contains(html, "up"+button) {
+		t.Errorf("up by one, the focus: %s", html)
 	}
 }
 
@@ -560,11 +575,12 @@ func TestPolicyFormOfASecurityOfficer(t *testing.T) {
 	has(t, "another rule", page.Body.String(), `name="action.3" value="release" disabled`)
 	hasNot(t, "search field", page.Body.String(), "data-offers")
 	page = send(h, editForm, filled(t, page, "preview", "to.3", "/ci")) // without scripts
-	has(t, "a typed group", text(page), warning, "lab-results, for: /research or /ci or the uploader")
+	has(t, "a typed group", text(page), warning, "lab-results, for: /research or /ci or the uploader", "stay available Your role does not allow automatic releases Preview Discard draft")
+	hasNot(t, "a typed group", page.Body.String(), `value="save"`)
 	page = send(h, editForm, filled(t, page, "edit.1"))
 	hasNot(t, "the rule that has it", page.Body.String(), `name="action.1" value="release" checked disabled`)
 	page = send(h, editForm, filled(t, page, "preview", "action.1", "review"))
-	hasNot(t, "without the rule", text(page), warning)
+	hasNot(t, "without the rule", text(page), warning, "available Your role does not allow")
 	has(t, "without the rule", text(page), "Save as policy-18")
 	if slices.ContainsFunc(f.got, func(r *http.Request) bool { return r.URL.Path == "/api/v1/grants" }) {
 		t.Error("asked for the grants")

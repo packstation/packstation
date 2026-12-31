@@ -646,7 +646,9 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				continue
 			}
 			s.Head = condition{"rules", "", "Needs approval"}
-			if f.Evaluation != nil {
+			if slices.ContainsFunc(changes[i:], func(c change) bool { return c.To == "EVALUATING" }) {
+				s.Text = "" // the file only has the newest evaluation, and that is a later one
+			} else if f.Evaluation != nil {
 				policy(&s)
 			}
 		case "RELEASED", "REJECTED", "REVOKED":

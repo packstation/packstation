@@ -631,10 +631,12 @@ func (t *typed) press(doc *policyDoc, do string, scanners []string) (string, err
 		t.rules[n] = &ruleRow{Open: true, Focus: "name"}
 	case "up", "down":
 		step := map[string]int{"up": -1, "down": 1}[what]
-		to := n + step
-		for to >= 0 && to < len(rules) && rules[to].Action == ruleDenies { // those are in the other list
-			to += step
+		beyond := func(i int) int {
+			for i += step; i >= 0 && i < len(rules) && rules[i].Action == ruleDenies; i += step { // those are in the other list
+			}
+			return i
 		}
+		to := beyond(n)
 		if to < 0 || to >= len(rules) || rules[n].Action == ruleDenies {
 			return "", nil
 		}
@@ -642,6 +644,9 @@ func (t *typed) press(doc *policyDoc, do string, scanners []string) (string, err
 			return name, err
 		}
 		t.rules[n], t.rules[to] = t.rules[to], t.rules[n]
+		if end := beyond(to); end < 0 || end >= len(rules) {
+			what = "row" // the button is off now
+		}
 		focus(to, what)
 	case "remove":
 		if err := doc.removeRule(n); err != nil {
