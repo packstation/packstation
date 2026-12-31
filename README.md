@@ -23,28 +23,28 @@ Every step is recorded as an audit event.
 
 ## Documentation
 
-Read it at [packstation.github.io/packstation](https://packstation.github.io/packstation/), or here:
+Read it at [packstation.github.io/packstation](https://packstation.github.io/packstation/):
 
-- [Getting started](docs/getting-started.md): try Packstation on your computer.
-- [Deployment](docs/deployment.md): run Packstation on [Kubernetes](docs/kubernetes.md), or on a server with [Compose](docs/compose.md).
-- [Configuration](docs/configuration.md): all settings.
-- [Sign-in](docs/sign-in.md): connect your identity provider or LDAP directory, or create local users.
-- [Roles](docs/roles.md): roles and how to grant them.
-- [Uploads](docs/uploads.md): upload files in the browser or with the API.
-- [Policy](docs/policy.md): decide which files are released, rejected or need an approval.
-- [Parcel Form](docs/forms.md): ask questions about each upload and each release.
-- [My Parcels](docs/my-parcels.md): download files, and track and withdraw uploads.
-- [Downloads](docs/downloads.md): check a download, and download with the API.
-- [Shipments](docs/shipments.md): find the files that wait for a decision.
-- [Workers](docs/workers.md): scan files with ClamAV.
-- [Audit events](docs/audit-events.md): search and export events.
-- [Monitoring](docs/monitoring.md): metrics for Prometheus, and alerts.
-- [Debugging](docs/debugging.md): open a shell next to a container.
-- [Trust model](docs/trust.md): what each part and each role can do.
-- [Security](docs/security.md): report a vulnerability, and check a release.
-- [Commands](docs/commands.md): all commands of `packstation`, and how to run them.
-- [Known limitations](docs/limitations.md)
-- [API](docs/api.md): Swagger UI and a mock server.
+- [Getting started](https://packstation.github.io/packstation/getting-started): try Packstation on your computer.
+- [Deployment](https://packstation.github.io/packstation/deployment): run Packstation on [Kubernetes](https://packstation.github.io/packstation/kubernetes), or on a server with [Compose](https://packstation.github.io/packstation/compose).
+- [Configuration](https://packstation.github.io/packstation/configuration): all settings.
+- [Sign-in](https://packstation.github.io/packstation/sign-in): connect your identity provider or LDAP directory, or create local users.
+- [Roles](https://packstation.github.io/packstation/roles): roles and how to grant them.
+- [Uploads](https://packstation.github.io/packstation/uploads): upload files in the browser or with the API.
+- [Policy](https://packstation.github.io/packstation/policy): decide which files are released, rejected or need an approval.
+- [Parcel Form](https://packstation.github.io/packstation/forms): ask questions about each upload and each release.
+- [My Parcels](https://packstation.github.io/packstation/my-parcels): download files, and track and withdraw uploads.
+- [Downloads](https://packstation.github.io/packstation/downloads): check a download, and download with the API.
+- [Shipments](https://packstation.github.io/packstation/shipments): find the files that wait for a decision.
+- [Workers](https://packstation.github.io/packstation/workers): scan files with ClamAV.
+- [Audit events](https://packstation.github.io/packstation/audit-events): search and export events.
+- [Monitoring](https://packstation.github.io/packstation/monitoring): metrics for Prometheus, and alerts.
+- [Debugging](https://packstation.github.io/packstation/debugging): open a shell next to a container.
+- [Trust model](https://packstation.github.io/packstation/trust): what each part and each role can do.
+- [Security](https://packstation.github.io/packstation/security): report a vulnerability, and check a release.
+- [Commands](https://packstation.github.io/packstation/commands): all commands of `packstation`, and how to run them.
+- [Known limitations](https://packstation.github.io/packstation/limitations)
+- [API](https://packstation.github.io/packstation/api): Swagger UI and a mock server.
 - [Architecture](docs/architecture.md): the services, and the way of a file.
 - [Development](docs/development.md): build and test, where the code is, and how to change it.
 
