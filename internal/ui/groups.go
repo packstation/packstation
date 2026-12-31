@@ -254,24 +254,24 @@ type use struct {
 
 type groupPage struct {
 	knownGroup
-	listing // of the members
-	Members []member
-	Added   []string  // the IDs of the members that were just added
-	Done    *allSaved // the same in words
-	Partly  *several
-	People  []listedUser // who was in this directory group at their last sign-in
-	Uses    []use
-	Add     picker
-	Naming  *nameForm
-	From    string  // the name of the LDAP directory, if the group is from there
-	Remove  *member // the question before it is removed
-	Delete  bool
-	InUse   string // why it cannot be deleted
-	Given   *allSaved
+	listing   // of the members
+	Members   []member
+	Added     []string  // the IDs of the members that were just added
+	Done      *allSaved // the same in words
+	Partly    *several
+	People    []listedUser // who was in this directory group at their last sign-in
+	Uses      []use
+	Add       picker
+	Naming    *nameForm
+	Directory string  // the name of the LDAP directory, empty: there is none
+	Remove    *member // the question before it is removed
+	Delete    bool
+	InUse     string // why it cannot be deleted
+	Given     *allSaved
 }
 
 func newMember() picker {
-	return picker{Name: "who", Label: "Add users or directory groups", Finds: "members", Offers: true}
+	return picker{Name: "who", Label: "Add users or groups", Finds: "members", Offers: true}
 }
 
 func (u *ui) showGroup(v *visit) error {
@@ -294,11 +294,8 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 		page.Add = newMember()
 	}
 	var err error
-	if page.FromDirectory() {
-		if page.From, err = v.directory(); err != nil {
-			return err
-		}
-		page.From = cmp.Or(page.From, "the directory") // it may be turned off
+	if page.Directory, err = v.directory(); err != nil {
+		return err
 	}
 	if page.Local() {
 		page.Members, err = all[member](v, "/api/v1/groups/"+url.PathEscape(page.ID)+"/members")

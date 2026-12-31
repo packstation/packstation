@@ -232,6 +232,7 @@ func (u *ui) parse() map[string]*template.Template {
 		"clock":   func(t time.Time) string { return t.In(u.Zone).Format(time.TimeOnly) },
 		"facts":   func(e event) []fact { return e.Facts(u) },
 		"visible": visible,
+		"source":  groupSource,
 		"mailto":  mailto,
 		"lower":   func(s string) string { return strings.ToLower(s[:1]) + s[1:] },
 		"zone":    u.Zone.String,

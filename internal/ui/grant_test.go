@@ -207,10 +207,11 @@ func TestGiveRoleRefused(t *testing.T) {
 
 func TestFindMembers(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{
-		"GET /api/v1/me": anAdmin, findGroups: `200 {"items":[{"name":"ops","seen":true},{"name":"local:ops","seen":true}]}`, findUsers: noGrants,
+		"GET /api/v1/me": anAdmin, findGroups: `200 {"items":[{"name":"ops","seen":true},{"name":"ldap:0f-ee","display_name":"Lab ops","seen":true},{"name":"local:ops","seen":true}]}`, findUsers: noGrants,
+		"GET /api/v1/sign-in-methods": withDirectory,
 	})
 	page := ask(h, "GET", "/access/find?in=members&q=ops").Body.String()
-	has(t, "members", page, `data-title="ops"`, "Directory group")
+	has(t, "members", page, `data-title="ops"`, "<small>From single sign-on</small>", `data-title="Lab ops"`, "<small>From Lab &lt;b&gt;</small>")
 	hasNot(t, "members", page, "local:ops", "Use exactly", `class="typed"`)
 }
 

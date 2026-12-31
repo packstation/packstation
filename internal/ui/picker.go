@@ -338,6 +338,12 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 				return nil, false, err
 			}
 			more = groups.Next != nil
+			var directory string
+			if what == "members" {
+				if directory, err = v.directory(); err != nil {
+					return nil, false, err
+				}
+			}
 			for _, g := range groups.Items {
 				// Everyone has a row of their own on the page of the roles, and groups of Packstation cannot be members.
 				if g.Name == everyone && what != "audience" && what != "readers" || what == "members" && strings.HasPrefix(g.Name, localGroup) {
@@ -353,7 +359,7 @@ func (v *visit) find(what, text string) (found []entry, more bool, err error) {
 					e.Kind = "Group"
 					e = known(mine, e)
 				case "members":
-					e.Kind = "Directory group"
+					e.Kind = groupSource(g.Name, directory)
 				}
 				found = append(found, e)
 			}

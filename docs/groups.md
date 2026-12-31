@@ -6,7 +6,7 @@ Groups come from your identity provider or LDAP directory, or you create them in
 
 Some identity providers send IDs instead of group names, for example Entra ID. Give these groups a display name, so that users can find them.
 
-**In the browser,** open **Administration > Groups**, select the group and then **Rename**. An empty display name removes it. **Add a group > Directory group** adds a group that isn't in Packstation yet.
+**In the browser,** open **Administration > Groups**, select the group and then **Rename**. An empty display name removes it. **Add a group > Single sign-on group** adds a group that isn't in Packstation yet.
 
 **With the API:**
 
