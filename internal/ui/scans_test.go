@@ -285,3 +285,41 @@ func TestShowDeletedFile(t *testing.T) {
 		hasNot(t, state+", still there", text(ask(h, "GET", "/files/sub_1")), "File deleted")
 	}
 }
+
+// The policy decides again after each change of it. What the page says about a step is about that decision, not about the newest one.
+func TestNeedsApprovalAndDecidedAgain(t *testing.T) {
+	const later, last = "2026-12-28T10:00:00Z", "2026-12-28T10:00:01Z"
+	again := step("PENDING_RELEASE", "EVALUATING", later, "system", "")
+	first := []string{step("EVALUATING", "PENDING_RELEASE", "2026-12-28T09:07:00Z", "policy", "Rule old asks for a person."), scanned, received, started}
+	history := func(newest ...string) string { return grants(append(newest, first...)...) }
+	byRule := strings.Replace(evaluated("evl_2", "rule", "policy-18"), `"rule":null`, `"rule":"new"`, 1)
+	approved := byUser(step("PENDING_RELEASE", "RELEASING", later, "person", "Checked"), "usr_9", "Rob")
+	failed := step("RELEASING", "RELEASE_FAILED", later, "system", "")
+	for name, c := range map[string]struct {
+		state, history string
+		want           string // for the releaser
+		uploader       string
+	}{
+		"once":             {"PENDING_RELEASE", history(), "Needs approval 28 Dec 2026, 10:07, policy-18 Rule new", "Needs approval 28 Dec 2026, 10:07"},
+		"still waits":      {"PENDING_RELEASE", history(step("EVALUATING", "PENDING_RELEASE", last, "policy", "x"), again), "Needs approval 28 Dec 2026, 11:00, policy-18 Rule new", "Needs approval 28 Dec 2026, 11:00"},
+		"decides now":      {"EVALUATING", history(again), "Needs approval 28 Dec 2026, 10:07 Checking policy", "Needs approval 28 Dec 2026, 10:07 Checking policy"},
+		"rejects":          {"REJECTED", history(step("EVALUATING", "REJECTED", last, "policy", "x"), again), "Needs approval 28 Dec 2026, 10:07 Rejected by policy 28 Dec 2026, 11:00, policy-18 Rule new", "Needs approval 28 Dec 2026, 10:07 Rejected by policy 28 Dec 2026, 11:00"},
+		"releases":         {"RELEASED", history(step("RELEASING", "RELEASED", last, "system", ""), step("EVALUATING", "RELEASING", last, "policy", "x"), again), "Needs approval 28 Dec 2026, 10:07 Released by policy 28 Dec 2026, 11:00, policy-18 Rule new", "Needs approval 28 Dec 2026, 10:07 Released by policy 28 Dec 2026, 11:00"},
+		"a person did":     {"RELEASED", history(step("RELEASING", "RELEASED", last, "system", ""), approved), "Needs approval 28 Dec 2026, 10:07, policy-18 Rule new Released by you", ""},
+		"copy failed":      {"RELEASE_FAILED", history(failed, approved), "Needs approval 28 Dec 2026, 10:07, policy-18 Rule new Release failed", ""},
+		"failed, decide":   {"PENDING_RELEASE", history(step("EVALUATING", "PENDING_RELEASE", last, "policy", "x"), step("RELEASE_FAILED", "EVALUATING", later, "system", ""), failed, approved), "Release failed 28 Dec 2026, 11:00 Needs approval 28 Dec 2026, 11:00, policy-18 Rule new", ""},
+		"failed, rejected": {"REJECTED", history(step("EVALUATING", "REJECTED", last, "policy", "x"), step("RELEASE_FAILED", "EVALUATING", later, "system", ""), failed, approved), "Needs approval 28 Dec 2026, 10:07 Release failed 28 Dec 2026, 11:00 Rejected by policy 28 Dec 2026, 11:00, policy-18 Rule new", ""},
+	} {
+		answers := releaseAnswers()
+		answers[oneFile], answers[itsHistory] = "200 "+sub("sub_1", c.state, "a.bin", byRule), c.history
+		h, _, _ := newUI(t, answers)
+		page := text(ask(h, "GET", "/files/sub_1"))
+		has(t, name, page, c.want)
+		hasNot(t, name, page, "Rule old")
+		if answers["GET /api/v1/me"] = aSubmitter; c.uploader != "" {
+			page = text(ask(h, "GET", "/files/sub_1"))
+			has(t, name+", uploader", page, c.uploader)
+			hasNot(t, name+", uploader", page, "Rule", "policy-18")
+		}
+	}
+}
