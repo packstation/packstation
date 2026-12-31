@@ -4,7 +4,7 @@ The Compose files start nginx in front of Packstation. You can change its settin
 
 ## Limits of nginx
 
-Packstation does not limit the number of requests per minute. nginx does it, with [deploy/nginx.conf](https://github.com/packstation/packstation/blob/v0.1.0/deploy/nginx.conf):
+Packstation does not limit the number of requests per minute. nginx does it, with [deploy/nginx.conf](https://github.com/packstation/packstation/blob/v0.1.1/deploy/nginx.conf):
 
 | Limit for one address | Value | Above it |
 |---|---|---|

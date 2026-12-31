@@ -70,7 +70,7 @@ If a reverse proxy terminates TLS, there is no `tls` certificate. Monitor the ce
 
 ### Worker in a container
 
-The worker from [deploy](https://github.com/packstation/packstation/blob/v0.1.0/deploy) has only internal networks, so it cannot publish a port. Prometheus must run in a container on the same host:
+The worker from [deploy](https://github.com/packstation/packstation/blob/v0.1.1/deploy) has only internal networks, so it cannot publish a port. Prometheus must run in a container on the same host:
 
 1. **Turn on the metrics.** With Compose, add this to `site/compose.yaml`. With `podman kube play`, set the same variable in [your copy of worker.yaml](podman.md).
 

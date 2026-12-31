@@ -1,6 +1,6 @@
 # Development
 
-Requires `make` and the Go version in [go.mod](https://github.com/packstation/packstation/blob/v0.1.0/go.mod). Some targets also need Podman, and `make dev` needs OpenSSL, Python 3 and curl.
+Requires `make` and the Go version in [go.mod](https://github.com/packstation/packstation/blob/v0.1.1/go.mod). Some targets also need Podman, and `make dev` needs OpenSSL, Python 3 and curl.
 
 | Command | What it does | Needs Podman |
 |---|---|---|
@@ -27,7 +27,7 @@ Requires `make` and the Go version in [go.mod](https://github.com/packstation/pa
 | `make test-release` | Tests the scripts of a release without publishing anything. Also needs Node.js. | |
 | `make lint` | Runs golangci-lint | |
 | `make image` | Builds the container image. With `SCANNER_CLAMAV_DIR=../scanner-clamav`, it also builds scanner-clamav from that directory. The tests with containers then use it, for example `make test-compose SCANNER_CLAMAV_DIR=../scanner-clamav`. | yes |
-| `make docs` | Builds the documentation site from `docs`, and fails on a broken link. Needs Node.js 22.12 or newer. | |
+| `make docs` | Builds the documentation site, and fails on a broken link. Needs Node.js 22.12 or newer. | |
 | `make docs-serve` | Shows the documentation site and reloads it after every change | |
 
 ## Run a local instance
@@ -71,13 +71,13 @@ make test-db PKG=./internal/access
 
 | Service | Code | Run and test it |
 |---|---|---|
-| Central | [serve.go](https://github.com/packstation/packstation/blob/v0.1.0/internal/cli/serve.go) starts everything. [server](https://github.com/packstation/packstation/blob/v0.1.0/internal/server) has the API for users and the one for workers, [ui](https://github.com/packstation/packstation/blob/v0.1.0/internal/ui) the pages. | `make dev` starts it with a database and test users. `make test-db PKG=./internal/server` tests the API. |
-| Worker | [worker.go](https://github.com/packstation/packstation/blob/v0.1.0/internal/cli/worker.go) starts it. [worker](https://github.com/packstation/packstation/blob/v0.1.0/internal/worker) has the loop, [link](https://github.com/packstation/packstation/blob/v0.1.0/internal/link) the connection to Central. The requests are in [api/internal.yaml](https://github.com/packstation/packstation/blob/v0.1.0/api/internal.yaml). | `go test ./internal/worker ./internal/link` needs no database, no Central and no scanner. To run it against Central, see [Workers](workers.md#start-a-worker-without-compose). |
-| Gate | [gate](https://github.com/packstation/packstation/blob/v0.1.0/internal/gate), started by [gate.go](https://github.com/packstation/packstation/blob/v0.1.0/internal/cli/gate.go) | `go test ./internal/gate`. See also [Run the gate alone](#run-the-gate-alone). |
+| Central | [serve.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/cli/serve.go) starts everything. [server](https://github.com/packstation/packstation/blob/v0.1.1/internal/server) has the API for users and the one for workers, [ui](https://github.com/packstation/packstation/blob/v0.1.1/internal/ui) the pages. | `make dev` starts it with a database and test users. `make test-db PKG=./internal/server` tests the API. |
+| Worker | [worker.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/cli/worker.go) starts it. [worker](https://github.com/packstation/packstation/blob/v0.1.1/internal/worker) has the loop, [link](https://github.com/packstation/packstation/blob/v0.1.1/internal/link) the connection to Central. The requests are in [api/internal.yaml](https://github.com/packstation/packstation/blob/v0.1.1/api/internal.yaml). | `go test ./internal/worker ./internal/link` needs no database, no Central and no scanner. To run it against Central, see [Workers](workers.md#start-a-worker-without-compose). |
+| Gate | [gate](https://github.com/packstation/packstation/blob/v0.1.1/internal/gate), started by [gate.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/cli/gate.go) | `go test ./internal/gate`. See also [Run the gate alone](#run-the-gate-alone). |
 | Scanner: ClamAV | [scanner-clamav](https://github.com/packstation/scanner-clamav) has a repository of its own, with the service, the settings and our own signatures. For the worker, it is a scanner like any other. | Its own tests use a real ClamAV. `make e2e` sends files through all parts. |
-| Scanner: your own | [httpscanner](https://github.com/packstation/packstation/blob/v0.1.0/internal/httpscanner) is the client in the worker. [api/scanner.yaml](https://github.com/packstation/packstation/blob/v0.1.0/api/scanner.yaml) describes the requests. The base for a service is in [scanner-base](https://github.com/packstation/scanner-base). | `go test ./internal/httpscanner`. With Python installed, it also tests a small example scanner. To check a running service, use `test/check.py` in scanner-base. |
-| Database | [database](https://github.com/packstation/packstation/blob/v0.1.0/internal/database). The tables are in `migrations`: a file that was released never changes, because databases that have it would not get the change. The rights of Central are in `grants.sql`. | `make test-db PKG=./internal/database`. `go test` and `make test` skip tests that need a database. |
-| Storage | [storage](https://github.com/packstation/packstation/blob/v0.1.0/internal/storage) has the interface. `filesystem` and `s3` in it are the two implementations. | `go test ./internal/storage/...`, and `make test-s3` with an S3 server |
+| Scanner: your own | [httpscanner](https://github.com/packstation/packstation/blob/v0.1.1/internal/httpscanner) is the client in the worker. [api/scanner.yaml](https://github.com/packstation/packstation/blob/v0.1.1/api/scanner.yaml) describes the requests. The base for a service is in [scanner-base](https://github.com/packstation/scanner-base). | `go test ./internal/httpscanner`. With Python installed, it also tests a small example scanner. To check a running service, use `test/check.py` in scanner-base. |
+| Database | [database](https://github.com/packstation/packstation/blob/v0.1.1/internal/database). The tables are in `migrations`: a file that was released never changes, because databases that have it would not get the change. The rights of Central are in `grants.sql`. | `make test-db PKG=./internal/database`. `go test` and `make test` skip tests that need a database. |
+| Storage | [storage](https://github.com/packstation/packstation/blob/v0.1.1/internal/storage) has the interface. `filesystem` and `s3` in it are the two implementations. | `go test ./internal/storage/...`, and `make test-s3` with an S3 server |
 
 ### Run the gate alone
 
@@ -97,16 +97,16 @@ The gate is the command `packstation gate`. To run it from the source code:
 
 | Task | Packages |
 |---|---|
-| Commands and settings | [cli](https://github.com/packstation/packstation/blob/v0.1.0/internal/cli), [config](https://github.com/packstation/packstation/blob/v0.1.0/internal/config) |
-| HTTP API and pages | [server](https://github.com/packstation/packstation/blob/v0.1.0/internal/server), [ui](https://github.com/packstation/packstation/blob/v0.1.0/internal/ui) |
-| Sign-in | [auth](https://github.com/packstation/packstation/blob/v0.1.0/internal/auth) (identity provider), [directory](https://github.com/packstation/packstation/blob/v0.1.0/internal/directory) and [signin](https://github.com/packstation/packstation/blob/v0.1.0/internal/signin) (LDAP), [local](https://github.com/packstation/packstation/blob/v0.1.0/internal/local) (local users), [session](https://github.com/packstation/packstation/blob/v0.1.0/internal/session) (browser sessions), [attempts](https://github.com/packstation/packstation/blob/v0.1.0/internal/attempts) (limits for passwords), [lookup](https://github.com/packstation/packstation/blob/v0.1.0/internal/lookup) (keeps LDAP rights up to date) |
-| Permissions | [access](https://github.com/packstation/packstation/blob/v0.1.0/internal/access) |
-| Way of a file | [submission](https://github.com/packstation/packstation/blob/v0.1.0/internal/submission) (upload), [queue](https://github.com/packstation/packstation/blob/v0.1.0/internal/queue) (jobs), [inspection](https://github.com/packstation/packstation/blob/v0.1.0/internal/inspection) (results, and the decision after them), [policy](https://github.com/packstation/packstation/blob/v0.1.0/internal/policy) (reads and applies the policy document), [release](https://github.com/packstation/packstation/blob/v0.1.0/internal/release) (decision of a releaser, copy and download), [workflow](https://github.com/packstation/packstation/blob/v0.1.0/internal/workflow) (states) |
-| Forms | [compliance](https://github.com/packstation/packstation/blob/v0.1.0/internal/compliance), [legible](https://github.com/packstation/packstation/blob/v0.1.0/internal/legible) (rejects invisible text, and shortens text for the log) |
-| Workers | [worker](https://github.com/packstation/packstation/blob/v0.1.0/internal/worker), [link](https://github.com/packstation/packstation/blob/v0.1.0/internal/link), [gate](https://github.com/packstation/packstation/blob/v0.1.0/internal/gate), [component](https://github.com/packstation/packstation/blob/v0.1.0/internal/component) (registered workers), [pki](https://github.com/packstation/packstation/blob/v0.1.0/internal/pki) (CA and TLS) |
-| Scanners | [scanner](https://github.com/packstation/packstation/blob/v0.1.0/internal/scanner) (results and errors), [httpscanner](https://github.com/packstation/packstation/blob/v0.1.0/internal/httpscanner) (sends files to a scanner) |
-| Records | [database](https://github.com/packstation/packstation/blob/v0.1.0/internal/database), [storage](https://github.com/packstation/packstation/blob/v0.1.0/internal/storage), [audit](https://github.com/packstation/packstation/blob/v0.1.0/internal/audit), [restore](https://github.com/packstation/packstation/blob/v0.1.0/internal/restore) (after a backup) |
-| Helpers | [id](https://github.com/packstation/packstation/blob/v0.1.0/internal/id), [network](https://github.com/packstation/packstation/blob/v0.1.0/internal/network), [metrics](https://github.com/packstation/packstation/blob/v0.1.0/internal/metrics), [trust](https://github.com/packstation/packstation/blob/v0.1.0/internal/trust) (what to do about an unknown CA) |
+| Commands and settings | [cli](https://github.com/packstation/packstation/blob/v0.1.1/internal/cli), [config](https://github.com/packstation/packstation/blob/v0.1.1/internal/config) |
+| HTTP API and pages | [server](https://github.com/packstation/packstation/blob/v0.1.1/internal/server), [ui](https://github.com/packstation/packstation/blob/v0.1.1/internal/ui) |
+| Sign-in | [auth](https://github.com/packstation/packstation/blob/v0.1.1/internal/auth) (identity provider), [directory](https://github.com/packstation/packstation/blob/v0.1.1/internal/directory) and [signin](https://github.com/packstation/packstation/blob/v0.1.1/internal/signin) (LDAP), [local](https://github.com/packstation/packstation/blob/v0.1.1/internal/local) (local users), [session](https://github.com/packstation/packstation/blob/v0.1.1/internal/session) (browser sessions), [attempts](https://github.com/packstation/packstation/blob/v0.1.1/internal/attempts) (limits for passwords), [lookup](https://github.com/packstation/packstation/blob/v0.1.1/internal/lookup) (keeps LDAP rights up to date) |
+| Permissions | [access](https://github.com/packstation/packstation/blob/v0.1.1/internal/access) |
+| Way of a file | [submission](https://github.com/packstation/packstation/blob/v0.1.1/internal/submission) (upload), [queue](https://github.com/packstation/packstation/blob/v0.1.1/internal/queue) (jobs), [inspection](https://github.com/packstation/packstation/blob/v0.1.1/internal/inspection) (results, and the decision after them), [policy](https://github.com/packstation/packstation/blob/v0.1.1/internal/policy) (reads and applies the policy document), [release](https://github.com/packstation/packstation/blob/v0.1.1/internal/release) (decision of a releaser, copy and download), [workflow](https://github.com/packstation/packstation/blob/v0.1.1/internal/workflow) (states) |
+| Forms | [compliance](https://github.com/packstation/packstation/blob/v0.1.1/internal/compliance), [legible](https://github.com/packstation/packstation/blob/v0.1.1/internal/legible) (rejects invisible text, and shortens text for the log) |
+| Workers | [worker](https://github.com/packstation/packstation/blob/v0.1.1/internal/worker), [link](https://github.com/packstation/packstation/blob/v0.1.1/internal/link), [gate](https://github.com/packstation/packstation/blob/v0.1.1/internal/gate), [component](https://github.com/packstation/packstation/blob/v0.1.1/internal/component) (registered workers), [pki](https://github.com/packstation/packstation/blob/v0.1.1/internal/pki) (CA and TLS) |
+| Scanners | [scanner](https://github.com/packstation/packstation/blob/v0.1.1/internal/scanner) (results and errors), [httpscanner](https://github.com/packstation/packstation/blob/v0.1.1/internal/httpscanner) (sends files to a scanner) |
+| Records | [database](https://github.com/packstation/packstation/blob/v0.1.1/internal/database), [storage](https://github.com/packstation/packstation/blob/v0.1.1/internal/storage), [audit](https://github.com/packstation/packstation/blob/v0.1.1/internal/audit), [restore](https://github.com/packstation/packstation/blob/v0.1.1/internal/restore) (after a backup) |
+| Helpers | [id](https://github.com/packstation/packstation/blob/v0.1.1/internal/id), [network](https://github.com/packstation/packstation/blob/v0.1.1/internal/network), [metrics](https://github.com/packstation/packstation/blob/v0.1.1/internal/metrics), [trust](https://github.com/packstation/packstation/blob/v0.1.1/internal/trust) (what to do about an unknown CA) |
 
 ## Rules
 
@@ -114,18 +114,18 @@ A change must not break these. The last column shows the test that fails, or the
 
 | Rule | Checked by |
 |---|---|
-| A file in quarantine can't be downloaded | [`TestAFileInQuarantineCannotBeRead`](https://github.com/packstation/packstation/blob/v0.1.0/test/acceptance/content_test.go) |
-| A policy rule releases only files that every required scanner reports as clean. A releaser can release files that are suspicious, incompletely scanned or not supported if the policy allows it, but never malware. | [`TestNoPolicyReleasesMalware`](https://github.com/packstation/packstation/blob/v0.1.0/test/acceptance/release_test.go), [`TestAFileWithoutACleanScanIsNeverReleased`](https://github.com/packstation/packstation/blob/v0.1.0/test/acceptance/release_test.go), [`TestEveryRequiredScannerHasToAnswer`](https://github.com/packstation/packstation/blob/v0.1.0/internal/inspection/inspection_test.go) |
-| The state of a file changes only in [workflow](https://github.com/packstation/packstation/blob/v0.1.0/internal/workflow), and only along the listed steps | [`TestOnlyTheListedChanges`](https://github.com/packstation/packstation/blob/v0.1.0/internal/workflow/workflow_test.go). A second place that changes the column `state` is not detected, so review it. |
-| A change and its audit event are saved in one transaction | [`TestChangeAndEventAreSavedTogether`](https://github.com/packstation/packstation/blob/v0.1.0/internal/audit/audit_test.go), [`TestMoveIsUndoneWithoutItsEvent`](https://github.com/packstation/packstation/blob/v0.1.0/internal/workflow/workflow_test.go) |
-| Central can't change or delete audit events | [grants.sql](https://github.com/packstation/packstation/blob/v0.1.0/internal/database/grants.sql), [`TestAuditEventsCannotBeChanged`](https://github.com/packstation/packstation/blob/v0.1.0/internal/database/database_test.go) |
-| Central has only the listed rights in the database | [`TestRightsOfTheServer`](https://github.com/packstation/packstation/blob/v0.1.0/internal/database/database_test.go). A new column that Central updates needs a line in `grants.sql`. |
-| The API and `api/openapi.yaml` are the same | [`TestServerHasTheRoutesOfTheContract`](https://github.com/packstation/packstation/blob/v0.1.0/internal/server/contract_test.go), [`TestResponsesMatchTheContract`](https://github.com/packstation/packstation/blob/v0.1.0/internal/server/contract_test.go) |
-| The worker and Central both check each result, because a crafted file could take over the scanner | In the worker: [`TestResults`](https://github.com/packstation/packstation/blob/v0.1.0/internal/httpscanner/httpscanner_test.go). In Central: `wrongIn` in [internal/server/jobs.go](https://github.com/packstation/packstation/blob/v0.1.0/internal/server/jobs.go), tested by [`TestWrongResults`](https://github.com/packstation/packstation/blob/v0.1.0/internal/server/jobs_test.go) |
+| A file in quarantine can't be downloaded | [`TestAFileInQuarantineCannotBeRead`](https://github.com/packstation/packstation/blob/v0.1.1/test/acceptance/content_test.go) |
+| A policy rule releases only files that every required scanner reports as clean. A releaser can release files that are suspicious, incompletely scanned or not supported if the policy allows it, but never malware. | [`TestNoPolicyReleasesMalware`](https://github.com/packstation/packstation/blob/v0.1.1/test/acceptance/release_test.go), [`TestAFileWithoutACleanScanIsNeverReleased`](https://github.com/packstation/packstation/blob/v0.1.1/test/acceptance/release_test.go), [`TestEveryRequiredScannerHasToAnswer`](https://github.com/packstation/packstation/blob/v0.1.1/internal/inspection/inspection_test.go) |
+| The state of a file changes only in [workflow](https://github.com/packstation/packstation/blob/v0.1.1/internal/workflow), and only along the listed steps | [`TestOnlyTheListedChanges`](https://github.com/packstation/packstation/blob/v0.1.1/internal/workflow/workflow_test.go). A second place that changes the column `state` is not detected, so review it. |
+| A change and its audit event are saved in one transaction | [`TestChangeAndEventAreSavedTogether`](https://github.com/packstation/packstation/blob/v0.1.1/internal/audit/audit_test.go), [`TestMoveIsUndoneWithoutItsEvent`](https://github.com/packstation/packstation/blob/v0.1.1/internal/workflow/workflow_test.go) |
+| Central can't change or delete audit events | [grants.sql](https://github.com/packstation/packstation/blob/v0.1.1/internal/database/grants.sql), [`TestAuditEventsCannotBeChanged`](https://github.com/packstation/packstation/blob/v0.1.1/internal/database/database_test.go) |
+| Central has only the listed rights in the database | [`TestRightsOfTheServer`](https://github.com/packstation/packstation/blob/v0.1.1/internal/database/database_test.go). A new column that Central updates needs a line in `grants.sql`. |
+| The API and `api/openapi.yaml` are the same | [`TestServerHasTheRoutesOfTheContract`](https://github.com/packstation/packstation/blob/v0.1.1/internal/server/contract_test.go), [`TestResponsesMatchTheContract`](https://github.com/packstation/packstation/blob/v0.1.1/internal/server/contract_test.go) |
+| The worker and Central both check each result, because a crafted file could take over the scanner | In the worker: [`TestResults`](https://github.com/packstation/packstation/blob/v0.1.1/internal/httpscanner/httpscanner_test.go). In Central: `wrongIn` in [internal/server/jobs.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/server/jobs.go), tested by [`TestWrongResults`](https://github.com/packstation/packstation/blob/v0.1.1/internal/server/jobs_test.go) |
 
 ## Acceptance tests
 
-The tests in [test/acceptance](https://github.com/packstation/packstation/blob/v0.1.0/test/acceptance) check the security rules of Packstation through the API, for example that a file cannot be downloaded before it is released.
+The tests in [test/acceptance](https://github.com/packstation/packstation/blob/v0.1.1/test/acceptance) check the security rules of Packstation through the API, for example that a file cannot be downloaded before it is released.
 
 `make test-db` runs them. If an endpoint is missing, `go test` skips the tests that need it. `make test-db` sets `PACKSTATION_ACCEPTANCE=all`, so there they fail.
 
@@ -135,12 +135,12 @@ Change a test only if the rule has changed.
 
 A result passes six places, in this order:
 
-1. **The scanner:** add an optional field to [api/scanner.yaml](https://github.com/packstation/packstation/blob/v0.1.0/api/scanner.yaml), and read and check it in `scan` in [internal/httpscanner](https://github.com/packstation/packstation/blob/v0.1.0/internal/httpscanner/httpscanner.go). For ClamAV, set it in scanner-clamav.
-2. **The worker:** add it to `Result` in [internal/scanner](https://github.com/packstation/packstation/blob/v0.1.0/internal/scanner/scanner.go), and to the request in `send` in [internal/worker](https://github.com/packstation/packstation/blob/v0.1.0/internal/worker/worker.go).
-3. **Between worker and Central:** add it to [api/internal.yaml](https://github.com/packstation/packstation/blob/v0.1.0/api/internal.yaml), and to `finishJob` and `wrongIn` in [internal/server/jobs.go](https://github.com/packstation/packstation/blob/v0.1.0/internal/server/jobs.go).
-4. **The database:** add it to `Report` and to the `INSERT` in [internal/inspection](https://github.com/packstation/packstation/blob/v0.1.0/internal/inspection/inspection.go), and a column to the table `evidence` in a new file in [internal/database/migrations](https://github.com/packstation/packstation/blob/v0.1.0/internal/database/migrations). Don't edit a migration that was part of a release. `grants.sql` needs no change, because Central only inserts into `evidence`.
-5. **The API for users:** add it to [internal/inspection/list.go](https://github.com/packstation/packstation/blob/v0.1.0/internal/inspection/list.go) and [api/openapi.yaml](https://github.com/packstation/packstation/blob/v0.1.0/api/openapi.yaml).
-6. **The page:** [internal/ui/scans.go](https://github.com/packstation/packstation/blob/v0.1.0/internal/ui/scans.go).
+1. **The scanner:** add an optional field to [api/scanner.yaml](https://github.com/packstation/packstation/blob/v0.1.1/api/scanner.yaml), and read and check it in `scan` in [internal/httpscanner](https://github.com/packstation/packstation/blob/v0.1.1/internal/httpscanner/httpscanner.go). For ClamAV, set it in scanner-clamav.
+2. **The worker:** add it to `Result` in [internal/scanner](https://github.com/packstation/packstation/blob/v0.1.1/internal/scanner/scanner.go), and to the request in `send` in [internal/worker](https://github.com/packstation/packstation/blob/v0.1.1/internal/worker/worker.go).
+3. **Between worker and Central:** add it to [api/internal.yaml](https://github.com/packstation/packstation/blob/v0.1.1/api/internal.yaml), and to `finishJob` and `wrongIn` in [internal/server/jobs.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/server/jobs.go).
+4. **The database:** add it to `Report` and to the `INSERT` in [internal/inspection](https://github.com/packstation/packstation/blob/v0.1.1/internal/inspection/inspection.go), and a column to the table `evidence` in a new file in [internal/database/migrations](https://github.com/packstation/packstation/blob/v0.1.1/internal/database/migrations). Don't edit a migration that was part of a release. `grants.sql` needs no change, because Central only inserts into `evidence`.
+5. **The API for users:** add it to [internal/inspection/list.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/inspection/list.go) and [api/openapi.yaml](https://github.com/packstation/packstation/blob/v0.1.1/api/openapi.yaml).
+6. **The page:** [internal/ui/scans.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/ui/scans.go).
 
 Then run the tests, and update the guides [Workers](clamav.md#results) and [Custom scanners](custom-scanners.md):
 
@@ -152,3 +152,24 @@ make test-db PKG=./internal/server
 ```
 
 **Update in this order:** `packstation migrate`, Central, the workers, your own scanners. The worker rejects unknown fields from a scanner, and Central rejects unknown fields from a worker. A gate only forwards bytes, so it can be updated at any time.
+
+## Guides
+
+The [website](https://packstation.github.io/packstation/) shows the guides of the latest release. `docs` has the guides for the next release, which the website shows as "Next". The guides of each minor release are in `website/versioned_docs`.
+
+- **To change a guide,** edit the page in `docs`.
+- **To correct a guide of a release,** make the same change in `docs` and in `website/versioned_docs`, in one commit. If the release has a branch, such as `release/0.1`, add the commit there too. Otherwise, the next patch release does not have the correction.
+- **Before a release,** set its version in the guides and in `deploy`, because people install from its tag. Check the changes with `git diff`, and commit them as `docs`. For example, if `0.1.1` follows `0.1.0`:
+
+    ```bash
+    sed -i '/scanner-clamav/!s/0\.1\.0/0.1.1/g' $(git grep -lF 0.1.0 -- docs deploy ':!docs/development.md')
+    ```
+
+- **After a release,** copy its guides to the website, and open a pull request. `v0.1.1` replaces the guides of `v0.1.0`, and `v0.2.0` adds new ones.
+
+    ```bash
+    git fetch --tags
+    scripts/docs-version.sh v0.1.1
+    ```
+
+    The script stops if it would remove a correction, and shows it.

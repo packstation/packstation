@@ -106,7 +106,7 @@ If one of the parts is missing:
 
 ## Start it with Compose
 
-[deploy/compose/compose.scanner.yaml](https://github.com/packstation/packstation/blob/v0.1.0/deploy/compose/compose.scanner.yaml) runs a worker and the container image of your scanner. Your service must listen on port 8000. The container runs as the user `65532`, and it can only write to `/tmp`.
+[deploy/compose/compose.scanner.yaml](https://github.com/packstation/packstation/blob/v0.1.1/deploy/compose/compose.scanner.yaml) runs a worker and the container image of your scanner. Your service must listen on port 8000. The container runs as the user `65532`, and it can only write to `/tmp`.
 
 1. **Set the name and the image** in `site/.env`, and add the file to `COMPOSE_FILE`:
 
