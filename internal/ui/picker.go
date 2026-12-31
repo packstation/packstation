@@ -107,7 +107,7 @@ func (v *visit) readPicker(p *picker) error {
 	same := slices.DeleteFunc(slices.Clone(found), func(e entry) bool {
 		return e.Exact || e.ID != p.Text && !e.called(p.Text) && !strings.EqualFold(e.Email, p.Text)
 	})
-	if exact := slices.IndexFunc(same, func(e entry) bool { return e.ID == p.Text }); exact >= 0 {
+	if exact := slices.IndexFunc(same, func(e entry) bool { return e.ID == p.Text }); exact >= 0 && !(same[exact].Group && slices.ContainsFunc(same, func(e entry) bool { return !e.Group })) { // the ID of a group is its name, which a user can have too
 		same = same[exact : exact+1]
 	}
 	switch {

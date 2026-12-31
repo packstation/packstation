@@ -295,6 +295,9 @@ func (v *visit) released(f file) (*released, error) {
 		case !r.Confirmable && v.me.covers("submissions:release", f): // for example another account of theirs
 			out.NotToMe = "Somebody in this release counts as you, so another releaser has to confirm it"
 		}
+		if f.own() && !v.me.covers("submissions:release-own", f) {
+			out.NotToMe = "" // the upload is what stops them first
+		}
 		out.Another = releaser && (out.NotToMe != "" || out.Own && !r.Confirmable)
 		out.Confirm = releaser && r.Confirmable && !out.Another
 	}

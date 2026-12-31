@@ -190,3 +190,31 @@ func TestConfirmToSelf(t *testing.T) {
 		t.Errorf("refused: status %d", w.Code)
 	}
 }
+
+// Why somebody cannot confirm a paused release: with the permission Release own uploads it is the recipient, without it the upload.
+func TestPausedToSelfAndOwnUpload(t *testing.T) {
+	const recipient, permission, address = "Another releaser has to confirm a release to you", "Only someone with the permission Release own uploads can confirm", "email address is missing"
+	for _, reason := range []string{"source_not_in_use", "service_account_not_confirmed", "no_address"} {
+		for _, own := range []bool{true, false} {
+			permissions, want := `"submissions:release"`, permission
+			if reason == "no_address" {
+				want = address
+			}
+			if own {
+				permissions, want = permissions+`,"submissions:release-own"`, recipient
+			}
+			answers := pausedAnswers(`200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read",`+permissions+`,"releases:read","releases:revoke"],"limits":[]}`, "false")
+			answers[oneFile] = strings.TrimSuffix(answers[oneFile], "}") + `,"own_upload":true,"own_upload_reason":"` + reason + `","release_to_self":false,"releaser_in_group_can_download":false}`
+			answers[oneRelease] = strings.Replace(answers[oneRelease], `"users":[]`, `"users":[{"id":"usr_9","name":"Rob"}]`, 1)
+			h, _, _ := newUI(t, answers)
+			page := text(ask(h, "GET", "/files/sub_1"))
+			has(t, reason, page, want)
+			for _, other := range []string{recipient, permission, address} {
+				if other != want {
+					hasNot(t, reason, page, other)
+				}
+			}
+			hasNot(t, reason, page, "Confirm Release")
+		}
+	}
+}
