@@ -209,15 +209,16 @@ const back = async (what) => {
   return false;
 };
 // The page before must still be as it was. Chrome also forgets pages by itself, for example when the computer is short of memory. Only
-// then the check tries once more: again leads to the same place.
-const BY_ITSELF = ['CacheLimit', 'CacheFlushed', 'Timeout', 'RendererProcessKilled', 'RendererProcessCrashed'];
+// then the check tries again, up to five times in all: again leads to the same place. IgnoreEventAndEvict comes in up to one of three
+// tries, also on a plain page that does nothing. A page that causes it itself fails each time.
+const BY_ITSELF = ['IgnoreEventAndEvict', 'CacheLimit', 'CacheFlushed', 'Timeout', 'RendererProcessKilled', 'RendererProcessCrashed'];
 const stays = async (what, want, again) => {
-  for (const last of [false, true]) {
+  for (let left = 4; ; left--) {
     if (await back(want)) return;
     const type = await run(`performance.getEntriesByType('navigation')[0].type`);
     const why = type === 'reload' ? 'the page has loaded itself again' : lost.join(', ') || 'Chrome had the page';
-    if (last || type === 'reload' || !lost.length || !lost.every((reason) => BY_ITSELF.includes(reason))) return problem(`${what} (${why})`, await run(`location.href`));
-    console.log(`${what} (${why}). Chrome has forgotten the page by itself, once more.`);
+    if (!left || type === 'reload' || !lost.length || !lost.every((reason) => BY_ITSELF.includes(reason))) return problem(`${what} (${why})`, await run(`location.href`));
+    console.log(`${what} (${why}). Chrome has forgotten the page by itself, again.`);
     await again();
   }
 };
