@@ -32,3 +32,4 @@ Check these limitations before you plan an installation.
 
 - Packstation doesn't send emails.
 - The web interface is in English only.
+- In Firefox, a form is empty when you leave it and go back. Packstation doesn't let browsers store its pages, so that nothing is visible after you sign out.

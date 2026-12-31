@@ -103,6 +103,8 @@ If the copy fails, Packstation tries it again, by default three times. Then the 
 
 If the policy has changed, the scan results are too old or the last day has passed, nothing is released, and the request returns `409` with the code `evaluation_outdated`. The file then needs a new decision, or a new scan first.
 
+The same applies if the user who released the file is [blocked](block-users.md) now, or was missing, disabled or expired in the LDAP directory at the last check.
+
 If the server log shows `these are not the bytes that were uploaded`, the bytes in quarantine have changed. Do not retry. Reject the file and investigate what changed them.
 
 ## Revoke a release
