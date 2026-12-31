@@ -115,6 +115,21 @@ See [Configuration](configuration.md#worker) for all settings.
 | Signatures too old | `signatures_too_old` | The signatures are older than `maxSignatureAge` in the [policy](policy.md). Files wait until they are updated. |
 | Signatures without a date | `signatures_undated` | The scanner does not report the age of its signatures. It only gets scans if its `maxSignatureAge` is `any`. |
 
+## Scans of a worker
+
+With the API, you can list what a worker scans now and why earlier attempts failed. `state` is `running`, `ended` or `failed`:
+
+```bash
+curl -s -H "Authorization: Bearer $token" \
+  "https://packstation.example.org/api/v1/components/$id/scans?state=failed" | jq
+```
+
+- Each attempt at a scan is one entry. Packstation deletes it [30 days](configuration.md#jobs) after its end, but keeps the scan results.
+- `submission` and `verdict` are `null` for files that you can't read.
+- `inspection_id` is in the log of the worker as `job_id`.
+
+The list of workers contains the number of running scans, and of attempts that failed in the last 24 hours.
+
 ## Replace a join token
 
 Select **New join token** and confirm, or send `POST /api/v1/components/{id}/join-token`. The old token stops working. A worker that has joined keeps its certificate until it joins again.

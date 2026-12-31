@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/packstation/packstation/internal/component"
+	"github.com/packstation/packstation/internal/inspection"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/policy"
 )
@@ -21,7 +22,7 @@ func (a *api) listComponents(w http.ResponseWriter, r *http.Request, _ caller) e
 	if err != nil {
 		return err
 	}
-	if err := policy.ShowScanners(r.Context(), a.DB, components); err != nil {
+	if err := a.show(r, components); err != nil {
 		return err
 	}
 	writePage(w, components, limit, func(last component.Component) component.Component {
@@ -36,10 +37,38 @@ func (a *api) readComponent(w http.ResponseWriter, r *http.Request, _ caller) er
 		return componentProblem(err)
 	}
 	shown := []component.Component{c}
-	if err := policy.ShowScanners(r.Context(), a.DB, shown); err != nil {
+	if err := a.show(r, shown); err != nil {
 		return err
 	}
 	write(w, http.StatusOK, shown[0])
+	return nil
+}
+
+// show fills in what the API adds to a component. A new one does not need it: it has no scans.
+func (a *api) show(r *http.Request, components []component.Component) error {
+	if err := component.CountScans(r.Context(), a.DB, components); err != nil {
+		return err
+	}
+	return policy.ShowScanners(r.Context(), a.DB, components)
+}
+
+func (a *api) listWorkerScans(w http.ResponseWriter, r *http.Request, c caller) error {
+	state, worker := r.URL.Query().Get("state"), r.PathValue("id")
+	if !inspection.IsAttemptState(state) {
+		return badRequest("state must be running, ended or failed.")
+	}
+	limit, after, err := paging[inspection.AttemptPosition](r)
+	if err != nil {
+		return err
+	}
+	if _, err := component.Read(r.Context(), a.DB, worker); err != nil {
+		return componentProblem(err)
+	}
+	all, err := inspection.ListOfWorker(r.Context(), a.DB, c.User, worker, state, a.MaxScanTime, after, limit+1)
+	if err != nil {
+		return err
+	}
+	writePage(w, all, limit, inspection.WorkerScan.Position)
 	return nil
 }
 

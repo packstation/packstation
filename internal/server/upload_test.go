@@ -152,7 +152,7 @@ func newContent(t *testing.T) *uploads {
 	u.files.Store, u.files.Log = u.store, log
 	u.released = &memory{}
 	u.releases = &release.Releases{DB: db, Queue: queue.New(db, queue.Config{Hold: time.Minute, Attempts: 2}), Quarantine: u.store, Store: u.released, KeepEnded: u.files.KeepFinished, Log: slog.New(slog.DiscardHandler)}
-	u.plain = Handler(Options{DB: db, Submissions: u.files, Releases: u.releases, Tokens: tokens{}, Log: log})
+	u.plain = Handler(Options{DB: db, Submissions: u.files, Releases: u.releases, MaxScanTime: time.Hour, Tokens: tokens{}, Log: log})
 	u.Handler = checkContract(t, u.plain)
 	return u
 }

@@ -189,7 +189,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		}
 	}
 	tokens := verifiers(providers, cfg.Auth.Proxy, log)
-	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Releases: releases, Ready: ready, Proxies: proxies, HSTSMaxAge: cfg.TLS.HSTSMaxAge, Log: log}
+	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Releases: releases, MaxScanTime: cfg.Jobs.MaxScanTime, Ready: ready, Proxies: proxies, HSTSMaxAge: cfg.TLS.HSTSMaxAge, Log: log}
 	options.SignInSources = signInSources(cfg, ldap, refused)
 	if options.Browsers = browsers(cfg, providers, tokens, db, log); key != nil {
 		address, _ := url.Parse(cfg.UI.PublicURL) // it was checked

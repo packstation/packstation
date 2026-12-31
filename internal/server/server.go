@@ -60,6 +60,8 @@ type Options struct {
 	Submissions *submission.Submissions
 	// Releases are the files that have left quarantine.
 	Releases *release.Releases
+	// MaxScanTime is the longest time for one attempt at a scan.
+	MaxScanTime time.Duration
 	// Ready reports whether the database and the stores can be reached.
 	Ready func(context.Context) error
 	// Proxies are the reverse proxies whose X-Forwarded-For names the client.
@@ -164,6 +166,7 @@ func (a *api) routes() []route {
 
 		{pattern: "GET /api/v1/components", action: "component.list", query: []string{"limit", "cursor"}, handler: a.listComponents, needs: []access.Permission{access.ComponentsManage}},
 		{pattern: "POST /api/v1/components", action: "component.create", handler: a.createComponent, needs: []access.Permission{access.ComponentsManage}},
+		{pattern: "GET /api/v1/components/{id}/scans", action: "component.list_scans", query: []string{"state", "limit", "cursor"}, handler: a.listWorkerScans, needs: []access.Permission{access.ComponentsManage}},
 		{pattern: "GET /api/v1/components/{id}", action: "component.read", handler: a.readComponent, needs: []access.Permission{access.ComponentsManage}},
 		{pattern: "DELETE /api/v1/components/{id}", action: "component.delete", handler: a.removeComponent, needs: []access.Permission{access.ComponentsManage}},
 		{pattern: "POST /api/v1/components/{id}/join-token", action: "component.token", handler: a.createJoinToken, needs: []access.Permission{access.ComponentsManage}},
