@@ -29,7 +29,7 @@ In the form of **Assign Role**:
 - **Uploads from** [limits a releaser or a security officer](#limit-a-releaser) to the files of certain groups or users. The form names the selected roles that this limit does not change.
 - **Last day** is the last day on which the grants are valid, in the zone of `ui.timeZone`. A role that the group or user already has keeps its own.
 
-The form saves one role after the other. If one fails, the page shows what is saved, and **Retry** sends only the rest.
+The form saves one role after the other. If one fails, select **Retry** to save the rest.
 
 ## Grant a role to a group
 

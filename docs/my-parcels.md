@@ -1,19 +1,19 @@
 # My Parcels
 
-Open **My Parcels** to track the files you sent and to get the files that were released to you. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **My Parcels** to track the files you sent and to download the files you received. Requires [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
 - **Sent** lists the files you uploaded. Requires the `submitter` role.
-- **Received** lists the files that were released to you or to one of your groups. You can [download](downloads.md) them there, without a role.
+- **Received** lists the files that were released to you or to one of your groups. You can [download](downloads.md) them there. This doesn't require a role.
 
-A file that ended more than 30 days ago is under **Older files**. The search finds it too.
+A file moves to **Older files** 30 days after it has expired or was rejected, revoked or cancelled. You can still search for it.
 
 ## Track a file
 
-Open a file to see its status, its scan results and its history. A file is addressed to users, groups or everyone. Once it is **Released**, the page shows who can download it, and until when. If you asked for another last day, it shows both.
+Open a file to see its status, scan results and history. After the release, you can also see the recipients and the last day for downloads.
 
 ## Withdraw a file
 
-You can withdraw a file before it is released: open it and select **Withdraw file**. This cannot be undone.
+You can withdraw a file until its release starts: open it and select **Withdraw file**. This cannot be undone.
 
 ## Upload a new version
 
@@ -23,18 +23,18 @@ On a rejected file, select **Upload a new version**, and answer the questions of
 
 | My Parcels | API | Meaning |
 |---|---|---|
-| Uploading | `RECEIVING` | The file is not complete yet |
-| Waiting for scan | `QUARANTINED` | The file is complete. If a scanner is not ready, the page of the file names it, and the scan starts automatically later. |
+| Uploading | `RECEIVING` | The upload is not complete yet |
+| Waiting for scan | `QUARANTINED` | The upload is complete. If a scanner isn't ready, the scan starts automatically later. |
 | Scanning | `INSPECTING` | Scanners check the file |
 | Scan incomplete | `INSPECTION_FAILED` | A scanner failed, or its result cannot be used. A releaser can [scan the file again](#scan-a-file-again). |
-| Checking policy | `EVALUATING` | The policy decides what happens next |
-| Waiting for release | `PENDING_RELEASE` | A releaser has to decide |
+| Checking policy | `EVALUATING` | Packstation applies the [policy](policy.md) to the scan results |
+| Waiting for release | `PENDING_RELEASE` | A releaser has to release or reject the file |
 | Releasing | `RELEASING` | The file is being copied to the release store |
 | Release failed | `RELEASE_FAILED` | The copy failed, or the release expired before it was complete. A releaser can [retry it](shipments.md#retry-a-failed-release). |
 | Released | `RELEASED` | The file can be [downloaded](downloads.md) |
-| Rejected | `REJECTED` | The file is not released |
+| Rejected | `REJECTED` | The policy or a releaser rejected the file. You can find the reason on its page. |
 | Cancelled | `CANCELLED` | The file was withdrawn, the upload was not complete in time, or the file [waited for too long](#files-that-wait-for-too-long) |
-| Revoked | `REVOKED` | The file can no longer be downloaded |
+| Revoked | `REVOKED` | The release was ended early. The file can no longer be downloaded. |
 | Expired | `EXPIRED` | The download period has ended. A releaser can [release the file again](shipments.md#release-an-expired-file-again) for some time. |
 
 ## Scan results
@@ -51,27 +51,30 @@ The [policy](policy.md#settings) sets what happens with each result. If several 
 
 ## Scan a file again
 
-A file in the state Scan incomplete stays there until you scan it again or withdraw it, for [30 days at most](#files-that-wait-for-too-long). An [expired file](shipments.md#release-an-expired-file-again) can be scanned again too. Requires the `releaser` role.
+You can repeat the scan of a file in the state Scan incomplete and of an [expired file](shipments.md#release-an-expired-file-again). Requires the `releaser` role. Without a new scan, Packstation [cancels a file in the state Scan incomplete after 30 days](#files-that-wait-for-too-long).
 
 Select **Scan again** on the page of the file, or in [Shipments](shipments.md) under **Needs a retry**. With the API, call `POST /api/v1/submissions/{id}/retry`. Packstation still uses the earlier results too, so a new scan does not clear a file that a scanner found suspicious.
 
-If the scanner [stopped](workers.md#start-a-worker-without-compose) while it scanned the file, the new scan starts after a pause of up to 20 minutes, or longer if other files of the uploader also keep stopping the scanner. The page of the file shows when.
+If the scanner [stopped](workers.md#start-a-worker-without-compose) while it scanned the file, the new scan starts after a pause of up to 20 minutes, or longer if other files of the uploader also keep stopping the scanner. You can see the start time on the page of the file.
 
 If the server log shows that a file in quarantine is missing, first check that its volume is mounted and that the [storage settings](configuration.md#storage) are right.
 
 ## Files with malware
 
-A file in which a scanner found malware is rejected, and Packstation deletes it from quarantine within an hour. If the malware is found when an expired file is scanned again, the copy in the release store is deleted too. The record of the file stays, with its SHA-256, the scan results and the history.
+If a scanner finds malware, Packstation rejects the file and deletes it from quarantine within an hour. If an expired file is scanned again and contains malware, its copy in the release store is deleted too. You can still see the SHA-256, the scan results and the history of the file.
 
-To examine such files, keep them for some time with [`uploads.keepMalware`](configuration.md#uploads). This setting doesn't apply to files that a person rejected: they stay for `uploads.keepFinished`.
+To examine such files, keep them for some time with [`uploads.keepMalware`](configuration.md#uploads). This setting doesn't apply to files that a releaser rejected. Packstation keeps rejected files for `uploads.keepFinished`.
 
 ## Files that wait for too long
 
-If nothing happens to a file for 30 days, Packstation cancels it, and the uploader can read the reason. The page of the file shows the date. When less than 7 days are left, [Shipments](shipments.md) shows the remaining time. This applies in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed, and in the state Scanning while no scan runs, for example because one of several scanners is not ready. Every state change and every start of a scan begins a new period. A running scan is never cancelled for this reason. After a [restore](backup.md#restore), the period begins at the end of restore mode.
+Packstation cancels a file if nothing happens to it for 30 days. You can find the planned date on the page of the file. After the file was cancelled, you can find the reason there. If less than 7 days are left, you can also see the remaining time in [Shipments](shipments.md).
 
-If a scanner will not come back, remove its block from `scanners` in the [policy](policy.md). Files that only wait for this scanner are then evaluated without it.
+- **States:** files are cancelled in the states Waiting for scan, Scan incomplete, Waiting for release and Release failed. In the state Scanning, they are only cancelled if no scan is running, for example because one of several scanners isn't ready.
+- **Start:** the 30 days start again after every state change and at the start of every scan. After a [restore](backup.md#restore), they start at the end of restore mode.
 
-An admin can change the time with [`uploads.keepWaiting`](configuration.md#uploads). With the API, `cancelled_after` of the submission is the time at which the file is cancelled.
+If a scanner will not come back, an admin can remove its block from `scanners` in the [policy](policy.md). Packstation then continues without it.
+
+An admin can change the time with [`uploads.keepWaiting`](configuration.md#uploads). In the API, `cancelled_after` of the submission contains the planned date.
 
 ## With the API
 

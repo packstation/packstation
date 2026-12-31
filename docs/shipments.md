@@ -1,8 +1,8 @@
 # Shipments
 
-Open **Shipments** to see the files you may release. Requires the `releaser`, `security_officer` or `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **Shipments** to check files and to release or reject them. Requires the `releaser`, `security_officer` or `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
-A [custom role](roles.md#custom-roles) with **See all files** opens **Shipments** too. Without **Release files**, you see every file the role covers, but not **Paused**, and only the buttons for what you may do.
+You can also open **Shipments** with a [custom role](roles.md#custom-roles) that has **See all files**. If the role doesn't have **Release files**, you see all files that it covers, but no paused releases. You can only use the buttons that the role allows.
 
 | Tab | Files | Order |
 |---|---|---|
@@ -11,27 +11,27 @@ A [custom role](roles.md#custom-roles) with **See all files** opens **Shipments*
 | Paused | Releases that wait for a [confirmation after a restore](#confirm-releases-after-a-restore) | Newest release first |
 | All files | Every [state](my-parcels.md#states) | Newest upload first |
 
-**Waiting for release** shows the [result of the scan](my-parcels.md#scan-results), the uploader, the requested audience, and how long the file has been waiting.
+Before you release a file, check its [scan result](my-parcels.md#scan-results), the uploader and the requested audience.
 
-- If something failed, start it again: **Scan again** for a [scan](my-parcels.md#scan-a-file-again), **Retry** for a [release](#retry-a-failed-release).
-- Your own uploads are in the list too. Another releaser has to release them, unless you have the permission [`submissions:release-own`](roles.md#own-uploads).
-- With a [limited role](roles.md#limit-a-releaser), the list only contains your own uploads and the files of the groups and users shown next to its title. The numbers on the tabs count only these files.
-- If no worker can scan with a scanner that the policy requires, a warning with a link to [Workers](workers.md) is shown above the list. Only users who can manage workers see it.
+- If a [scan](my-parcels.md#scan-a-file-again) failed, select **Scan again**. If a [release](#retry-a-failed-release) failed, select **Retry**.
+- Your own uploads are in the list too, but another releaser has to release them, unless you have the permission [`submissions:release-own`](roles.md#own-uploads).
+- With a [limited role](roles.md#limit-a-releaser), you only see your own uploads and the files of certain groups and users. Their names are next to the title of the list. The numbers on the tabs only include these files.
+- If a scanner that the policy requires isn't ready on any worker, users who can manage [workers](workers.md) see a warning above the list.
 - **Misleading name** marks a filename with characters that change how other programs display it. Packstation shows their code points instead, for example `invoice[U+202E]fdp.exe`.
 
-Open a file for its details and its history. The page also tells you if the same content was uploaded before, or refused: a releaser rejected it, its release was revoked, or a scanner found malware in it. You might not have access to that earlier upload.
+Open a file to see its details and its history. You also see a note if the same content was uploaded or refused before. Refused means that a releaser rejected it, its release was revoked, or a scanner found malware in it. You might not have access to the earlier upload.
 
 In the API, `refused_before` is `true` if the same content was [refused in another upload](policy.md#rules). For your own uploads, the field is missing.
 
 ## Release a file
 
-1. Select the file, then **Release**. The form starts with the requested audience.
-2. In **For**, add or remove users and groups. If the uploader is not in the list, they are the first suggestion.
-3. **Last day** shows when the release ends by the [policy](policy.md), by default 24 hours after it starts. If the uploader asked for an earlier day, that day is filled in. If it has passed, choose another day. If you choose a day, the release ends at the end of it. The policy can limit how long a release lasts.
+1. Open the file and select **Release**. The form already contains the requested audience.
+2. Under **For**, add or remove users and groups. If the uploader is missing, select the field and choose the first suggestion to add them.
+3. Check the **Last day**. The form uses the default of the [policy](policy.md), 24 hours in a new installation, or the day that the uploader asked for if it is earlier. If that day has passed, choose another one. If you choose a day, the release ends at the end of that day. The policy can limit how long a release lasts.
 4. Enter a reason and answer the questions, if there are any. The [Approval Form](forms.md#approval-form) can make the reason optional, except for your own uploads and files with the result Suspicious, Not fully scanned or Unsupported format.
 5. Select **Release File**.
 
-The button has another name if you should check the file first. If several rows match, the button has the first of these names:
+If the file needs a closer check, the button has one of these names. If several cases match, it has the first one:
 
 | Button | When |
 |---|---|
@@ -41,7 +41,7 @@ The button has another name if you should check the file first. If several rows 
 
 Packstation evaluates the policy again with this audience, then copies the file to the release store. It compares the SHA-256 of the copy with the upload. The state changes from `RELEASING` to `RELEASED` when the copy is complete.
 
-A release applies to the scan result and policy version on the page. If one of them has changed, nothing is released:
+If something has changed since you opened the page, the file isn't released:
 
 | Message | What to do |
 |---|---|
@@ -69,7 +69,7 @@ By default, you can't [release a file to yourself](policy.md#releases-to-the-rel
    ```
 
 - `audience` can contain `groups`, `users` and `"uploader": true`. It replaces the audience the uploader requested. Packstation must know the groups: a group of your identity provider is added when one of its members signs in for the first time. To use it earlier, [add it](groups.md#display-names-for-groups).
-- `expires_at` is optional, and at most 10 years ahead, or `max_expires_after` seconds if the `evaluation` contains a number there. A later time returns `422 invalid`. Without `expires_at`, the release ends after `default_expires_after` seconds, also a value of the `evaluation`, even if the uploader asked for another end: that is `requested_expires_at` of the file. If the time passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
+- `expires_at` is optional. It can be at most 10 years ahead, or `max_expires_after` seconds if the `evaluation` contains this limit. A later time returns `422 invalid`. Without `expires_at`, the release ends after the number of seconds in `default_expires_after` of the `evaluation`, even if the uploader asked for another end. To use the end that the uploader asked for, send `requested_expires_at` of the file as `expires_at`. If the time passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
 - `reason` is required, unless the [Approval Form](forms.md#approval-form) makes it optional. It is always required for your own uploads and for files that a scanner didn't find clean. Your own uploads also require the permission [`submissions:release-own`](roles.md#own-uploads). See [who can read it](forms.md#who-can-see-the-reason-and-the-answers).
 - `compliance` contains the answers to the Approval Form, for example `{"form_version": "approval-2", "answers": {"change_ticket": "CHG-2041"}}`. It is only required if the form has required questions. Set `form_version` to make sure that the questions haven't changed since you read them.
 
@@ -77,7 +77,7 @@ By default, you can't [release a file to yourself](policy.md#releases-to-the-rel
 |---|---|---|
 | `403` | `own_upload` | You uploaded the file, or you are responsible for the service account that did. Also returned if the uploader's identity provider isn't configured any more, or the uploader hasn't signed in since its address was changed: `own_upload_reason` of the submission is `source_not_in_use`, and the release requires `submissions:release-own`. The same applies to `service_account_not_confirmed`, if the service account wasn't [confirmed](change-provider.md#confirm-service-accounts) when the file was uploaded. With `same_address` and `no_address`, the file could be from [another account of yours](local-users.md#accounts-of-the-same-person). |
 | `409` | `evaluation_outdated` | The evaluation, the policy or the age of the scan results changed. Read the file again before you decide. |
-| `409` | `state_conflict` | The file cannot be released in its current state, for example because another releaser was faster. An expired file needs `after_release_id`. |
+| `409` | `state_conflict` | The file cannot be released in its current state, for example because another releaser has already released it. An expired file needs `after_release_id`. |
 | `409` | `form_outdated` | The approval form has changed since the version in `form_version`. Read it again. |
 | `409` | `file_removed` | The release has expired, and the file is no longer in quarantine. Upload it again. |
 | `422` | `invalid` | The reason or a required answer is missing, or Packstation does not know a group or user of the audience. `fields` contains the place, for example `compliance.answers.change_ticket` or `audience.groups[0]`. |
@@ -86,9 +86,9 @@ By default, you can't [release a file to yourself](policy.md#releases-to-the-rel
 
 ## Reject a file
 
-Select **Reject** and enter a reason. The uploader can read it. You can reject files in the states `PENDING_RELEASE`, `INSPECTION_FAILED`, `RELEASING` and `RELEASE_FAILED`, and [expired files](#release-an-expired-file-again) that can still be released again. This cannot be undone, but the file can be uploaded again.
+Select **Reject** and enter a reason for the uploader. You can reject files in the states `PENDING_RELEASE`, `INSPECTION_FAILED`, `RELEASING` and `RELEASE_FAILED`, and [expired files](#release-an-expired-file-again) that can still be released again. This cannot be undone, but the file can be uploaded again.
 
-Rejecting a file in the state `RELEASING` stops the release and deletes the copy, for example if the release store is down. If the page shows that the file is already released, or the API returns `409`, [revoke the release](#revoke-a-release) instead.
+Rejecting a file in the state `RELEASING` stops the release and deletes the copy, for example if the release store is down. If the file is already released, you can't reject it, and the API returns `409`. [Revoke the release](#revoke-a-release) instead.
 
 With the API:
 
@@ -101,7 +101,7 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 
 If the copy fails, Packstation tries it again, by default three times. Then the state is `RELEASE_FAILED`. Check the server log and the [storage](configuration.md#storage), then select **Retry**, or call `POST /api/v1/submissions/{id}/retry`. The file is released to the same audience.
 
-If the policy has changed, the scan results are too old or the last day has passed, nothing is released, and the request returns `409` with the code `evaluation_outdated`. The file then needs a new decision, or a new scan first.
+If the policy has changed, the scan results are too old or the last day has passed, the file isn't released, and the request returns `409` with the code `evaluation_outdated`. Packstation then applies the current policy, or scans the file again first. If the policy requires an approval, the file waits in **Shipments** for a releaser.
 
 The same applies if the user who released the file is [blocked](block-users.md) now, or was missing, disabled or expired in the LDAP directory at the last check.
 
@@ -109,7 +109,7 @@ If the server log shows `these are not the bytes that were uploaded`, the bytes 
 
 ## Revoke a release
 
-Open the released file, select **Revoke** and enter a reason. The uploader and the recipients can read it. New downloads are refused at once, and running downloads end within a minute. Copies that were already downloaded are not affected. This cannot be undone: to share the file again, upload it again.
+Open the released file, select **Revoke** and enter a reason for the uploader and the recipients. New downloads are refused at once, and running downloads end within a minute. Copies that were already downloaded are not affected. This cannot be undone: to share the file again, upload it again.
 
 With the API, `$release` is the `release_id` of the submission:
 
@@ -128,7 +128,7 @@ packstation revoke rel_... --reason "Wrong version"
 
 Every release ends automatically. Its state changes to `EXPIRED` within about a minute, but downloads are refused from the exact time.
 
-The default is `expireAfter` in the [policy](policy.md), 24 hours in a new installation. It can be from `1h` to `3650d` (10 years), but Packstation isn't an archive: [keep the original](backup.md#backup) somewhere else. A releaser can choose another end for a release, at most 10 years ahead, or `maxExpireAfter` if the policy sets it. An automatic release has the default, or ends earlier if the uploader asked for that. A new policy does not change the end of a release that has already started.
+The default is `expireAfter` in the [policy](policy.md), 24 hours in a new installation. It can be from `1h` to `3650d` (10 years), but Packstation isn't an archive: [keep the original](backup.md#backup) somewhere else. A releaser can choose another end, at most 10 years ahead. The policy can set a shorter limit with `maxExpireAfter`. An automatic release uses the default, or the end that the uploader asked for if it is earlier. A new policy does not change the end of a release that has already started.
 
 Packstation deletes the file of a revoked or expired release after [`uploads.keepFinished`](configuration.md#uploads). The record of the release and its history stay.
 
@@ -136,7 +136,7 @@ Packstation deletes the file of a revoked or expired release after [`uploads.kee
 
 After a release has expired, the file can be released again for some time, with another audience and expiry. A revoked file cannot.
 
-Open the file, for example in **Shipments > All files** with the state **Expired**. **Can be released again** shows until when: [`uploads.keepFinished`](configuration.md#uploads) after the release has expired, 7 days by default. After that, upload the file again.
+Open the file, for example in **Shipments > All files** with the state **Expired**. You can release it again until the time under **Can be released again**, by default 7 days after the release has expired ([`uploads.keepFinished`](configuration.md#uploads)). This is only possible if the release didn't last longer than that. Otherwise, upload the file again.
 
 - **Release Again** opens the same form as [the first time](#release-a-file), with the audience of the last release. It requires the same permissions, and the policy is evaluated again.
 - If the scan results are too old for a release, the button is **Scan again** instead. Afterwards the file waits for a release, even if a policy rule releases such files automatically.
@@ -151,16 +151,16 @@ With the API:
 `release_again_until` of the submission is the end of this period. After that, all three requests return `409` with the code `file_removed`.
 
 > [!WARNING]
-> If a release lasts longer than `uploads.keepFinished`, you can't release the file again afterwards. The file is deleted from quarantine while the release is still active. The release form shows this next to the last day.
+> If a release lasts longer than `uploads.keepFinished`, you can't release the file again afterwards, because Packstation deletes it from quarantine while the release is still active. The release form also shows a warning.
 
-Each release has its own ID, audience and expiry. `release_id` of the submission is the newest one. To list all of them, use `GET /api/v1/releases?submission_id=$id`.
+Each release has its own ID, audience and expiry. `release_id` of the submission is the ID of the newest release. To list all releases, use `GET /api/v1/releases?submission_id=$id`.
 
 ## Confirm releases after a restore
 
 After a [restore from a backup](backup.md#restore), all active releases are paused, because some of them could have been revoked since the backup. These files can't be downloaded until you confirm their release.
 
 1. Open **Shipments > Paused**. The tab only appears while a release is paused.
-2. Select a file and look at the release: the audience, the releaser and the reason.
+2. Select a file and check the audience, the releaser and the reason of the release.
 3. Select **Confirm Release**. If you are not sure, select **Revoke**.
 
 With the API:
@@ -202,7 +202,7 @@ With the API:
       -d "{\"reason\": \"Compared with the exported events\", \"restored_at\": $at}" | jq
     ```
 
-    The response contains the number of `confirmed` releases and of releases that stay paused: `missing` have lost their file, and `own` are your own uploads and releases that name you. If the request fails, send it again: it continues with the rest. `409 state_conflict` means that the database was restored again. Start again with step 1.
+    The response contains the number of `confirmed` releases and of releases that stay paused: `missing` have lost their file, and `own` are your own uploads and releases to yourself. If the request fails, send it again: it continues with the rest. `409 state_conflict` means that the database was restored again. Start again with step 1.
 
 ## Search
 
@@ -211,7 +211,7 @@ With the API:
 
 On a phone, the uploader and the state are under **More filters**.
 
-If no file matches, **Search all files** repeats the search in every state. **No file that you can release matches** means that there can be a matching file, but your roles don't allow you to release it.
+If no file matches, **Search all files** repeats the search in every state. **No file that you can release matches** means that a matching file might exist, but your roles don't allow you to release it.
 
 ## API
 
@@ -233,6 +233,6 @@ Without `state`, it counts all open states: `RECEIVING`, `QUARANTINED`, `INSPECT
 
 With very many open files, counting takes a few seconds. Add `max=1000` to stop at 1000 in each state. `more` in the response lists the states with more files.
 
-With the `admin` role, or a [custom role](roles.md#custom-roles) with the permission `components:manage`, the answer also has `scanners_not_ready`: the scanners that the policy requires and that no worker has [ready](workers.md#states). New uploads wait until one does.
+With the `admin` role, or a [custom role](roles.md#custom-roles) with the permission `components:manage`, the response also contains `scanners_not_ready`: the scanners that the policy requires and that no worker has [ready](workers.md#states). New uploads wait until one does.
 
 Both requests leave out your own uploads if you don't have `submissions:release-own`. Add `include_own=true` to include them. `own_upload_reason` contains the reason why a file is treated as your own upload.
