@@ -86,6 +86,13 @@ func toSelf(ctx context.Context, db querier, p *policy.Policy, releaser access.U
 	return &SelfError{same, a.Uploader && slices.Contains(same, uploader)}
 }
 
+// EndError means that the release would last longer than the policy allows.
+type EndError struct{ Limit time.Duration }
+
+func (e *EndError) Error() string {
+	return "the release would last longer than " + policy.Period(e.Limit)
+}
+
 // DeniedError means that the policy does not allow the audience or the destination.
 type DeniedError struct {
 	Rule    string            // empty: no rule matched, and the policy denies by default
@@ -118,7 +125,7 @@ type Started struct {
 // refused is ErrOutdated, a *DeniedError or a *SelfError. What the transaction has done by then belongs to the refusal, so it has to be
 // committed. After err, it has to be rolled back. err can be access.ErrNotPermitted, workflow.ErrNotAllowed, a
 // *submission.AudienceError, ErrRemoved, ErrOtherRelease, one of compliance.Form.Declare or one of the first errors above.
-// ErrReason and a *compliance.InvalidError can come together.
+// ErrReason and a *compliance.InvalidError can come together, and so can ErrScanReason and an *EndError.
 func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id string, r Request, by audit.Source) (s Started, refused, err error) {
 	user, file, err := access.LockFile(ctx, tx, user, id)
 	switch {
@@ -212,7 +219,13 @@ func (m *Releases) Release(ctx context.Context, tx pgx.Tx, user access.User, id 
 		return s, nil, err
 	}
 	if e.NeedsReason() && r.Reason == "" {
-		return s, nil, ErrScanReason
+		err = ErrScanReason
+	}
+	if r.ExpiresAt != nil && !e.Policy.Permits(e.Input.At, *r.ExpiresAt) {
+		err = errors.Join(err, &EndError{e.Policy.MaxExpireAfter})
+	}
+	if err != nil {
+		return s, nil, err
 	}
 
 	s = Started{Submission: id, State: workflow.Releasing}

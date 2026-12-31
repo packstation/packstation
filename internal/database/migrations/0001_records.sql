@@ -420,7 +420,8 @@ CREATE TABLE evaluations (
     reason_rule     text,
     valid_until     timestamptz,
     evaluated_at    timestamptz NOT NULL,
-    expire_after    bigint NOT NULL -- seconds until a release ends if its releaser does not say when, from the policy
+    expire_after    bigint NOT NULL, -- seconds until a release ends if its releaser does not say when, from the policy
+    max_expire_after bigint CHECK (max_expire_after >= expire_after) -- until the latest end that a releaser can choose. Null: the policy has no limit.
 );
 CREATE INDEX ON evaluations (submission_id, seq);
 CREATE INDEX ON evaluations (submission_id) WHERE reason_code = 'malicious'; -- to delete these files

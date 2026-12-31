@@ -69,7 +69,7 @@ By default, you can't [release a file to yourself](policy.md#releases-to-the-rel
    ```
 
 - `audience` can contain `groups`, `users` and `"uploader": true`. It replaces the audience the uploader requested. Packstation must know the groups: a group of your identity provider is added when one of its members signs in for the first time. To use it earlier, [add it](roles.md#display-names-for-groups).
-- `expires_at` is optional, and at most 10 years ahead. Without it, the release ends after `default_expires_after` seconds, a value of the `evaluation`. If the time passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
+- `expires_at` is optional, and at most 10 years ahead, or `max_expires_after` seconds if the `evaluation` contains a number there. A later time returns `422 invalid`. Without `expires_at`, the release ends after `default_expires_after` seconds, also a value of the `evaluation`. If the time passes before the copy is complete, the file is not released and the state changes to `RELEASE_FAILED`.
 - `reason` is required, unless the [Approval Form](compliance-form.md#approval-form) makes it optional. It is always required for your own uploads and for files that a scanner didn't find clean. Your own uploads also require the permission [`submissions:release-own`](roles.md#own-uploads). See [who can read it](compliance-form.md#who-can-see-the-reason-and-the-answers).
 - `compliance` contains the answers to the Approval Form, for example `{"form_version": "approval-2", "answers": {"change_ticket": "CHG-2041"}}`. It is only required if the form has required questions. Set `form_version` to make sure that the questions haven't changed since you read them.
 
@@ -126,7 +126,7 @@ packstation revoke rel_... --reason "Wrong version"
 
 Every release ends automatically. Its state changes to `EXPIRED` within about a minute, but downloads are refused from the exact time.
 
-The default is `expireAfter` in the [policy](policy.md), 24 hours in a new installation. It can be from `1h` to `3650d` (10 years), but Packstation isn't an archive: [keep the original](backup.md#backup) somewhere else. A releaser can choose another end for a release. An automatic release always has the default. A new policy does not change the end of a release that has already started.
+The default is `expireAfter` in the [policy](policy.md), 24 hours in a new installation. It can be from `1h` to `3650d` (10 years), but Packstation isn't an archive: [keep the original](backup.md#backup) somewhere else. A releaser can choose another end for a release, at most 10 years ahead, or `maxExpireAfter` if the policy sets it. An automatic release always has the default. A new policy does not change the end of a release that has already started.
 
 Packstation deletes the file of a revoked or expired release after [`uploads.keepFinished`](configuration.md#uploads). The record of the release and its history stay.
 

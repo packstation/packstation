@@ -17,6 +17,7 @@ import (
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/compliance"
 	"github.com/packstation/packstation/internal/legible"
+	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/submission"
 	"github.com/packstation/packstation/internal/workflow"
@@ -112,6 +113,7 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 	err = a.once(w, r, c, body, http.StatusAccepted, func(tx pgx.Tx) (any, error) {
 		s, refused, err := a.Releases.Release(r.Context(), tx, c.User, c.upload, request, c.source)
 		self, denied, unknown, answers := (*release.SelfError)(nil), (*release.DeniedError)(nil), (*submission.AudienceError)(nil), (*compliance.InvalidError)(nil)
+		end := (*release.EndError)(nil)
 		switch {
 		case errors.As(err, &unknown):
 			return nil, invalid(sent.unknown("audience", unknown)...)
@@ -134,8 +136,15 @@ func (a *api) releaseSubmission(w http.ResponseWriter, r *http.Request, c caller
 			return nil, invalid(wrong...)
 		case errors.Is(err, release.ErrOwnReason):
 			return nil, invalid(field{"reason", "Required when you release your own upload."})
-		case errors.Is(err, release.ErrScanReason):
-			return nil, invalid(field{"reason", "Required because a scanner did not find the file clean."})
+		case errors.Is(err, release.ErrScanReason) || errors.As(err, &end):
+			var wrong []field
+			if errors.Is(err, release.ErrScanReason) {
+				wrong = append(wrong, field{"reason", "Required because a scanner did not find the file clean."})
+			}
+			if errors.As(err, &end) {
+				wrong = append(wrong, field{"expires_at", "The policy allows at most " + policy.Period(end.Limit) + "."})
+			}
+			return nil, invalid(wrong...)
 		case err != nil:
 			return nil, formProblem(err, "")
 		case errors.As(refused, &denied):

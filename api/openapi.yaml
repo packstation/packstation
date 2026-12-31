@@ -4318,6 +4318,11 @@ components:
           format: int64
           minimum: 3600
           description: Seconds from the decision until a release ends, if it has no `expires_at`. Only with `submissions:read`.
+        max_expires_after:
+          type: [integer, "null"]
+          format: int64
+          minimum: 3600
+          description: Seconds from the decision until the latest `expires_at` that the policy allows, its setting `maxExpireAfter`. `null` if the policy has no limit. Only with `submissions:read`.
 
     EvaluationReason:
       type: object
@@ -4352,7 +4357,7 @@ components:
         destination:
           $ref: "#/components/schemas/DestinationName"
           default: central
-        expires_at: {type: [string, "null"], format: date-time, description: "Downloads end at this time, at most 10 years from now. Without it, or with `null`, they end after the default time of the policy: `default_expires_after` of the evaluation. A time in the past is `invalid`. If the file is not copied by then, the release fails."}
+        expires_at: {type: [string, "null"], format: date-time, description: "Downloads end at this time, at most 10 years from now. Without it, or with `null`, they end after the default time of the policy: `default_expires_after` of the evaluation. A time in the past is `invalid`, and so is one after `max_expires_after` of the evaluation. If the file is not copied by then, the release fails."}
         reason:
           description: Required by default. The approval form can make it optional, except for your own uploads and if the `reason.code` of the evaluation is `suspicious`, `unknown` or `unsupported`.
           oneOf:

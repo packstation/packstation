@@ -30,6 +30,7 @@ expireAfter: 1d
 | `rules` | Optional, see [Rules](#rules) |
 | `default` | If no rule matches: `review` or `deny` |
 | `expireAfter` | How long a release lasts unless the releaser sets another end, from `1h` to `3650d` (10 years). A long time doesn't make Packstation an archive: [keep the original](backup.md#backup). |
+| `maxExpireAfter` | Optional: the longest time that a releaser can choose for a release, from `1h` to `3650d`, but not shorter than `expireAfter`. Without it, a release can last up to 10 years. Active releases keep their end if you change it. |
 | `releaseToSelf` | Optional: `true` lets releasers name themselves as a recipient. Default: `false`. See [Releases to the releaser](#releases-to-the-releaser). |
 | `releaserInGroupCanDownload` | Optional: `true` lets releasers download a file that they released to a group they are in. Default: `false` |
 
