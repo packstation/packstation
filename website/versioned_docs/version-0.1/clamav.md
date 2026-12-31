@@ -13,7 +13,7 @@ Follow [Run it without containers](https://github.com/packstation/scanner-clamav
 
 ## Files at the same time
 
-A worker scans one file at a time. A large file can take 20 minutes, and the others wait for it.
+By default, a worker scans one file at a time. A large file can take 20 minutes. If you have only one worker, all other files wait until this scan has finished.
 
 If your users send many or large files, [add another worker](compose.md#more-workers) with its own ClamAV. Scans then also continue while one worker is updated or fails. For a larger company, use at least two.
 

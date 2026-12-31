@@ -228,7 +228,7 @@ COMPOSE_PROJECT_NAME=packstation-worker-2
 
 If Central Packstation is on this host too, and Podman 5 runs as a normal user, set `PACKSTATION_CENTRAL_URL=https://host.containers.internal:9443`: a container cannot reach the address of its own host there. If you use the address of the host, the worker can't join, and its log shows `connection reset by peer`.
 
-When a worker stops, the others take over its scans. To let one worker scan more files instead, see [Files at the same time](clamav.md#files-at-the-same-time).
+When a worker stops, the other workers take over its scans. To let one worker scan more files instead, see [Files at the same time](clamav.md#files-at-the-same-time).
 
 > [!NOTE]
 > Central Packstation doesn't support multiple replicas yet, so run only one. Rate limits and session refresh still rely on in-memory state. Replica support is planned.

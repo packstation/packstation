@@ -38,7 +38,7 @@ Times are whole days such as `3d`, or hours and minutes such as `36h` or `1h30m`
 
 With several scanners, Packstation uses the strictest result: if one of them leads to `deny`, the file is rejected. If one leads to `review`, no rule releases the file, but a `deny` rule can still reject it. If a scanner that is no longer in the policy found something or didn't scan all of the file, that is treated as `review`.
 
-Files with the result `MALICIOUS` are always rejected, as soon as one scanner finds malware, without waiting for the others. The results of the other scanners are then missing. After a false alarm, the file has to be uploaded again, because Packstation [deletes it within an hour](my-parcels.md#files-with-malware), unless `uploads.keepMalware` is set.
+Files with the result `MALICIOUS` are always rejected, as soon as one scanner finds malware, without waiting for the other scanners. Their results are then missing. After a false alarm, the file has to be uploaded again, because Packstation [deletes it within an hour](my-parcels.md#files-with-malware), unless `uploads.keepMalware` is set.
 
 ### Old scan results
 

@@ -64,7 +64,7 @@ You provide and back up the infrastructure. The Compose files and `podman kube p
 ### Ports and access
 
 - **Central** has one port for browsers and API clients, and another one for workers ([internal port](configuration.md#internal-port)).
-- **The worker** has no port for others, except for [metrics](monitoring.md) if you turn them on.
+- **The worker** accepts no connections, except for [metrics](monitoring.md) if you turn them on.
 - **The scanner** answers the worker on port 8000.
 - **The database** has two users: Central connects with limited rights, `packstation migrate` as the owner.
 - **The storage** is only used by Central. Workers get files through Central.
