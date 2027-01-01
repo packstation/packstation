@@ -164,6 +164,7 @@ func Handler(api http.Handler, o Options) http.Handler {
 	mux.HandleFunc("GET /policy", u.page(u.showPolicy))
 	mux.HandleFunc("GET /policy/edit", u.page(u.showPolicyDraft))
 	mux.HandleFunc("POST /policy/edit", u.pageUpTo(maxPolicy, u.changePolicy))
+	mux.HandleFunc("GET "+statisticsPath, u.page(u.showStatistics))
 	mux.HandleFunc("GET /workers", u.page(u.showWorkers))
 	mux.HandleFunc("GET /workers/new", u.page(u.showWorkerForm))
 	mux.HandleFunc("POST /workers/new", u.page(u.addWorker))
@@ -608,6 +609,7 @@ func (v *visit) administration() []section {
 		link{Name: parcelForm.Title, Path: parcelForm.Path, needs: "forms:manage"},
 		link{Name: approvalForm.Title, Path: approvalForm.Path, needs: "forms:manage"})
 	add("System",
+		link{Name: "Statistics", Path: statisticsPath, needs: "statistics:read"},
 		link{Name: "Workers", Path: "/workers", needs: "components:manage"},
 		link{Name: "Sign-in", Path: sourcesPath, Problem: v.me.SignIn, needs: "access:manage"},
 		link{Name: "Audit", Path: "/audit", needs: "audit:read"})

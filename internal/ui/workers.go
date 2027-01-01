@@ -28,6 +28,14 @@ type worker struct {
 
 func (w worker) Address() string { return workersPath + "/" + url.PathEscape(w.ID) }
 
+// Link is Address for those who may open the page. Only they get the ID.
+func (w worker) Link() string {
+	if w.ID == "" {
+		return ""
+	}
+	return w.Address()
+}
+
 // said is the last answer of a worker about one of its scanners.
 type said struct {
 	Scanner    string     `json:"scanner"`

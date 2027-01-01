@@ -107,6 +107,23 @@ const count = (more = 0) => { // of the forms that this tab has sent. Not a time
 const fresh = () => { seen = count(); touched = !!document.querySelector('[data-unsaved], [data-answered], [data-secret], main .error, .blank h1'); };
 for (const type of ['input', 'picked']) document.addEventListener(type, (e) => { if (!e.target.closest('[role=search]')) touched = true; });
 
+// The value of a bar stands above it. Without scripts, the browser shows the title of the bar.
+for (const chart of document.querySelectorAll('.chart')) {
+  const tip = document.createElement('span'), says = new Map([...chart.querySelectorAll('g')].map((g) => [g, g.querySelector('title').textContent]));
+  let on;
+  tip.className = 'tip';
+  for (const title of chart.querySelectorAll('title')) title.remove();
+  const show = (g) => {
+    on?.classList.remove('on'); on = g; tip.remove();
+    if (!g) return;
+    g.classList.add('on'); tip.textContent = says.get(g); chart.append(tip);
+    const all = chart.getBoundingClientRect(), at = g.getBoundingClientRect(), half = tip.offsetWidth / 2;
+    tip.style.left = `${Math.min(Math.max(at.left + at.width / 2 - all.left, half), all.width - half)}px`;
+  };
+  chart.addEventListener('pointerover', (e) => show(e.target.closest('g')));
+  chart.addEventListener('pointerleave', () => show());
+}
+
 // One click, one request.
 document.addEventListener('submit', (e) => {
   const form = e.target;

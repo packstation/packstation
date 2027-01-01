@@ -1,0 +1,36 @@
+{{define "content"}}{{with .Page}}<div class="stats"><div class="page-head"><h1>Statistics</h1></div>
+{{if not .Slow}}<div class="tiles">{{range .Now}}{{if .Link}}<a href="{{.Link}}">{{template "tile" .}}</a>{{else}}<div>{{template "tile" .}}</div>{{end}}{{end}}</div>
+<section aria-labelledby="workers"><h2 id="workers">Workers</h2>
+{{if .Workers}}<table class="table"><caption class="vh">Workers</caption><thead><tr><th scope="col">Name</th><th scope="col" class="w-result">State</th><th scope="col" class="w-wait">Scanning now</th><th scope="col" class="w-day">Signatures</th><th scope="col" class="w-time">Last contact</th></tr></thead><tbody>
+{{range .Workers}}<tr><td>{{with .Link}}<a class="name" href="{{.}}">{{else}}<span class="name">{{end}}{{visible .Name}}{{if .Link}}</a>{{else}}</span>{{end}}</td>
+<td data-label="State">{{template "state" .Condition}}</td>
+{{if .Scans}}<td data-label="Scanning now">{{if .Running}}<span>{{.Busy}}</span>{{else}}<span class="muted">Nothing</span>{{end}}</td>{{else}}<td></td>{{end}}
+{{if .Dated}}<td data-label="Signatures"><span>{{template "signatures" .}}</span></td>{{else}}<td></td>{{end}}
+{{if .Contact}}<td data-label="Last contact"><span class="value">{{.LastContact}}</span></td>{{else}}<td></td>{{end}}</tr>
+{{end}}</tbody></table>{{else}}<p><span class="state t-stop">{{template "icon" "alert"}}No worker</span></p>{{end}}</section>
+<section aria-labelledby="storage"><h2 id="storage">Storage</h2>
+<table class="table"><caption class="vh">Storage</caption><thead><tr><th scope="col">Name</th><th scope="col" class="w-result">State</th><th scope="col" class="w-mid">Files</th><th scope="col" class="w-result">Used</th></tr></thead><tbody>
+{{range .Stores}}<tr><td><span class="name">{{.Name}}</span><small>{{.Where}}</small></td>
+<td data-label="State">{{template "state" .Condition}}</td>
+{{if .Files}}<td data-label="Files"><span class="value">{{.Files}}</span></td>{{else}}<td></td>{{end}}
+<td data-label="Used"><span><span class="value">{{.Used}}</span>{{if ge .Full 0}}<svg class="meter{{with .Tone}} t-{{.}}{{end}}" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="rest" width="100" height="6"/><rect width="{{.Full}}" height="6"/></svg>{{end}}</span></td></tr>
+{{end}}</tbody></table></section>
+{{if .Certificates}}<section aria-labelledby="certificates"><h2 id="certificates">Certificates</h2>
+<table class="table"><caption class="vh">Certificates, the first to expire on top</caption><thead><tr><th scope="col">Name</th><th scope="col" class="w-name">State</th><th scope="col" class="w-result">Expires</th></tr></thead><tbody>
+{{range .Certificates}}<tr><td>{{if .Link}}<a class="name" href="{{.Link}}">{{.Name}}</a>{{else}}<span class="name">{{.Name}}</span>{{end}}<small>{{.What}}</small></td>
+<td data-label="State"><span>{{template "state" .Condition}}{{with .Renewal}}<small>{{.}}</small>{{end}}</span></td>
+{{if .End}}<td data-label="Expires"><span><span class="value">{{day .End}}</span>{{with .Left}}<small>{{.}}</small>{{end}}</span></td>{{else}}<td></td>{{end}}</tr>
+{{end}}</tbody></table></section>{{end}}{{end}}
+<section id="period" aria-labelledby="traffic"><div class="range"><h2 id="traffic">Traffic and scans</h2><nav class="tabs" aria-label="Period">{{range .Periods}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav></div>
+{{if .Slow}}<div class="blank" role="alert"><h2>The numbers take too long</h2><p>{{if .Shorter}}Choose a shorter period{{else}}Try again later{{end}}</p></div>
+{{else}}<p class="help zone">Times in {{zone}}</p>
+<div class="charts">{{range .Charts}}<figure class="chart"><figcaption>{{.Name}}</figcaption><strong class="big">{{.Total}}</strong><span class="top" aria-hidden="true">{{.Top}}</span>
+<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0h100M0 50h100M0 100h100"/>{{range .Bars}}<g><title>{{.Says}}</title><rect class="slot" x="{{.Slot}}" width="{{.Wide}}" height="100"/><rect class="bar" x="{{.X}}" y="{{.Y}}" width="{{.Width}}" height="{{.H}}"/></g>{{end}}</svg>
+<span class="ticks" aria-hidden="true"><span>{{.First}}</span><span>{{.Last}}</span></span></figure>{{end}}</div>
+<details class="help values"><summary>All values</summary><table class="table"><caption class="vh">Traffic and scans, the oldest first</caption><thead><tr><th scope="col">Time</th><th scope="col" class="w-result end">Uploaded</th><th scope="col" class="w-result end">Downloaded</th><th scope="col" class="w-result end">Scans</th></tr></thead><tbody>
+{{range .Values}}<tr><td>{{.At}}</td><td class="end" data-label="Uploaded"><span class="value">{{.Uploaded}}</span></td><td class="end" data-label="Downloaded"><span class="value">{{.Downloaded}}</span></td><td class="end" data-label="Scans"><span class="value">{{.Scans}}</span></td></tr>
+{{end}}</tbody></table></details>
+<div class="sums"><section aria-labelledby="results"><h3 id="results">Scan results</h3><dl>{{range .Results}}<div><dt>{{template "state" .Condition}}</dt><dd class="value">{{.Count}}</dd></div>{{end}}</dl></section>
+<section aria-labelledby="files"><h3 id="files">Files</h3><dl><div><dt>Released by policy</dt><dd class="value">{{.ByPolicy}}</dd></div><div><dt>Released by a person</dt><dd class="value">{{.ByPerson}}</dd></div><div><dt>Rejected</dt><dd class="value">{{.Rejected}}</dd></div>{{with .Median}}<div><dt>Median scan time</dt><dd class="value">{{.}}</dd></div>{{end}}</dl></section></div>{{end}}</section></div>{{end}}{{end}}
+
+{{define "tile"}}<span>{{.Name}}</span><strong class="big">{{.Count}}</strong>{{with .More}}<small>{{.}}</small>{{end}}{{end}}

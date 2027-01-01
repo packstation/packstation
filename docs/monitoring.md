@@ -1,8 +1,21 @@
 # Monitoring
 
-Packstation and its workers expose metrics for Prometheus on a separate port. It is off by default.
+Packstation shows its state and its numbers on a page, and exposes metrics for Prometheus.
+
+## Statistics
+
+**Administration > Statistics** shows:
+
+- what is scanned, waits or is transferred now
+- the state of the workers and the storage
+- when the certificates expire: the one of the address of Packstation, the internal CA, and those of the workers
+- the traffic, the scans and their results in the last 24 hours, 7 days or 30 days
+
+The page needs the `admin` role, or a [custom role](roles.md#custom-roles) with the permission `statistics:read`. It shows no names of users or files.
 
 ## Turn on metrics
+
+Packstation and its workers expose metrics on a separate port. It is off by default.
 
 1. **Set the address** in the configuration of Packstation, and of each worker:
 

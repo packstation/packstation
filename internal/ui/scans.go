@@ -40,10 +40,10 @@ func (w scanWorker) String() string {
 
 // Address is the page of the worker, empty without one or without the right to open it.
 func (w scanWorker) Address() string {
-	if w.ID == "" || w.Removed {
+	if w.Removed {
 		return ""
 	}
-	return worker{ID: w.ID}.Address()
+	return worker{ID: w.ID}.Link()
 }
 
 type result struct {
