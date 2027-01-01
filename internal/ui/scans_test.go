@@ -129,7 +129,7 @@ func TestShowScans(t *testing.T) {
 		"malware before the other scanner was done": {
 			"REJECTED", decided("malicious", "null", ""), grants(step("EVALUATING", "REJECTED", "2026-12-28T09:06:00Z", "policy", "clamav found malware."), scanned, received, started),
 			grants(aScan("yara", first, "cancelled", `"error":null,"evidence":null`), aScan("clamav", first, "finished", found("MALICIOUS", "2026-12-28T09:06:00Z", `,"findings":[{"code":"Win.Sample"}]`))),
-			[]string{"Malware found 28 Dec 2026, 10:06 clamav Malware found Win.Sample yara Stopped", "Rejected by policy 28 Dec 2026, 10:06, policy-17"}, []string{"Failed", "incomplete", "Scan again"},
+			[]string{"Malware found 28 Dec 2026, 10:06 clamav Malware found Win.Sample yara Interrupted", "Rejected by policy 28 Dec 2026, 10:06, policy-17"}, []string{"Failed", "incomplete", "Scan again"},
 		},
 		"failed": {
 			"INSPECTION_FAILED", "", grants(failed, received, started), grants(noAnswer, aScan("yara", first, "finished", found("CLEAN", "2026-12-28T09:05:00Z", ""))),

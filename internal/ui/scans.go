@@ -159,7 +159,7 @@ func (s scan) condition() condition {
 	case s.Status == "failed":
 		return condition{"warn", "stop", "Failed"}
 	case s.Status == "cancelled":
-		return condition{"minus", "closed", "Stopped"}
+		return condition{"minus", "closed", "Interrupted"}
 	case s.Error != "":
 		return condition{"search", "", "Trying again"}
 	}
