@@ -102,6 +102,8 @@ func filled(t *testing.T, page *httptest.ResponseRecorder, do string, changes ..
 		if value, _ := at("value"); inside && name != "" {
 			_, checked := at("checked")
 			switch {
+			case n.Data == "input" && kind == "text": // a field for one line
+				in.Add(name, strings.NewReplacer("\r", "", "\n", "").Replace(value))
 			case n.Data == "input" && (kind != "checkbox" && kind != "radio" || checked):
 				in.Add(name, value)
 			case n.Data == "textarea" && n.FirstChild != nil:
