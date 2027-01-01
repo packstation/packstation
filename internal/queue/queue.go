@@ -611,8 +611,17 @@ func (q *Queue) Expire(ctx context.Context) (n int, err error) {
 	}
 }
 
-// Forget deletes the attempts that ended longer than KeepAttempts ago, and returns how many there were.
+// Forget deletes the attempts that ended longer than KeepAttempts ago, and returns how many there were. It also deletes those that
+// look as if they still run, but whose job is over or in another attempt: a server of version 0.1 that still ran after the update
+// has ended them, and nobody knows when.
 func (q *Queue) Forget(ctx context.Context) (n int, err error) {
+	tag, err := q.db.Exec(ctx, `
+		DELETE FROM scan_attempts a USING jobs j
+		WHERE a.ended_at IS NULL AND j.id = a.job_id AND (j.status <> 'running' OR j.attempts <> a.attempt)`)
+	if err != nil {
+		return 0, fmt.Errorf("delete scan attempts without an end: %w", err)
+	}
+	n = int(tag.RowsAffected())
 	for {
 		tag, err := q.db.Exec(ctx, `
 			DELETE FROM scan_attempts WHERE (job_id, attempt) IN (

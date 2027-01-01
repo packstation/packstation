@@ -218,3 +218,25 @@ func TestForget(t *testing.T) {
 	}
 	exec(t, db, "DELETE FROM scan_attempts WHERE attempt = 2") // the job had only one, see recorded
 }
+
+// A server of version 0.1 that still runs after the update ends and repeats scans without a record of it.
+func TestForgetAttemptsWithoutAnEnd(t *testing.T) {
+	q, db := setup(t)
+	q.cfg.KeepAttempts = 48 * time.Hour
+	var jobs []string
+	for range 3 {
+		stored(t, db, clamav...)
+		jobs = append(jobs, take(t, q, "w1", clamav...).Job)
+	}
+	exec(t, db, "UPDATE jobs SET status = 'finished', error = NULL WHERE id = $1", jobs[0])
+	exec(t, db, "UPDATE jobs SET attempts = 2 WHERE id = $1", jobs[1])
+	if n, err := q.Forget(t.Context()); err != nil || n != 2 {
+		t.Errorf("deleted %d, %v, want 2", n, err)
+	}
+	for i, want := range []string{"", "", "1 w1 running"} {
+		if got := attempts(t, db, jobs[i]); got != want {
+			t.Errorf("job %d: %q, want %q", i, got, want)
+		}
+	}
+	exec(t, db, "UPDATE jobs SET status = 'waiting', attempts = 0 WHERE id <> $1", jobs[2]) // see recorded
+}
