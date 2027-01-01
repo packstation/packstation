@@ -97,7 +97,7 @@ func TestLinkToScan(t *testing.T) {
 		"while it is scanned again": {"INSPECTING", grants(scanStart, again, failed, received, started), grants(withID("job_8", aScan("clamav", second, "running", `"error":null,"evidence":null`)), withID("job_9", noAnswer), clean("job_7", "yara", first)),
 			[]string{`<div id="job_7" aria-current="true"><dt>yara`}, nil},
 		"withdrawn before the other scanner was done": {"CANCELLED", grants(withdrawn, step("QUARANTINED", "INSPECTING", at, "system", ""), received, started), grants(withID("job_8", aScan("yara", first, "cancelled", `"error":null,"evidence":null`)), clean("job_7", "clamav", first)),
-			[]string{`Scan stopped</h3>`, `<div id="job_7" aria-current="true"><dt>clamav`, `<div id="job_8"><dt>yara`}, nil},
+			[]string{`Scan interrupted</h3>`, `<div id="job_7" aria-current="true"><dt>clamav`, `<div id="job_8"><dt>yara`}, nil},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", c.state, "a.bin", ""), itsHistory: c.history, itsScans: c.scans, sameContent: noGrants})
 		page := ask(h, "GET", "/files/sub_1?scan=job_7").Body.String()

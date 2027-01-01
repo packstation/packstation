@@ -639,7 +639,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				decided = c
 			}
 			if c.To == "INSPECTING" && ended < 0 && i < len(changes)-1 && worst(done) != nil { // withdrawn before all scanners were done
-				s.Head = condition{"minus", "", "Scan stopped"}
+				s.Head = condition{"minus", "", "Scan interrupted"}
 				u.showScans(&s, done, false, full, false)
 				break
 			}
