@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// The names of the roles come from the API. A custom role has a mark everywhere, because a default one can have the same name, and
+// The names of the roles come from the API. Those of Packstation have a mark, because a custom one can have the same name, but not in the lists Users and Audit, and
 // a role that the API does not know is never hidden from an admin.
 func TestNamesOfRoles(t *testing.T) {
 	const (
@@ -36,17 +36,17 @@ func TestNamesOfRoles(t *testing.T) {
 	h, _, _ := newUI(t, answers)
 	const night = "night &lt;b&gt;"
 	for path, want := range map[string][]string{
-		"/access":                      {"Auditor Default Reads the audit trail 1 user", "Security officer Default Everything a releaser can, plus the policy and the forms Nobody Auditor Custom Release files, Change the policy 1 user", night + " Custom See all files, Release files 1 group and 1 user", "rol_gone 1 user"},
-		"/access/roles/rol_1":          {"Roles " + night + " Custom Edit Assign Role Create a copy Permissions Submissions See all files Release files Assigned to"},
-		"/access/roles/auditor":        {"Roles Auditor Default Reads the audit trail Edit Assign Role Create a copy Permissions Audit Read the audit events Assigned to"},
+		"/access":                      {"Auditor Built-in Reads the audit trail 1 user", "Security officer Built-in Everything a releaser can, plus the policy and the forms Nobody Auditor Release files, Change the policy 1 user", night + " See all files, Release files 1 group and 1 user", "rol_gone 1 user"},
+		"/access/roles/rol_1":          {"Roles " + night + " Edit Assign Role Create a copy Permissions Submissions See all files Release files Assigned to"},
+		"/access/roles/auditor":        {"Roles Auditor Built-in Reads the audit trail Edit Assign Role Create a copy Permissions Audit Read the audit events Assigned to"},
 		"/access/roles/rol_gone":       {"Roles rol_gone Edit Assigned to"},
-		"/access/users":                {"Auditor Auditor (Custom) " + night + " (Custom) rol_gone"},
-		"/access/users/u-9":            {"Auditor Given to this user No end Auditor Custom Given to this user No end " + night + " Custom Given to this user No end rol_gone"},
-		"/access/users/u-9?revoke=g-2": {"Revoke this role? Uma Local Auditor Custom"},
-		"/access/groups":               {"local:team " + night + " (Custom)"},
-		"/access/groups/grp_1":         {night + " (Custom)"},
-		"/access/accounts":             {"Auditor, Auditor (Custom), " + night + " (Custom) and rol_gone"},
-		"/audit":                       {night + " (Custom) to ops"},
+		"/access/users":                {"Auditor Auditor " + night + " rol_gone"},
+		"/access/users/u-9":            {"Auditor Built-in Given to this user No end Auditor Given to this user No end " + night + " Given to this user No end rol_gone"},
+		"/access/users/u-9?revoke=g-2": {"Revoke this role? Uma Local Auditor"},
+		"/access/groups":               {"local:team " + night + ""},
+		"/access/groups/grp_1":         {night + ""},
+		"/access/accounts":             {"Auditor (built-in), Auditor, " + night + " and rol_gone"},
+		"/audit":                       {night + " to ops"},
 	} {
 		w := ask(h, "GET", path)
 		if w.Code != http.StatusOK {
@@ -55,8 +55,8 @@ func TestNamesOfRoles(t *testing.T) {
 		has(t, path, text(w), want...)
 		hasNot(t, path, w.Body.String(), "<b>")
 	}
-	has(t, "label", ask(h, "GET", "/access/users/u-9").Body.String(), `aria-label="Revoke Auditor (Custom) from Uma (Local)"`)
-	has(t, "test of the directory", text(send(h, labPath, url.Values{"username": {"tom"}})), "Lab ops Auditor, "+night+" (Custom), rol_gone")
+	has(t, "label", ask(h, "GET", "/access/users/u-9").Body.String(), `aria-label="Revoke Auditor from Uma (Local)"`)
+	has(t, "test of the directory", text(send(h, labPath, url.Values{"username": {"tom"}})), "Lab ops Auditor (built-in), "+night+", rol_gone")
 	answers["GET /api/v1/roles"] = "500 {}"
 	h, _, _ = newUI(t, answers)
 	for _, path := range []string{"/access", "/access/users", "/access/users/u-9", "/access/groups", "/access/accounts"} {
@@ -81,10 +81,10 @@ func TestRisksOfRoles(t *testing.T) {
 		listGrants:                         grants(night, g("g-3", "rol_1", "ops", `,"uploads_from":{"groups":[{"name":"local:desk"}],"users":[]}`)),
 	})
 	for path, want := range map[string]string{
-		"/access/users/u-3":        "Night shift Custom Release own uploads",
-		"/access/groups/grp_1":     "Used in Night shift (Custom) Release own uploads",
-		"/access/groups/grp_2":     "Night shift (Custom) of ops, for uploads from this group Night shift (Custom), through local:team Release own uploads",
-		"/access/users/u-3/groups": "Team Night shift (Custom) Release own uploads",
+		"/access/users/u-3":        "Night shift Release own uploads",
+		"/access/groups/grp_1":     "Used in Night shift Release own uploads",
+		"/access/groups/grp_2":     "Night shift of ops, for uploads from this group Night shift, through local:team Release own uploads",
+		"/access/users/u-3/groups": "Team Night shift Release own uploads",
 	} {
 		page := text(ask(h, "GET", path))
 		has(t, path, page, want)

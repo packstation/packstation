@@ -85,7 +85,7 @@ func TestShowAccounts(t *testing.T) {
 		"GET /api/v1/groups/grp_1/members": grants(`{"id":"mbr_1","user":{"id":"usr_1","name":"ci"},"group":null}`, `{"id":"mbr_2","user":null,"group":{"id":"grp_2","name":"ops"}}`),
 	})
 	w := ask(h, "GET", "/access/accounts")
-	has(t, "list", text(w), "ci Nightly &lt;b&gt; ops and Ada[U&#43;202E] Submitter and Auditor 28 Dec 2026, 11:05", "lab Not used for 361 days ops and Ada[U&#43;202E] None Never", "old Turned off", "None 2 Sep 2026, 12:00")
+	has(t, "list", text(w), "ci Nightly &lt;b&gt; ops and Ada[U&#43;202E] Submitter (built-in) and Auditor (built-in) 28 Dec 2026, 11:05", "lab Not used for 361 days ops and Ada[U&#43;202E] None Never", "old Turned off", "None 2 Sep 2026, 12:00")
 	has(t, "list", w.Body.String(), `href="/access/accounts/usr_1"`, `<a href="/access/accounts" aria-current="page">Service accounts</a>`)
 
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listAccounts: noGrants})
@@ -167,10 +167,10 @@ func TestShowAccount(t *testing.T) {
 	}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", accountPath)
-	has(t, "account", text(w), "nightly Central Packstation 10.0.0.0/8, 192.0.2.1/32 3 Jan 2027 28 Dec 2026, 11:05 spare Central Packstation 28 Mar 2027 Never ended Central Packstation Expired, 1 Dec 2026 Never About", "ops and Ada[U&#43;202E]", "Submitter, through local:team Auditor")
+	has(t, "account", text(w), "nightly Central Packstation 10.0.0.0/8, 192.0.2.1/32 3 Jan 2027 28 Dec 2026, 11:05 spare Central Packstation 28 Mar 2027 Never ended Central Packstation Expired, 1 Dec 2026 Never About", "ops and Ada[U&#43;202E]", "Submitter (built-in), through local:team Auditor (built-in)")
 	has(t, "account", w.Body.String(), `<span class="state t-wait">`, `href="/access/roles/submitter?entry=g-1#g-1"`, `href="/access/new?user=usr_1"`, `href="/access/accounts/usr_1?revoke=tok_1"`)
 	hasNot(t, "account", w.Body.String(), "long gone", "taken back", "revoke=tok_3", "<dialog", "Not used")
-	has(t, "after Assign Role", text(ask(h, "GET", accountPath+"?given=g-2")), "Assigned: Auditor (no end)")
+	has(t, "after Assign Role", text(ask(h, "GET", accountPath+"?given=g-2")), "Assigned: Auditor (built-in, no end)")
 	has(t, "revoke", text(ask(h, "GET", accountPath+"?revoke=tok_1")), "Revoke token nightly? Last used 28 Dec 2026, 11:05")
 	has(t, "revoke", text(ask(h, "GET", accountPath+"?revoke=tok_2")), "Revoke token spare? Never used")
 	hasNot(t, "revoke an old one", ask(h, "GET", accountPath+"?revoke=tok_3").Body.String(), "<dialog")

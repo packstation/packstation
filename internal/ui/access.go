@@ -230,30 +230,25 @@ func (r role) Unlimited() string {
 	return ""
 }
 
-const custom = "Custom"
+// builtIn reports whether the role comes with Packstation. Its ID says so, never its name: a custom role can have the same one.
+func (r role) builtIn() bool {
+	return !r.Custom && slices.ContainsFunc(defaultRoles(), func(ours role) bool { return ours.ID == r.ID })
+}
 
-// Full is the name for a sentence, with the mark if it is a custom role.
+// Full is the name for a sentence, with the mark.
 func (r role) Full() string {
-	if r.Custom {
-		return r.Name + " (" + custom + ")"
+	if r.builtIn() {
+		return r.Name + " (built-in)"
 	}
 	return r.Name
 }
 
-// Mark says that an admin has made the role. A default one can have the same name.
+// Mark tells a role that comes with Packstation from one of an admin. A role that the API does not know has none.
 func (r role) Mark() string {
-	if r.Custom {
-		return custom
+	if r.builtIn() {
+		return "Built-in"
 	}
 	return ""
-}
-
-// Kind is the mark on the page Roles and on that of the role itself. Unknown roles have none.
-func (r role) Kind() string {
-	if !r.Custom && r.place < len(defaultRoles()) {
-		return "Default"
-	}
-	return r.Mark()
 }
 
 func byPlace(a, b role) int {

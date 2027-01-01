@@ -49,7 +49,7 @@ func TestLongRole(t *testing.T) {
 	hasNot(t, "marked on the first page", edit, `"gone"`)
 	has(t, "somebody was faster", edit, "1 entry was already revoked", "Also marked: User 03")
 	edit = ask(h, "GET", "/access/roles/releaser/edit?draft=yes&at=1&revoke=u-3&revoke=u-55&page=2&q=").Body.String()
-	has(t, "marked on both", edit, `<input type="hidden" name="revoke" value="u-3">`, `value="u-55" aria-label="Revoke Releaser from User 55" checked>`)
+	has(t, "marked on both", edit, `<input type="hidden" name="revoke" value="u-3">`, `value="u-55" aria-label="Revoke Releaser (built-in) from User 55" checked>`)
 	edit = ask(h, "GET", "/access/roles/releaser/edit?draft=yes&at=2&revoke=u-3&revoke=u-55&ask=yes").Body.String()
 	has(t, "question", edit, `href="/access/roles/releaser/edit?draft=yes&amp;page=2&amp;revoke=u-3&amp;revoke=u-55"`, `name="page" value="1">First entries`)
 	has(t, "question", edit, "data-unsaved") // after Back in the question, the browser asks before the draft is lost
@@ -90,7 +90,7 @@ func TestRolePage(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": anAdmin, sources: partnersOut, listGrants: grants(
 		aUserGrant("g-1", "submitter", "usr_1", "Eve", `,"blocked":true`))}
 	h, _, _ := newUI(t, answers)
-	has(t, "off", text(ask(h, "GET", "/access/roles/submitter")), "Submitter Default Uploads files and sees their own Edit Assign Role Create a copy Permissions Submissions Upload files See own uploads Withdraw own uploads Assigned to Who has the role Submitter Who Last day Assigned by Everyone Off Eve Blocked No end")
+	has(t, "off", text(ask(h, "GET", "/access/roles/submitter")), "Submitter Built-in Uploads files and sees their own Edit Assign Role Create a copy Permissions Submissions Upload files See own uploads Withdraw own uploads Assigned to Who has the role Submitter Who Last day Assigned by Everyone Off Eve Blocked No end")
 	edit := ask(h, "GET", "/access/roles/submitter/edit")
 	has(t, "edit", text(edit), "Edit Submitter Everyone can upload files Except users from Partners Assigned to")
 	has(t, "turn on", text(ask(h, "GET", "/access/roles/submitter/edit?draft=yes&everyone=yes&ask=yes")), "Save Submitter? The change applies immediately Assigned to Everyone Except users from Partners Save")
@@ -169,7 +169,7 @@ func TestSaveRole(t *testing.T) {
 		}
 		has(t, name, text(w), tt.says)
 		if name == "fails in the middle" { // what is left stays marked
-			has(t, name, w.Body.String(), `name="everyone" value="yes" checked>`, `value="g-2" aria-label="Revoke Submitter from Bob" checked>`, "data-unsaved")
+			has(t, name, w.Body.String(), `name="everyone" value="yes" checked>`, `value="g-2" aria-label="Revoke Submitter (built-in) from Bob" checked>`, "data-unsaved")
 		}
 	}
 

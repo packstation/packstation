@@ -96,7 +96,7 @@ func (u *ui) drawGroups(v *visit, status int, page groupsPage) error {
 		if err := v.named(g.Grants); err != nil {
 			return err
 		}
-		groups[i].Roles = u.held(g.Grants, func(one grant) bool { return one.Group != nil && one.Group.Name == g.Name })
+		groups[i].Roles = u.held(g.Grants, grant.RoleName, func(one grant) bool { return one.Group != nil && one.Group.Name == g.Name })
 	}
 	page.Groups = groups
 	return v.show(status, "groups", "Groups", page)
@@ -341,7 +341,7 @@ func (u *ui) drawGroup(v *visit, status int, page groupPage) error {
 		if g.Group == nil || g.Group.Name == page.Name {
 			continue
 		}
-		for _, h := range u.held([]grant{g}, func(grant) bool { return false }) {
+		for _, h := range u.held([]grant{g}, grant.RoleName, func(grant) bool { return false }) {
 			page.Uses = append(page.Uses, use{h.Name + ", " + strings.ToLower(h.Small[:1]) + h.Small[1:], g.Group.Address(), h.Risks})
 		}
 	}

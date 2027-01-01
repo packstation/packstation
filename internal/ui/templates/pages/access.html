@@ -3,6 +3,6 @@
 {{if .Page.Done}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div><strong>Role deleted</strong></div></div>{{end}}
 <table class="table rows"><caption class="vh">Roles</caption>
 <thead><tr><th scope="col">Name</th><th scope="col" class="w-sides">Assigned to</th></tr></thead><tbody>
-{{range .Page.Roles}}<tr><td><a class="row-link" href="{{.Address}}"><span><span class="name">{{.Name}}</span>{{with .Kind}} <span class="tag">{{.}}</span>{{end}}</span></a>{{with .Does}}<small>{{.}}</small>{{end}}{{template "risks" .Risks}}</td>
+{{range .Page.Roles}}<tr><td><a class="row-link" href="{{.Address}}"><span><span class="name">{{.Name}}</span>{{template "mark" .}}</span></a>{{with .Does}}<small>{{.}}</small>{{end}}{{template "risks" .Risks}}</td>
 <td data-label="Assigned to">{{with .AssignedTo}}<span>{{.}}</span>{{else}}<span class="muted">Nobody</span>{{end}}</td></tr>
 {{end}}</tbody></table>{{end}}

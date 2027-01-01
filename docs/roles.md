@@ -16,7 +16,7 @@ If none of these roles fits, create a [custom role](#custom-roles).
 
 ## Manage roles in the browser
 
-Open **Administration > Roles**. The page lists the roles and how many groups and users have each of them. Select a role to see who has it. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **Administration > Roles**. The page lists the roles and how many groups and users have each of them. The roles of the table above have the label **Built-in**. Select a role to see who has it. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
 - **Assign Role** gives one or more roles to a group or a user. It creates one grant for each role.
 - **To revoke grants,** select the role and then **Edit**. Select the bin next to each grant, then **Save**. Other grants of the group or user stay.

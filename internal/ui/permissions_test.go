@@ -17,9 +17,9 @@ func TestPermissionsOfRoles(t *testing.T) {
 	}
 	h, _, _ := newUI(t, answers)
 	for role, want := range map[string]string{
-		"rol_1": "Night shift Custom Edit Assign Role Create a copy Delete Permissions Submissions See all files Release files Release own uploads No second review " +
+		"rol_1": "Night shift Edit Assign Role Create a copy Delete Permissions Submissions See all files Release files Release own uploads No second review " +
 			"Components Manage workers With a worker, somebody can read every file that waits for a scan, and report it as clean Other parcels:&lt;b&gt; Assigned to",
-		"rol_2": "Desk Custom Edit Assign Role Create a copy Delete Permissions Submissions Upload files Assigned to",
+		"rol_2": "Desk Edit Assign Role Create a copy Delete Permissions Submissions Upload files Assigned to",
 		"admin": "Access Manage users, groups, service accounts and roles",
 	} {
 		has(t, role, text(ask(h, "GET", "/access/roles/"+role)), want)
@@ -28,7 +28,7 @@ func TestPermissionsOfRoles(t *testing.T) {
 	admin := ask(h, "GET", "/access/roles/admin").Body.String()
 	_, admin, _ = strings.Cut(admin, `id="can"`)
 	hasNot(t, "admin", admin, "t-wait")
-	has(t, "list", text(ask(h, "GET", "/access")), "Desk Custom Upload files Nobody Night shift Custom See all files, Release files, parcels:&lt;b&gt; Release own uploads Manage workers Nobody")
+	has(t, "list", text(ask(h, "GET", "/access")), "Desk Upload files Nobody Night shift See all files, Release files, parcels:&lt;b&gt; Release own uploads Manage workers Nobody")
 }
 
 // The name in the API follows the text wherever permissions are a list. Of a permission that the pages do not know, the name is the text.

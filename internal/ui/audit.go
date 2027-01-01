@@ -227,7 +227,7 @@ func (e event) Setting() string {
 			}
 		}
 		if called := e.text("role_name"); called != "" { // only of a custom role. Who reads this may not list them.
-			name = role{Name: visible(called), Custom: true}.Full()
+			name = visible(called)
 		}
 		if strings.HasPrefix(e.Action, "role.") {
 			return name // the role itself, not who has it

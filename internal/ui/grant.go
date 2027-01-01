@@ -112,21 +112,14 @@ type roleChoice struct {
 	Chosen bool
 }
 
-func (f *grantForm) choices(custom bool) []roleChoice {
+// Choices are all roles, first those that come with Packstation.
+func (f *grantForm) Choices() []roleChoice {
 	var all []roleChoice
 	for _, r := range f.Roles {
-		if r.Custom == custom {
-			all = append(all, roleChoice{r, slices.Contains(f.Chosen, r.ID)})
-		}
+		all = append(all, roleChoice{r, slices.Contains(f.Chosen, r.ID)})
 	}
 	return all
 }
-
-// Default are the roles that come first.
-func (f *grantForm) Default() []roleChoice { return f.choices(false) }
-
-// Custom are the roles that follow the default ones.
-func (f *grantForm) Custom() []roleChoice { return f.choices(true) }
 
 // nowAllows says that the role is not the one that this person has seen.
 func (r role) nowAllows() string {
@@ -493,8 +486,8 @@ func (u *ui) terms(g grant) string {
 	if from := g.From(); from != "" {
 		end += ", uploads from " + from
 	}
-	if g.Is.Custom {
-		end = custom + ", " + end
+	if g.Is.builtIn() {
+		end = "built-in, " + end
 	}
 	return g.Is.Name + " (" + end + ")"
 }

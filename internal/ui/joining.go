@@ -86,7 +86,7 @@ func (u *ui) drawJoining(v *visit, status int, page joining, chosen []string) er
 		if err := v.named(g.Grants); err != nil {
 			return err
 		}
-		g.Roles = u.held(g.Grants, func(one grant) bool { return one.Group != nil && one.Group.Name == g.Name })
+		g.Roles = u.held(g.Grants, grant.RoleName, func(one grant) bool { return one.Group != nil && one.Group.Name == g.Name })
 	}
 	return v.show(status, "joining", "Add to Group", page)
 }

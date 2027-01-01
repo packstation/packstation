@@ -110,7 +110,7 @@ func TestSeveralRolesHalfWay(t *testing.T) {
 	f.each[at] = broken
 	w := assigned(t, h, three)
 	says := text(w)
-	has(t, "half way", says, "Only a part is saved Saved Submitter (no end) Not saved Releaser and Auditor The database does not answer.", "Retry Back")
+	has(t, "half way", says, "Only a part is saved Saved Submitter (built-in, no end) Not saved Releaser (built-in) and Auditor (built-in) The database does not answer.", "Retry Back")
 	if strings.HasPrefix(says, "Not saved") || strings.Count(says, "Not saved") != 1 || w.Code != http.StatusServiceUnavailable {
 		t.Errorf("half way: %d %s", w.Code, says)
 	}
@@ -127,7 +127,7 @@ func TestSeveralRolesHalfWay(t *testing.T) {
 	// A mistake on the next try does not say that nothing is saved.
 	f.answers[listGrants], f.got, f.bodies = grants(aUserGrant("g-1", "submitter", "u-1", "Ada", "")), nil, nil
 	says = text(assigned(t, h, three+saved+"&until=2026-12-01"))
-	has(t, "a mistake on the next try", says, "Only a part is saved Saved Submitter (no end) This day has passed")
+	has(t, "a mistake on the next try", says, "Only a part is saved Saved Submitter (built-in, no end) This day has passed")
 	if hasNot(t, "a mistake on the next try", says, "Not saved"); f.changes() != "" {
 		t.Error(f.changes())
 	}
@@ -152,10 +152,10 @@ func TestSeveralRolesHalfWay(t *testing.T) {
 
 	// A role was deleted or changed, or the session has ended, after the first one was saved.
 	for name, tt := range map[string]struct{ answer, want string }{
-		"changed": {`409 {"code":"role_outdated","message":"m"}`, "Only a part is saved Saved Submitter (no end) Not saved Night shift (Custom) Night shift has changed. It now allows: See all files, Reject files."},
-		"refused": {`422 {"code":"invalid","message":"no","fields":[{"field":"user_id","message":"No such user."}]}`, "Only a part is saved Saved Submitter (no end) Not saved Night shift (Custom) No such user."},
-		"ended":   {"401 " + noOne, "Only a part is saved Saved Submitter (no end) Not saved Night shift (Custom) sign in"},
-		"broken":  {`500 {"code":"internal"}`, "Only a part is saved Saved Submitter (no end) Not saved Night shift (Custom) This did not work"},
+		"changed": {`409 {"code":"role_outdated","message":"m"}`, "Only a part is saved Saved Submitter (built-in, no end) Not saved Night shift Night shift has changed. It now allows: See all files, Reject files."},
+		"refused": {`422 {"code":"invalid","message":"no","fields":[{"field":"user_id","message":"No such user."}]}`, "Only a part is saved Saved Submitter (built-in, no end) Not saved Night shift No such user."},
+		"ended":   {"401 " + noOne, "Only a part is saved Saved Submitter (built-in, no end) Not saved Night shift sign in"},
+		"broken":  {`500 {"code":"internal"}`, "Only a part is saved Saved Submitter (built-in, no end) Not saved Night shift This did not work"},
 	} {
 		h, f = assignUI(t, noGrants)
 		f.answers[give] = tt.answer
@@ -181,7 +181,7 @@ func TestSeveralRolesWithAnotherLimit(t *testing.T) {
 	const roles = "role=releaser&role=auditor&limit=some"
 	f.each[give+`{"role":"releaser","user_id":"u-1","expires_at":"2026-12-31T00:00:00+01:00","uploads_from":{"groups":["ops"],"users":[]}}`] = "201 " + releaser
 	f.answers[give] = broken
-	has(t, "a part", text(assigned(t, h, roles+"&until=2026-12-30&from_chosen="+opsEntry)), "Only a part is saved Saved Releaser (until 30 Dec 2026, uploads from ops) Not saved Auditor")
+	has(t, "a part", text(assigned(t, h, roles+"&until=2026-12-30&from_chosen="+opsEntry)), "Only a part is saved Saved Releaser (built-in, until 30 Dec 2026, uploads from ops) Not saved Auditor (built-in)")
 
 	f.answers[listGrants], f.answers[give] = grants(releaser), "201 "+aUserGrant("g-3", "auditor", "u-1", "Ada", "")
 	for name, tt := range map[string]struct{ form, want string }{
@@ -198,7 +198,7 @@ func TestSeveralRolesWithAnotherLimit(t *testing.T) {
 		}
 	}
 	f.answers[itsUser] = `200 {"user":{"id":"u-1","name":"Ada","source":"https://sso"},"grants":[` + releaser + `,` + aUserGrant("g-3", "auditor", "u-1", "Ada", "") + `]}`
-	has(t, "user", text(ask(h, "GET", "/access/users/u-1?given=g-3&had=g-2")), "Assigned: Auditor (no end) Already there, not changed: Releaser (until 30 Dec 2026, uploads from ops)")
+	has(t, "user", text(ask(h, "GET", "/access/users/u-1?given=g-3&had=g-2")), "Assigned: Auditor (built-in, no end) Already there, not changed: Releaser (built-in, until 30 Dec 2026, uploads from ops)")
 
 	// One that was there before the form is told in the same way.
 	h, f = assignUI(t, grants(aUserGrant("g-3", "auditor", "u-1", "Ada", "")))
@@ -206,7 +206,7 @@ func TestSeveralRolesWithAnotherLimit(t *testing.T) {
 	f.each[at] = there
 	at, _ = eachRole("security_officer", "")
 	f.each[at] = broken
-	has(t, "there", text(assigned(t, h, "role=submitter&role=auditor&role=security_officer")), "Saved Submitter (no end) Already there Auditor (no end) Not saved Security officer")
+	has(t, "there", text(assigned(t, h, "role=submitter&role=auditor&role=security_officer")), "Saved Submitter (built-in, no end) Already there Auditor (built-in, no end) Not saved Security officer (built-in)")
 }
 
 func TestSeveralRolesSomeThere(t *testing.T) {
@@ -222,16 +222,16 @@ func TestSeveralRolesSomeThere(t *testing.T) {
 	}
 	// Nothing is new.
 	w := assigned(t, h, "role=submitter&role=auditor")
-	if has(t, "nothing new", text(w), "Not saved Ada already has the roles Submitter and Auditor"); w.Code != http.StatusConflict {
+	if has(t, "nothing new", text(w), "Not saved Ada already has the roles Submitter (built-in) and Auditor (built-in)"); w.Code != http.StatusConflict {
 		t.Errorf("nothing new: %d", w.Code)
 	}
-	has(t, "nothing new, one", text(assigned(t, h, "role=auditor")), "Not saved Ada already has the role Auditor")
+	has(t, "nothing new, one", text(assigned(t, h, "role=auditor")), "Not saved Ada already has the role Auditor (built-in)")
 	// The page of the user names both.
 	f.answers[itsUser] = `200 {"user":{"id":"u-1","name":"Ada","source":"https://sso"},"grants":[` + strings.Join([]string{
 		aUserGrant("g-3", "auditor", "u-1", "Ada", ""), aUserGrant("g-2", "releaser", "u-1", "Ada", ""), aUserGrant("g-1", "submitter", "u-1", "Ada", until), aUserGrant("g-8", "rol_1", "u-1", "Ada", ""),
 	}, ",") + `]}`
-	has(t, "user", text(ask(h, "GET", "/access/users/u-1?given=g-2&given=g-3&given=g-8&had=g-1")), "Assigned: Releaser (no end), Auditor (no end) and Night shift (Custom, no end) Already there, not changed: Submitter (until 30 Dec 2026)")
-	has(t, "had, without an end", text(ask(h, "GET", "/access/users/u-1?given=g-2&had=g-3")), "Assigned: Releaser (no end) Already there, not changed: Auditor (no end)")
+	has(t, "user", text(ask(h, "GET", "/access/users/u-1?given=g-2&given=g-3&given=g-8&had=g-1")), "Assigned: Releaser (built-in, no end), Auditor (built-in, no end) and Night shift (no end) Already there, not changed: Submitter (built-in, until 30 Dec 2026)")
+	has(t, "had, without an end", text(ask(h, "GET", "/access/users/u-1?given=g-2&had=g-3")), "Assigned: Releaser (built-in, no end) Already there, not changed: Auditor (built-in, no end)")
 	hasNot(t, "unknown", text(ask(h, "GET", "/access/users/u-1?given=g-77&had=<b>")), "Assigned:", "Already there")
 	hasNot(t, "later", text(ask(h, "GET", "/access/users/u-1")), "Assigned:")
 }
@@ -264,7 +264,7 @@ func TestWhereSeveralRolesLead(t *testing.T) {
 		"GET /api/v1/groups/grp_1": `200 {"id":"grp_1","name":"ops","display_name":"Ops","seen":true}`, findUsers: noGrants,
 	})
 	page := text(ask(h, "GET", "/access/groups/grp_1?given=g-9&given=g-8&given=g-7"))
-	has(t, "group", page, "Assigned: Auditor (no end) and Submitter (no end)")
+	has(t, "group", page, "Assigned: Auditor (built-in, no end) and Submitter (built-in, no end)")
 }
 
 // Without scripts, the form still says which role is not limited, and that the last day counts for all.
@@ -272,6 +272,6 @@ func TestSeveralRolesOnThePage(t *testing.T) {
 	h, _ := assignUI(t, noGrants)
 	page := ask(h, "GET", "/access/new?role=rol_2")
 	has(t, "page", page.Body.String(), `<input type="checkbox" name="role" value="rol_2" checked`)
-	has(t, "page", text(page), "Auditor Reads the audit trail Not limited", "Desk See all files, Release files, Change the policy, Read the audit events Service accounts can't release files Not limited: Change the policy, Read the audit events",
+	has(t, "page", text(page), "Auditor Built-in Reads the audit trail Not limited", "Desk See all files, Release files, Change the policy, Read the audit events Service accounts can't release files Not limited: Change the policy, Read the audit events",
 		"Last day for all chosen roles , optional", "Night shift Rejects files See all files, Reject files Uploads from")
 }

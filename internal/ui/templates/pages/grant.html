@@ -10,8 +10,7 @@
   <div class="for-user">{{template "picker" .Users}}<p class="help">New users can be missing until their first sign-in</p></div>
 </div></fieldset>
 <fieldset class="part"{{if .RoleError}} aria-describedby="role-error"{{end}}><legend>Roles</legend><div class="part-body">
-  <div class="checks" id="role">{{range .Default}}{{template "choose-role" .}}{{end}}</div>
-  {{with .Custom}}<div class="checks" role="group" aria-labelledby="custom"><p class="help" id="custom">Custom roles</p>{{range .}}{{template "choose-role" .}}{{end}}</div>{{end}}
+  <div class="checks" id="role">{{range .Choices}}{{template "choose-role" .}}{{end}}</div>
   {{with .RoleError}}<span class="error" id="role-error">{{template "icon" "alert"}}{{.}}</span>{{end}}
 </div></fieldset>
 <fieldset class="part for-limited"><legend>Uploads from</legend><div class="part-body">
@@ -23,6 +22,6 @@
   {{with .UntilError}}<span class="error" id="until-error">{{template "icon" "alert"}}{{.}}</span>{{end}}</div></div>
 <div class="row part-end"><button class="btn btn-primary" type="submit">{{if .Partly}}Retry{{else if .Asks}}Assign Anyway{{else}}Assign Role{{end}}</button><a class="btn" href="{{.Back}}">Back</a></div>
 </form></div>{{end}}{{end}}
-{{define "choose-role"}}<label class="check"><input type="checkbox" name="role" value="{{.ID}}"{{if .Chosen}} checked{{end}}{{if .Limitable}} data-limitable{{end}}{{with .Unlimited}} data-unlimited="{{.}}"{{end}}><span>{{.Name}}</span>{{with .Does}}<span class="help">{{.}}</span>{{end}}{{with .Allows}}<span class="help">{{.}}</span>{{end}}
+{{define "choose-role"}}<label class="check"><input type="checkbox" name="role" value="{{.ID}}"{{if .Chosen}} checked{{end}}{{if .Limitable}} data-limitable{{end}}{{with .Unlimited}} data-unlimited="{{.}}"{{end}}><span>{{.Name}}{{template "mark" .}}</span>{{with .Does}}<span class="help">{{.}}</span>{{end}}{{with .Allows}}<span class="help">{{.}}</span>{{end}}
 {{with .NotForService}}<span class="help for-service">Service accounts can't {{.}}</span>{{end}}{{if .Unlimited}}<span class="help if-limited">Not limited{{if .Limitable}}: {{.NotLimited}}{{end}}</span>{{end}}{{range .Risks}}<span class="help"><span class="state t-wait">{{template "icon" "warn"}}{{.Text}}</span></span>{{end}}</label>{{if .Custom}}<input type="hidden" name="version.{{.ID}}" value="{{with .Version}}{{.}}{{end}}">{{end}}
 {{end}}
