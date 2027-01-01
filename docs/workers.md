@@ -103,7 +103,7 @@ See [Configuration](configuration.md#worker) for all settings.
 | Join token expired | `waiting`, `join_token_expires_at` is `null` | Create a new join token |
 | Joined | `joined` | The worker has a valid certificate, is in contact, and gets scans |
 | No contact | `joined`, `in_contact` is `false` | The last request is more than 3 minutes old. The worker is down or cannot reach Packstation. |
-| Certificate not renewed | `joined` | The certificate ends in less than 7 days. A worker renews it 10 days before the end. |
+| Certificate not renewed | `joined` | The certificate expires in less than 7 days. A worker renews it 10 days before the end. |
 | Certificate expired | `expired` | Create a new join token |
 
 **Administration > Workers** also shows the age of the signatures, the running scans, the failed scans of the last 24 hours, and why a scanner gets no scans. In the API, this is in `scanner_states`:

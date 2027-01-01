@@ -173,7 +173,7 @@ func (u *ui) workerRow(w worker) workerRow {
 		if w.silent() || unready != nil {
 			what = "Certificate"
 		}
-		row.Notes = append(row.Notes, what+" ends on "+u.day(*w.CertificateEnd))
+		row.Notes = append(row.Notes, what+" expires on "+u.day(*w.CertificateEnd))
 	}
 	if w.TokenEnd != nil {
 		row.Notes = append(row.Notes, "Join token works until "+u.at(*w.TokenEnd))

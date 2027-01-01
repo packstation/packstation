@@ -53,8 +53,8 @@ func TestShowWorkers(t *testing.T) {
 		"just joined":        {`,"joined_at":"2026-12-28T11:55:00Z","last_used_at":null,"last_used_from":null`, "Joined Nothing " + names + "28 Dec 2026, 12:55", "Joined|Last contact 28 Dec 2026, 12:55 Certificate"},
 		"never after that":   {`,"in_contact":false,"joined_at":"2026-12-28T11:00:00Z","last_used_at":null,"last_used_from":null`, "No contact Nothing " + names + "28 Dec 2026, 12:00", "No contact|Last contact 28 Dec 2026, 12:00 Certificate"},
 		"seven days":         {`,"certificate_expires_at":"2027-01-04T12:00:00Z"`, "Joined Nothing " + names, "Joined|Last contact"},
-		"fewer":              {`,"certificate_expires_at":"2027-01-04T11:59:59Z"`, "Certificate not renewed It ends on 4 Jan 2027 Nothing " + names, "Certificate not renewed It ends on 4 Jan 2027|Last contact"},
-		"silent and expires": {`,"certificate_expires_at":"2027-01-02T12:00:00Z","last_used_at":"2026-12-27T12:00:00Z","in_contact":false`, "No contact Certificate ends on 2 Jan 2027 Nothing " + names + "27 Dec 2026, 13:00", "No contact Certificate ends on 2 Jan 2027|Last contact"},
+		"fewer":              {`,"certificate_expires_at":"2027-01-04T11:59:59Z"`, "Certificate not renewed It expires on 4 Jan 2027 Nothing " + names, "Certificate not renewed It expires on 4 Jan 2027|Last contact"},
+		"silent and expires": {`,"certificate_expires_at":"2027-01-02T12:00:00Z","last_used_at":"2026-12-27T12:00:00Z","in_contact":false`, "No contact Certificate expires on 2 Jan 2027 Nothing " + names + "27 Dec 2026, 13:00", "No contact Certificate expires on 2 Jan 2027|Last contact"},
 	} {
 		h, f, _ := newUI(t, oneWorker(wrk("cmp_1", "scanner-1", "clamav yara", tt.rest)))
 		has(t, name, text(ask(h, "GET", "/workers")), "Last contact scanner-1 "+strings.TrimSpace(tt.list))
@@ -250,8 +250,8 @@ func TestScannersOfWorkers(t *testing.T) {
 		"no contact":         {"clamav", silent + says("clamav signatures_too_old 2026-12-24"), "No contact Nothing clamav 4 days old 28 Dec 2026, 12:00", "Signatures 4 days old", false},
 		"expired":            {"clamav", `,"state":"expired","in_contact":false` + says("clamav not_ready 2026-12-24"), "Certificate expired Nothing clamav 4 days old", "Signatures 4 days old", false},
 		"not joined":         {"clamav", fresh + pending + says("clamav not_ready"), "Waiting to join Join token works until 28 Dec 2026, 13:40 clamav", "Scanner clamav Events", false},
-		"certificate, ready": {"clamav", ending + says("clamav ready 2026-12-28"), "Certificate not renewed It ends on 2 Jan 2027", "Certificate Until 2 Jan 2027", false},
-		"certificate, not":   {"clamav", ending + says("clamav not_ready"), "Scanner not ready Certificate ends on 2 Jan 2027", "Certificate Until 2 Jan 2027", false},
+		"certificate, ready": {"clamav", ending + says("clamav ready 2026-12-28"), "Certificate not renewed It expires on 2 Jan 2027", "Certificate Until 2 Jan 2027", false},
+		"certificate, not":   {"clamav", ending + says("clamav not_ready"), "Scanner not ready Certificate expires on 2 Jan 2027", "Certificate Until 2 Jan 2027", false},
 	} {
 		h, _, _ := newUI(t, oneWorker(wrk("cmp_1", "a", tt.scanners, tt.rest)))
 		for path, want := range map[string]string{"/workers": tt.list, "/workers/cmp_1": tt.page} {
