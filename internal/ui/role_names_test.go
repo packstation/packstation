@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// The names of the roles come from the API. Those of Packstation have a mark, because a custom one can have the same name, but not in the lists Users and Audit, and
+// The names of the roles come from the API. Those of Packstation have a mark, because a custom one can have the same name, but not in the lists Users, Service accounts and Audit, and
 // a role that the API does not know is never hidden from an admin.
 func TestNamesOfRoles(t *testing.T) {
 	const (
@@ -45,7 +45,7 @@ func TestNamesOfRoles(t *testing.T) {
 		"/access/users/u-9?revoke=g-2": {"Revoke this role? Uma Local Auditor"},
 		"/access/groups":               {"local:team " + night + ""},
 		"/access/groups/grp_1":         {night + ""},
-		"/access/accounts":             {"Auditor (built-in), Auditor, " + night + " and rol_gone"},
+		"/access/accounts":             {"Auditor, Auditor, " + night + " and rol_gone"},
 		"/audit":                       {night + " to ops"},
 	} {
 		w := ask(h, "GET", path)

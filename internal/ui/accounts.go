@@ -152,7 +152,8 @@ func (u *ui) drawAccounts(v *visit, status int, page accountsPage) error {
 	return v.show(status, "accounts", "Service accounts", page)
 }
 
-// rolesOfUsers returns the names of the roles that users have of their own or through a group of Packstation, by ID.
+// rolesOfUsers returns the names of the roles that users have of their own or through a group of Packstation, by ID. Two roles can
+// have the same name.
 func (v *visit) rolesOfUsers() (map[string][]string, error) {
 	grants, err := v.grants()
 	if err != nil {
@@ -160,11 +161,14 @@ func (v *visit) rolesOfUsers() (map[string][]string, error) {
 	}
 	members := map[string][]member{} // by the ID of the group
 	held := map[string][]string{}
+	type role struct{ user, id string }
+	listed := map[role]bool{}
 	byRole(grants)
 	for _, g := range grants {
 		add := func(user string) {
-			if name := g.RoleName(); !slices.Contains(held[user], name) {
-				held[user] = append(held[user], name)
+			if r := (role{user, g.Role}); !listed[r] {
+				listed[r] = true
+				held[user] = append(held[user], g.Is.Name)
 			}
 		}
 		switch {
