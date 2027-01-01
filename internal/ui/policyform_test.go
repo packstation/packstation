@@ -506,6 +506,30 @@ func TestMistakesOfTheAPIInTheForm(t *testing.T) {
 	has(t, "mistakes", w.Body.String(), `<a href="#results.1">`, `id="results.1"`, `<a href="#name.1">`, `id="name.1"`)
 }
 
+// The name that the API refuses is marked like one that the page refuses itself. Another mistake of the rule is not in its name.
+func TestNameRefusedByTheAPI(t *testing.T) {
+	h, _, answers := aForm(t, fullAdmin, threeScanners)
+	page := ask(h, "GET", editForm)
+	for field, marked := range map[string]bool{"rules[1].name": true, "rules[1].to.groups[0]": false} {
+		answers[previewIt] = `422 {"code":"invalid","message":"x","fields":[{"field":"` + field + `","message":"Use <b>."}]}`
+		w := send(h, editForm, filled(t, page, "preview", "default", "deny"))
+		has(t, field, text(w), "This policy has mistakes builds: Use &lt;b&gt;.")
+		has(t, field, w.Body.String(), `<a href="#name.1">`, `id="name.1"`)
+		mark := []string{`aria-invalid="true" aria-describedby="name.1-error"`, `<span class="error" id="name.1-error">`}
+		if !marked {
+			hasNot(t, field, w.Body.String(), append(mark, "aria-invalid")...)
+			continue
+		}
+		has(t, field, w.Body.String(), mark...)
+		if n := strings.Count(w.Body.String(), "aria-invalid"); n != 1 {
+			t.Errorf("%s: %d fields are marked", field, n)
+		}
+		if n := strings.Count(text(w), "Use &lt;b&gt;."); n != 2 { // in the notice and below the field
+			t.Errorf("%s: said %d times", field, n)
+		}
+	}
+}
+
 // A file with the line breaks of Windows can be saved with the API, and browsers send them with every form.
 func TestPolicyFormFromWindows(t *testing.T) {
 	h, f, _ := aForm(t, fullAdmin, strings.ReplaceAll(threeScanners, "\n", "\r\n"))

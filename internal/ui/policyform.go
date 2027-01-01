@@ -771,6 +771,9 @@ func (f *policyForm) find(mistakes []policyMistake) {
 				if !r.Open {
 					r.open()
 				}
+				if at[2] == "name" {
+					r.NameError = m.Text
+				}
 				m.At, m.Text, m.Field, m.Rule = "name."+n, r.Title()+": "+m.Text, "", ""
 			}
 		}
