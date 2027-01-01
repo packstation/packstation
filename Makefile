@@ -16,7 +16,7 @@ endif
 # The race detector needs cgo, so it is skipped where there is no C compiler.
 RACE := $(if $(filter 1,$(shell $(GO) env CGO_ENABLED)),-race,)
 
-.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-ldap test-scanner-clamav test-pages test-compose test-compose-alone test-trial test-kube test-vm test-restore test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve site-node
+.PHONY: all help build image dev token check test test-s3 test-db test-db-login test-dex test-ldap test-scanner-clamav test-pages test-compose test-compose-alone test-trial test-kube test-vm test-restore test-old-worker test-release e2e cover vet fmt fmt-check tidy-check lint api-docs docs docs-serve site-node
 
 all: build
 
@@ -108,6 +108,10 @@ test-vm: image
 ## test-restore: restore a backup with the container image, as the guide tells (needs podman, jq and 1 GB of memory)
 test-restore: image
 	@IMAGE="$(IMAGE)" scripts/test-restore.sh
+
+## test-old-worker: update Central, but not the workers of the last release, and scan files (needs podman, jq, the internet and 1 GB of memory)
+test-old-worker: image
+	@GO="$(GO)" IMAGE="$(IMAGE)" scripts/test-old-worker.sh
 
 ## test-release: test the scripts of a release without publishing anything (needs Node.js)
 test-release:
