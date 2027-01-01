@@ -161,7 +161,7 @@ After a [restore from a backup](backup.md#restore), all active releases are paus
 
 1. Open **Shipments > Paused**. The tab only appears while a release is paused.
 2. Select a file and check the audience, the releaser and the reason of the release.
-3. Select **Confirm Release**. If you are not sure, select **Revoke**.
+3. Select **Confirm Release**, and again in the question that opens. If you are not sure, select **Revoke**.
 
 With the API:
 

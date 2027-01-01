@@ -130,9 +130,34 @@ func TestPausedRelease(t *testing.T) {
 			answers[oneFile] = strings.TrimSuffix(answers[oneFile], "}") + `,"own_upload":true,"own_upload_reason":"source_not_in_use"}`
 		}
 		h, _, _ := newUI(t, answers)
-		page := text(ask(h, "GET", "/files/sub_1"))
+		page := text(ask(h, "GET", "/files/sub_1?confirm"))
 		has(t, name, page, c.want...)
 		hasNot(t, name, page, append(c.not, "Still available")...)
+	}
+}
+
+// Confirm Release gives access back, so the page asks first. Without scripts, the question is a page of its own.
+func TestConfirmReleaseAsks(t *testing.T) {
+	h, f, _ := newUI(t, pausedAnswers(aRevoker, "true"))
+	page := ask(h, "GET", "/files/sub_1").Body.String()
+	has(t, "page", page, `<a data-asks class="btn btn-primary" id="confirm" href="/files/sub_1?confirm">Confirm Release</a>`)
+	hasNot(t, "page", page, "<dialog", `action="/files/sub_1/confirm"`)
+
+	w := ask(h, "GET", "/files/sub_1?confirm")
+	has(t, "question", w.Body.String(), `<dialog open id="question" aria-labelledby="question-h" data-from="confirm"><form class="stack" method="post" action="/files/sub_1/confirm"`,
+		`<input type="hidden" name="release" value="rel_1">`, `<a class="btn" href="/files/sub_1" data-close autofocus>Back</a>`)
+	has(t, "question", text(w), "Confirm this release? ", "It could have been revoked since the backup")
+	hasNot(t, "question", w.Body.String(), "<textarea")
+	if got := f.changes(); got != "" {
+		t.Errorf("one click has changed something: %s", got)
+	}
+	if to := ask(h, "GET", "/files/sub_1/confirm").Header().Get("Location"); to != "/files/sub_1?confirm" {
+		t.Errorf("back to a question with a mistake leads to %q", to)
+	}
+
+	for name, me := range map[string]string{"may not confirm it": strings.Replace(aRevoker, `"id":"usr_9"`, `"id":"usr_1"`, 1), "the uploader": aSubmitter} {
+		h, _, _ := newUI(t, pausedAnswers(me, "false"))
+		hasNot(t, name, ask(h, "GET", "/files/sub_1?confirm").Body.String(), "<dialog", `action="/files/sub_1/confirm"`)
 	}
 }
 
@@ -140,7 +165,7 @@ func TestConfirmRelease(t *testing.T) {
 	const path = "/files/sub_1/confirm"
 	answers := pausedAnswers(aRevoker, "true")
 	h, f, _ := newUI(t, answers)
-	has(t, "form", ask(h, "GET", "/files/sub_1").Body.String(), `<input type="hidden" name="release" value="rel_1">`, `href="/queue/paused">`)
+	has(t, "form", ask(h, "GET", "/files/sub_1?confirm").Body.String(), `<input type="hidden" name="release" value="rel_1">`, `href="/queue/paused">`)
 
 	w := send(h, path, url.Values{"release": {"rel_1"}})
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/queue/paused" {
@@ -174,6 +199,9 @@ func TestConfirmRelease(t *testing.T) {
 			t.Errorf("%s: %d %s", name, w.Code, text(w))
 		}
 		has(t, name, text(w), c.want, "Revoke")
+		if asks := strings.Contains(w.Body.String(), "<dialog"); asks != strings.Contains(c.want, "eason") { // a mistake stands in the question, anything else on the page
+			t.Errorf("%s: asks again: %t", name, asks)
+		}
 	}
 
 	answers[confirmIt] = "200 {}"
