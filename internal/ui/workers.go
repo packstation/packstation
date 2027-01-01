@@ -178,6 +178,9 @@ func (u *ui) workerRow(w worker) workerRow {
 	if w.TokenEnd != nil {
 		row.Notes = append(row.Notes, "Join token works until "+u.at(*w.TokenEnd))
 	}
+	if w.Failures > 0 {
+		row.Notes = append(row.Notes, plural(w.Failures, "failed scan")+" in 24 hours")
+	}
 	return row
 }
 
@@ -236,11 +239,7 @@ func (u *ui) drawWorkers(v *visit, status int, page workersPage) error {
 	page.Off = !u.Workers
 	page.listing = v.list(workersPath, "Name", "workers")
 	for _, w := range cut(&page.listing, workers, func(w worker) []string { return []string{w.Name} }) {
-		row := u.workerRow(w)
-		if w.Failures > 0 {
-			row.Notes = append(row.Notes, plural(w.Failures, "failed scan")+" in 24 hours")
-		}
-		page.Rows = append(page.Rows, row)
+		page.Rows = append(page.Rows, u.workerRow(w))
 	}
 	return v.show(status, "workers", "Workers", page)
 }

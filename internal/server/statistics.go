@@ -59,6 +59,7 @@ type workerStatistics struct {
 	CertificateEnd *time.Time          `json:"certificate_expires_at"`
 	Shown          []component.Scanner `json:"scanner_states"`
 	RunningScans   int                 `json:"running_scans"`
+	FailedScans    int                 `json:"failed_scans"`
 }
 
 type storeStatistics struct {
@@ -112,7 +113,7 @@ func (a *api) readStatistics(w http.ResponseWriter, r *http.Request, c caller) e
 	for _, v := range now.Workers {
 		shown := workerStatistics{
 			Name: v.Name, Scanners: v.Scanners, State: v.State, InContact: v.InContact, TokenEnd: v.TokenEnd, JoinedAt: v.JoinedAt,
-			UsedAt: v.UsedAt, CertificateEnd: v.CertificateEnd, Shown: v.Shown, RunningScans: v.RunningScans,
+			UsedAt: v.UsedAt, CertificateEnd: v.CertificateEnd, Shown: v.Shown, RunningScans: v.RunningScans, FailedScans: v.FailedScans,
 		}
 		if c.Can(access.ComponentsManage) {
 			shown.ID = v.ID

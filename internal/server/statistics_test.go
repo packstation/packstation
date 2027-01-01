@@ -71,6 +71,8 @@ func TestStatistics(t *testing.T) {
 	s.upload("ada:staff", "4444", toStaff)
 	s.exec(`INSERT INTO jobs (id, submission_id, uploader, kind, scanner, created_at) SELECT 'job_older', submission_id, uploader, 'scan', 'second', now() - interval '1 hour'
 		FROM jobs WHERE kind = 'scan' AND status = 'waiting'`)
+	s.exec(`INSERT INTO scan_attempts (job_id, attempt, worker, started_at, ended_at, outcome) SELECT id, n, 'cmp_1', now() - age, now() - age, outcome
+		FROM jobs, (VALUES (7, interval '1 hour', 'failed'), (8, '1 hour', 'lost'), (9, '25 hours', 'failed'), (10, '1 hour', 'cancelled')) a (n, age, outcome) WHERE id = 'job_older'`)
 	if got := fmt.Sprint(received, sent); got != "[5 1 2 5 3 4] [5]" {
 		t.Errorf("bytes for the metrics: %s", got)
 	}
@@ -116,7 +118,7 @@ func TestStatistics(t *testing.T) {
 			t.Errorf("%s: uploaded %v, downloaded %v, scans %v", period, up, down, scans)
 		}
 		worker := a.body["workers"].([]any)[0].(map[string]any)
-		if fields(worker, "id", "name", "state", "running_scans") != "cmp_1 scan-1 waiting 1" {
+		if fields(worker, "id", "name", "state", "running_scans", "failed_scans") != "cmp_1 scan-1 waiting 1 2" {
 			t.Errorf("worker: %v", worker)
 		}
 		for _, private := range []string{"secret-name", released, release, s.user("ada:staff"), `"ada"`, "a.zip"} {

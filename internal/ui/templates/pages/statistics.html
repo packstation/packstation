@@ -3,7 +3,7 @@
 <section aria-labelledby="workers"><h2 id="workers">Workers</h2>
 {{if .Workers}}<table class="table"><caption class="vh">Workers</caption><thead><tr><th scope="col">Name</th><th scope="col" class="w-result">State</th><th scope="col" class="w-wait">Scanning now</th><th scope="col" class="w-day">Signatures</th><th scope="col" class="w-time">Last contact</th></tr></thead><tbody>
 {{range .Workers}}<tr><td>{{with .Link}}<a class="name" href="{{.}}">{{else}}<span class="name">{{end}}{{visible .Name}}{{if .Link}}</a>{{else}}</span>{{end}}</td>
-<td data-label="State">{{template "state" .Condition}}</td>
+<td data-label="State"><span>{{template "state" .Condition}}{{range .Notes}}<small>{{.}}</small>{{end}}</span></td>
 {{if .Scans}}<td data-label="Scanning now">{{if .Running}}<span>{{.Busy}}</span>{{else}}<span class="muted">Nothing</span>{{end}}</td>{{else}}<td></td>{{end}}
 {{if .Dated}}<td data-label="Signatures"><span>{{template "signatures" .}}</span></td>{{else}}<td></td>{{end}}
 {{if .Contact}}<td data-label="Last contact"><span class="value">{{.LastContact}}</span></td>{{else}}<td></td>{{end}}</tr>

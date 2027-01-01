@@ -3621,7 +3621,7 @@ components:
           description: All workers, by name. The fields are the same as in `GET /api/v1/components`.
           items:
             type: object
-            required: [name, scanners, state, in_contact, join_token_expires_at, joined_at, last_used_at, certificate_expires_at, scanner_states, running_scans]
+            required: [name, scanners, state, in_contact, join_token_expires_at, joined_at, last_used_at, certificate_expires_at, scanner_states, running_scans, failed_scans]
             properties:
               id:
                 $ref: "#/components/schemas/ComponentId"
@@ -3640,6 +3640,7 @@ components:
                 type: array
                 items: {$ref: "#/components/schemas/ScannerState"}
               running_scans: {type: integer, minimum: 0}
+              failed_scans: {type: integer, minimum: 0, description: "Attempts with the outcome `failed` or `lost` that started in the last 24 hours. If the scan of a file fails three times, that is three attempts."}
         storage:
           type: object
           required: [quarantine, release, database]

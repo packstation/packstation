@@ -43,8 +43,8 @@ func TestShowWorkers(t *testing.T) {
 	const names = "clamav yara "
 	for name, tt := range map[string]struct{ rest, list, page string }{ // page: the state, and the facts after the names of the scanners
 		"healthy":            {"", "Joined Nothing " + names + "28 Dec 2026, 12:59", "Joined|Last contact 28 Dec 2026, 12:59 192.0.2.10 Certificate Until 20 Jan 2027 Events Show in Audit Scanning now Nothing"},
-		"busy":               {`,"running_scans":2,"failed_scans":1`, "Joined 1 failed scan in 24 hours 2 scans " + names, "Joined|Last contact"},
-		"busy, one":          {`,"running_scans":1,"failed_scans":12`, "Joined 12 failed scans in 24 hours 1 scan " + names, "Joined|Last contact"},
+		"busy":               {`,"running_scans":2,"failed_scans":1`, "Joined 1 failed scan in 24 hours 2 scans " + names, "Joined 1 failed scan in 24 hours|Last contact"},
+		"busy, one":          {`,"running_scans":1,"failed_scans":12`, "Joined 12 failed scans in 24 hours 1 scan " + names, "Joined 12 failed scans in 24 hours|Last contact"},
 		"with a new token":   {pending, "Joined Join token works until 28 Dec 2026, 13:40 Nothing " + names + "28 Dec 2026, 12:59", "Joined Join token works until 28 Dec 2026, 13:40|Last contact"},
 		"waiting":            {fresh + pending, "Waiting to join Join token works until 28 Dec 2026, 13:40 " + names, "Waiting to join Join token works until 28 Dec 2026, 13:40|Events Show in Audit"},
 		"token over":         {fresh, "Join token expired " + names, "Join token expired|Events"},

@@ -22,7 +22,7 @@ const (
 func numbers(parts ...string) string { return "200 {" + strings.Join(parts, ",") + "}" }
 
 func TestShowStatistics(t *testing.T) {
-	one := `"workers":[` + wrk("cmp_1", "scanner-1", "clamav", says("clamav ready 2026-12-28")+`,"running_scans":2`) + `]`
+	one := `"workers":[` + wrk("cmp_1", "scanner-1", "clamav", says("clamav ready 2026-12-28")+`,"running_scans":2,"failed_scans":8`) + `]`
 	stores := `"storage":{"quarantine":{"kind":"s3","bucket":"incoming","available":true,"files":214,"bytes":212000000000,"limit_bytes":500000000000},"release":{"kind":"directory","bucket":null,"available":false,"files":9312,"bytes":1800000000000,"limit_bytes":null},"database":{"bytes":3100000000}}`
 	certs := `"certificates":{"public":{"host":"files.example.org","expires_at":"2027-03-14T10:00:00Z"},"ca":{"expires_at":"2036-12-12T10:00:00Z"}}`
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": strings.Replace(aViewer, `"statistics:read"`, `"statistics:read","components:manage","submissions:read"`, 1), counts: someCount, readNumbers + "7d": numbers(busyNow, one, stores, certs, someNumbers)})
@@ -32,7 +32,7 @@ func TestShowStatistics(t *testing.T) {
 		t.Fatal(w.Code, page)
 	}
 	has(t, "page", text(w), "Scanning 3 Waiting for scan 12 Longest 40 s Waiting for release 5 Longest 1 d 4 h Transfers 5 1 upload, 4 downloads",
-		"scanner-1 Joined 2 scans", "28 Dec 2026, 12:59", "Quarantine S3, incoming Working 214 212 GB of 500 GB", "Released files Directory Unavailable 9312 1.8 TB", "Database PostgreSQL Working 3.1 GB",
+		"scanner-1 Joined 8 failed scans in 24 hours 2 scans", "28 Dec 2026, 12:59", "Quarantine S3, incoming Working 214 212 GB of 500 GB", "Released files Directory Unavailable 9312 1.8 TB", "Database PostgreSQL Working 3.1 GB",
 		"scanner-1 Worker Valid Renewal on 10 Jan 2027 20 Jan 2027 In 22 days files.example.org Public certificate Valid 14 Mar 2027 In 75 days Internal CA For workers Valid 12 Dec 2036 In 9 years",
 		"Times in Europe/Berlin", "Uploaded 11.2 GB", "Downloaded 1 kB", "Scans 44", "Released by policy 30 Released by a person 5 Rejected 2 Median scan time 8 s")
 	has(t, "page", page, `<a href="/queue">`, "<title>27 Dec: 0 bytes</title>", "<title>28 Dec: 41</title>", `<a class="name" href="/workers/cmp_1">`, `<a href="/statistics?period=7d#period" aria-current="page">7 days</a>`, `<a href="/statistics" aria-current="true">Administration</a>`)

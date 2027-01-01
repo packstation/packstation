@@ -11,6 +11,8 @@ Packstation shows its state and its numbers on a page, and exposes metrics for P
 - when the certificates expire: the one of the address of Packstation, the internal CA, and those of the workers
 - the traffic, the scans and their results in the last 24 hours, 7 days or 30 days
 
+Failed scans have no result. The table of the workers shows them.
+
 The page needs the `admin` role, or a [custom role](roles.md#custom-roles) with the permission `statistics:read`. It shows no names of users or files.
 
 With the API, `period` is `24h`, `7d` or `30d`:
