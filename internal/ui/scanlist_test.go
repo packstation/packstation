@@ -101,13 +101,21 @@ func TestLinkToScan(t *testing.T) {
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", c.state, "a.bin", ""), itsHistory: c.history, itsScans: c.scans, sameContent: noGrants})
 		page := ask(h, "GET", "/files/sub_1?scan=job_7").Body.String()
-		has(t, name, page, c.want...)
+		has(t, name, page, append(c.want, `<a class="back" href="/queue/scans">`)...)
 		hasNot(t, name, page, c.not...)
 		if n := strings.Count(page, `aria-current="true"`); n != 1 {
 			t.Errorf("%s: %d scans are marked", name, n)
 		}
 		for _, other := range []string{"", "?scan=job_99", "?scan="} {
-			hasNot(t, name+other, ask(h, "GET", "/files/sub_1"+other).Body.String(), `aria-current="true"`, open, "?scan=")
+			page := ask(h, "GET", "/files/sub_1"+other).Body.String()
+			has(t, name+other, page, `<a class="back" href="/queue">`)
+			hasNot(t, name+other, page, `aria-current="true"`, open, "?scan=")
 		}
 	}
+
+	answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", ""), itsHistory: grants(waits, scanned, received, started), itsScans: grants(clean("job_7", "clamav", first)), sameContent: noGrants}
+	h, _, _ := newUI(t, answers)
+	has(t, "a received file", ask(h, "GET", "/files/sub_1?received&scan=job_7").Body.String(), `<a class="back" href="/downloads">`)
+	answers["GET /api/v1/me"] = strings.Replace(aReleaser, "usr_9", "usr_1", 1)
+	has(t, "an own upload", ask(h, "GET", "/files/sub_1?scan=job_7").Body.String(), `<a class="back" href="/files">`)
 }
