@@ -847,7 +847,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .stop-body { grid-column: 2; }
   .note { border-inline: 0; }
   .path, .request { padding-inline: 0; }
-  .path > li[aria-current] { margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); }
+  .path > li[aria-current] { margin-inline: 0; padding-inline: 0; box-shadow: 0 0 0 var(--space-2xs) var(--color-paper-3); }
   .rule { margin-inline: 0; }
   .digest { max-width: 21ch; }
   .columns { grid-template-columns: minmax(0, 1fr); }
