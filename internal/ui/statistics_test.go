@@ -32,9 +32,9 @@ func TestShowStatistics(t *testing.T) {
 		t.Fatal(w.Code, page)
 	}
 	has(t, "page", text(w), "Scanning 3 Waiting for scan 12 Longest 40 s Waiting for release 5 Longest 1 d 4 h Transfers 5 1 upload, 4 downloads",
-		"scanner-1 Joined 8 failed scans in 24 hours 2 scans", "28 Dec 2026, 12:59", "Quarantine S3, incoming Working 214 212 GB of 500 GB", "Released files Directory Unavailable 9312 1.8 TB", "Database PostgreSQL Working 3.1 GB",
+		"Workers Times in Europe/Berlin Workers Name State Scanning now Signatures Last contact scanner-1 Joined 8 failed scans in 24 hours 2 scans", "28 Dec 2026, 12:59", "Quarantine S3, incoming Working 214 212 GB of 500 GB", "Released files Directory Unavailable 9312 1.8 TB", "Database PostgreSQL Working 3.1 GB",
 		"scanner-1 Worker Valid Renewal on 10 Jan 2027 20 Jan 2027 In 22 days files.example.org Public certificate Valid 14 Mar 2027 In 75 days Internal CA For workers Valid 12 Dec 2036 In 9 years",
-		"Times in Europe/Berlin", "Uploaded 11.2 GB", "Downloaded 1 kB", "Scans 44", "Released by policy 30 Released by a person 5 Rejected 2 Median scan time 8 s")
+		"30 days Times in Europe/Berlin Uploaded 11.2 GB", "Downloaded 1 kB", "Scans 44", "Unsupported format 0 Median scan time 8 s Files Released by policy 30 Released by a person 5 Rejected 2")
 	has(t, "page", page, `<a href="/queue">`, "<title>27 Dec: 0 bytes</title>", "<title>28 Dec: 41</title>", `<a class="name" href="/workers/cmp_1">`, `<a href="/statistics?period=7d#period" aria-current="page">7 days</a>`, `<a href="/statistics" aria-current="true">Administration</a>`)
 	hasNot(t, "page", page, "style=")
 }
