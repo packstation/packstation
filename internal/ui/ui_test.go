@@ -126,7 +126,7 @@ func newUIFor(t *testing.T, providers, answers map[string]string) (http.Handler,
 	}
 	log := &bytes.Buffer{}
 	f := &fake{t: t, answers: answers}
-	return Handler(f, Options{Zone: zone, MaxBytes: 2_000_000_000, KeepFinished: 7 * 24 * time.Hour, Workers: true, Providers: providers, Log: slog.New(slog.NewTextHandler(log, nil)), Now: func() time.Time { return testNow }}), f, log
+	return Handler(f, Options{Version: "1.2.3", Zone: zone, MaxBytes: 2_000_000_000, KeepFinished: 7 * 24 * time.Hour, Workers: true, Providers: providers, Log: slog.New(slog.NewTextHandler(log, nil)), Now: func() time.Time { return testNow }}), f, log
 }
 
 func ask(h http.Handler, method, path string, headers ...string) *httptest.ResponseRecorder {
@@ -250,7 +250,7 @@ func TestHome(t *testing.T) {
 	has(t, "auditor", page, `<a href="/audit" aria-current="page">Audit</a>`)
 	hasNot(t, "auditor", page, "Administration")
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": aUser, myDownloads: noGrants})
-	hasNot(t, "user", ask(h, "GET", "/downloads").Body.String(), "Administration", "/access")
+	hasNot(t, "user", ask(h, "GET", "/downloads").Body.String(), "Administration", "/access", "1.2.3")
 }
 
 // The menu of the administration has the pages that somebody may open, and marks the one that they look at.
@@ -265,7 +265,8 @@ func TestAdministration(t *testing.T) {
 	} {
 		page := ask(h, "GET", path).Body.String()
 		has(t, path, page, want, "User Management", `<a href="/access/users">Users</a>`, `<a href="/access/users" aria-current="true">Administration</a>`)
-		hasNot(t, path, page, "Workers", "Rules")                    // this admin may not manage them
+		hasNot(t, path, page, "Workers", "Rules") // this admin may not manage them
+		has(t, path, page, "Version 1.2.3")
 		if n := strings.Count(page, `aria-current="page"`); n != 2 { // the menu is there twice, for large and small screens
 			t.Errorf("%s: %d pages are marked", path, n)
 		}

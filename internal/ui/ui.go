@@ -45,6 +45,7 @@ const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; 
 
 // Options is what the pages need besides the API.
 type Options struct {
+	Version  string         // of this program, for the menu of the administration
 	Zone     *time.Location // of the times and dates on pages
 	MaxBytes int64          // of the largest file that can be uploaded
 	// KeepFinished is how long a file stays in quarantine after its release. A release that lasts longer cannot be followed by
@@ -627,6 +628,7 @@ type view struct {
 	Admin []section
 	Page  any
 
+	Version    string
 	EndRestore string // where restore mode ends, empty: it is off, or this is that page
 }
 
@@ -649,7 +651,7 @@ func (v view) Here() string {
 }
 
 func (v *visit) show(status int, page, title string, data any) error {
-	all := view{Title: title, Me: v.me, Main: v.places(), Admin: v.administration(), Page: data}
+	all := view{Title: title, Me: v.me, Main: v.places(), Admin: v.administration(), Page: data, Version: v.Version}
 	if v.me != nil && v.me.Restoring && page != "restore" {
 		all.EndRestore = "/restore?" + url.Values{"from": {v.back()}}.Encode()
 	}

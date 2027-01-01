@@ -59,6 +59,8 @@ The database, the uploaded files and the keys are in volumes, not in these direc
 
 6. **Update the workers on other hosts** one by one, with steps 2 to 5. Wait until the log shows `the scanner works` before you update the next one.
 
+To see the version that Central Packstation runs, open **Administration**: it is below the menu.
+
 Always update Central Packstation first. A worker from the previous release keeps working, but update it soon: it can miss things that a newer worker reports.
 
 ## Update on Kubernetes
