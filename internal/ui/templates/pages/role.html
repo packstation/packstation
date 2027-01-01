@@ -1,6 +1,6 @@
 {{define "content"}}{{with .Page}}<a class="back" href="/access">{{template "icon" "back"}}Roles</a>
-<div class="page-head"><div><h1>{{.Name}} {{with .Kind}}<span class="tag">{{.}}</span>{{end}}</h1>{{with .What}}<p class="muted">{{.}}</p>{{end}}</div>
-<div class="row">{{if or .Grants .ForEveryone .Custom}}<a class="btn" id="edit" href="{{.Address}}/edit{{.Here}}">Edit</a>{{end}}{{if .Assignable}}<a class="btn btn-primary" href="/access/new?role={{.ID}}">Assign Role</a>{{end}}{{if .Kind}}<a class="btn" href="/access/roles/new?from={{.ID}}">Create a copy</a>{{end}}{{if and .Custom .Free}}<a data-asks class="btn btn-stop" id="delete" href="{{.Address}}?delete">Delete</a>{{end}}</div></div>
+<div class="page-head"><div><h1>{{.Name}}{{template "mark" .}}</h1>{{with .What}}<p class="muted">{{.}}</p>{{end}}</div>
+<div class="row">{{if or .Grants .ForEveryone .Custom}}<a class="btn" id="edit" href="{{.Address}}/edit{{.Here}}">Edit</a>{{end}}{{if .Assignable}}<a class="btn btn-primary" href="/access/new?role={{.ID}}">Assign Role</a><a class="btn" href="/access/roles/new?from={{.ID}}">Create a copy</a>{{end}}{{if and .Custom .Free}}<a data-asks class="btn btn-stop" id="delete" href="{{.Address}}?delete">Delete</a>{{end}}</div></div>
 {{if .Added}}<div class="notice t-ok gap-under" role="status">{{template "icon" "tick"}}<div><strong>Role added</strong></div></div>{{end}}
 {{if .Delete}}<dialog open id="question" aria-labelledby="question-h" data-from="delete">{{if .Free}}<form class="stack" method="post" action="{{.Address}}/delete"><h2 id="question-h">Delete {{.Name}}?</h2><p>This cannot be undone</p>
 <div class="row"><button class="btn btn-stop" type="submit">Delete</button><a class="btn" href="{{.Address}}" data-close autofocus>Keep</a></div></form>

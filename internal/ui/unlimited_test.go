@@ -25,10 +25,10 @@ func TestLimitWithoutEffect(t *testing.T) {
 	const until, limit = `,"expires_at":"2027-01-31T23:00:00Z"`, "&role=releaser&limit=some&from_chosen=" + opsEntry
 	account := strings.Replace(aUserGrant("g-1", "releaser", "u-5", "CI", ""), "https://sso", "service", 1)
 	for name, tt := range map[string]struct{ held, who, want string }{
-		"a group":                {g("g-1", "releaser", "ops", until), "kind=group&of=group:grp_1&group_chosen=" + opsEntry, "Ops already has Releaser (until 31 Jan 2027). That role stays, so this does not limit it"},
-		"a user, from the role":  {aUserGrant("g-1", "releaser", "u-1", "Ada", ""), toAda + "&of=releaser", "Ada already has Releaser (no end). That role stays, so this does not limit them"},
-		"a user, from their own": {aUserGrant("g-1", "releaser", "u-1", "Ada", ""), toAda + "&of=user:u-1", "Ada already has Releaser (no end). That role stays, so this does not limit them"},
-		"a service account":      {account, `kind=user&of=user:u-5&user_chosen={"id":"u-5","title":"CI","source":"service"}`, "CI (Service account) already has Releaser (no end). That role stays, so this does not limit it"},
+		"a group":                {g("g-1", "releaser", "ops", until), "kind=group&of=group:grp_1&group_chosen=" + opsEntry, "Ops already has Releaser (built-in, until 31 Jan 2027). That role stays, so this does not limit it"},
+		"a user, from the role":  {aUserGrant("g-1", "releaser", "u-1", "Ada", ""), toAda + "&of=releaser", "Ada already has Releaser (built-in, no end). That role stays, so this does not limit them"},
+		"a user, from their own": {aUserGrant("g-1", "releaser", "u-1", "Ada", ""), toAda + "&of=user:u-1", "Ada already has Releaser (built-in, no end). That role stays, so this does not limit them"},
+		"a service account":      {account, `kind=user&of=user:u-5&user_chosen={"id":"u-5","title":"CI","source":"service"}`, "CI (Service account) already has Releaser (built-in, no end). That role stays, so this does not limit it"},
 	} {
 		h, f := assignUI(t, grants(tt.held))
 		w := send(h, "/access/new", values(t, tt.who+limit))
@@ -36,7 +36,7 @@ func TestLimitWithoutEffect(t *testing.T) {
 		if w.Code != http.StatusUnprocessableEntity || f.changes() != "" {
 			t.Errorf("%s: %d, sent %q", name, w.Code, f.changes())
 		}
-		has(t, name, text(w), "Not saved "+tt.want, "Already assigned without a limit Releaser (", "Assign Anyway")
+		has(t, name, text(w), "Not saved "+tt.want, "Already assigned without a limit Releaser (built-in, ", "Assign Anyway")
 		has(t, name, page, `<a href="#unlimited">`, `id="unlimited"`, `href="/access/roles/releaser/edit?revoke=g-1#g-1"`, `value="releaser" checked`, `value="some" checked`)
 		if next := nextTry(page); next != "&unlimited=g-1" {
 			t.Errorf("%s: the form keeps %q", name, next)
@@ -72,14 +72,14 @@ func TestLimitWithEffect(t *testing.T) {
 func TestLimitWithoutEffectChanges(t *testing.T) {
 	const limit = "role=releaser&role=security_officer&role=rol_1&version.rol_1=3&role=submitter&limit=some&from_chosen=" + opsEntry
 	releaser, officer, night := aUserGrant("g-1", "releaser", "u-1", "Ada", ""), aUserGrant("g-2", "security_officer", "u-1", "Ada", ""), aUserGrant("g-3", "rol_1", "u-1", "Ada", "")
-	const saysReleaser, saysOfficer, saysNight = "Ada already has Releaser (no end)", "Ada already has Security officer (no end)", "Ada already has Night shift (Custom, no end)"
+	const saysReleaser, saysOfficer, saysNight = "Ada already has Releaser (built-in, no end)", "Ada already has Security officer (built-in, no end)", "Ada already has Night shift (no end)"
 	for name, tt := range map[string]struct {
 		held, form string
 		says, not  []string
 	}{
 		"nothing shown":             {grants(releaser, officer, night), limit, []string{saysReleaser, saysOfficer, saysNight}, nil},
 		"one of them shown":         {grants(releaser, officer), limit + "&unlimited=g-1", []string{saysOfficer}, []string{saysReleaser}},
-		"another one in the place":  {grants(aUserGrant("g-4", "releaser", "u-1", "Ada", `,"expires_at":"2027-01-31T23:00:00Z"`)), limit + "&unlimited=g-1", []string{"Ada already has Releaser (until 31 Jan 2027)"}, nil},
+		"another one in the place":  {grants(aUserGrant("g-4", "releaser", "u-1", "Ada", `,"expires_at":"2027-01-31T23:00:00Z"`)), limit + "&unlimited=g-1", []string{"Ada already has Releaser (built-in, until 31 Jan 2027)"}, nil},
 		"shown for somebody else":   {grants(releaser, aUserGrant("g-5", "releaser", "u-2", "Uma", "")), limit + "&unlimited=g-5", []string{saysReleaser}, nil},
 		"with another mistake":      {grants(releaser), limit + "&until=2026-12-01", []string{saysReleaser, "This day has passed"}, nil},
 		"nobody for the limit":      {grants(releaser), "role=releaser&limit=some", []string{"Name a group or a user", saysReleaser}, nil},
@@ -110,14 +110,14 @@ func TestLimitWithoutEffectHalfWay(t *testing.T) {
 	f.each[give+`{"role":"releaser","user_id":"u-1","expires_at":null,"uploads_from":{"groups":["ops"],"users":[]}}`] = "201 " + aUserGrant("g-7", "releaser", "u-1", "Ada", `,"uploads_from":{"groups":[{"name":"ops"}],"users":[]}`)
 	f.answers[give] = broken
 	w := assigned(t, h, form+"&unlimited=g-3")
-	has(t, "a part", text(w), "Only a part is saved Saved Releaser (no end, uploads from ops) Not saved Night shift", "Retry")
+	has(t, "a part", text(w), "Only a part is saved Saved Releaser (built-in, no end, uploads from ops) Not saved Night shift", "Retry")
 	if next := nextTry(w.Body.String()); next != "&unlimited=g-3" {
 		t.Fatalf("the form keeps %q", next)
 	}
 	held = append(held, aUserGrant("g-7", "releaser", "u-1", "Ada", `,"uploads_from":{"groups":[{"name":"ops"}],"users":[]}`))
 	f.answers[listGrants], f.answers[give], f.got, f.bodies = grants(held...), `201 {"id":"g-8"}`, nil, nil
 	retry := func(form string) *httptest.ResponseRecorder { return assigned(t, h, form+"&saved=g-7") }
-	has(t, "new", text(retry(form)), "Only a part is saved Saved Releaser (no end, uploads from ops) Ada already has Night shift (Custom, no end). That role stays, so this does not limit them", "Retry")
+	has(t, "new", text(retry(form)), "Only a part is saved Saved Releaser (built-in, no end, uploads from ops) Ada already has Night shift (no end). That role stays, so this does not limit them", "Retry")
 	if f.changes() != "" {
 		t.Errorf("new: sent %q", f.changes())
 	}

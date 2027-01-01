@@ -25,7 +25,7 @@ func givenAddress(role, id string) string {
 }
 
 // Assignable reports whether Assign Role offers it.
-func (r role) Assignable() bool { return r.Kind() != "" }
+func (r role) Assignable() bool { return r.Custom || r.builtIn() }
 
 // Address is the page of the role.
 func (r role) Address() string { return roleAddress(r.ID) }

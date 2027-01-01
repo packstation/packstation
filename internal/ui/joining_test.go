@@ -30,7 +30,7 @@ func TestShowJoining(t *testing.T) {
 	h, _, _ := newUI(t, answers)
 	has(t, "button", ask(h, "GET", "/access/users/u-3").Body.String(), `href="`+itsGroups+`">Add to Group</a>`)
 	w := ask(h, "GET", itsGroups)
-	has(t, "form", text(w), "Jade &lt;b&gt; Add to Group User Jade &lt;b&gt; jade@example.org Packstation groups", "Day No role Night Releaser, uploads from ops Auditor, until 31 Dec 2026 Team Member No role", "New members can also download files already released to the group Members of all other groups are managed in single sign-on or the directory Add Back")
+	has(t, "form", text(w), "Jade &lt;b&gt; Add to Group User Jade &lt;b&gt; jade@example.org Packstation groups", "Day No role Night Releaser (built-in), uploads from ops Auditor (built-in), until 31 Dec 2026 Team Member No role", "New members can also download files already released to the group Members of all other groups are managed in single sign-on or the directory Add Back")
 	has(t, "form", w.Body.String(), `name="group" value="grp_t" checked disabled>`, `name="group" value="grp_n">`)
 	hasNot(t, "form", w.Body.String(), "Everyone", "Lab operators", "grp_2", `name="q"`, "all-saved")
 

@@ -287,10 +287,10 @@ func TestAccess(t *testing.T) {
 	w := ask(h, "GET", "/access")
 	got := text(w)
 	has(t, "page", got,
-		"Admin Default Everything, including releasing files, except own uploads 1 group",
-		"Releaser Default Sees files, releases, rejects and revokes 1 user", // the entry of the group has expired
-		"Submitter Default Uploads files and sees their own Nobody",
-		"Security officer Default Everything a releaser can, plus the policy and the forms Nobody",
+		"Admin Built-in Everything, including releasing files, except own uploads 1 group",
+		"Releaser Built-in Sees files, releases, rejects and revokes 1 user", // the entry of the group has expired
+		"Submitter Built-in Uploads files and sees their own Nobody",
+		"Security officer Built-in Everything a releaser can, plus the policy and the forms Nobody",
 		"new_role 1 group")
 	hasNot(t, "page", got, "late", "Expired")
 	hasNot(t, "page", w.Body.String(), "<script>alert", "<dialog")

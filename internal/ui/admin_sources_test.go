@@ -114,7 +114,7 @@ func TestTestADirectory(t *testing.T) {
 	}{
 		"works": {anEntry(""), 200, []string{"Tom &lt;b&gt; (tom) State Active Email tom@example.org User Has never signed in Entry CN=Tom,OU=People ID e-1 No groups"}, []string{"Reset", "policy applies"}},
 		"groups": {anEntry(`,"user_id":"u-7","more_groups":true,"groups":[` + added + `,{"name":"ldap:2","display_name":"Staff","place":"OU=Lab","added":true,"id":"grp_2","roles":[]},{"name":"ldap:3","display_name":"","place":"","added":false,"id":null,"roles":[]}]`), 200,
-			[]string{"User Show user", "Lab ops OU=Lab Admin, Submitter, later Staff OU=Lab None ldap:3 Group not added Only the first 3 groups are shown"}, []string{"No groups"}},
+			[]string{"User Show user", "Lab ops OU=Lab Admin (built-in), Submitter (built-in), later Staff OU=Lab None ldap:3 Group not added Only the first 3 groups are shown"}, []string{"No groups"}},
 		"every problem": {anEntry(`,"name":"","emails":[],"own_policy":true,"previous_group":"Old <i>","problems":["disabled","expired","password_change_required","blocked","directory_copy","previous_directory_group","later"],"blocked_by":{"id":"u-9","name":"Tim","source":"local"}`), 200, []string{
 			"Look up Looking up tom This user has", "State Disabled in the directory Expired in the directory Password change required Not possible in Packstation Blocked in Packstation Same email address as the blocked user Tim Local Nobody can sign in: copy of the previous directory",
 			"packstation move-sign-in", "Cannot sign in: in a group of the previous directory Old &lt;i&gt; Exclude it with", "later Email None", "This user has a separate password policy",

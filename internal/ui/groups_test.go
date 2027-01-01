@@ -29,7 +29,7 @@ func TestShowGroups(t *testing.T) {
 	w := ask(h, "GET", "/access/groups")
 	page := w.Body.String()
 	has(t, "list", text(w), "Name Role Members Everyone None Team &lt;b&gt; local:team None 0 [U&#43;202E]Lab 0f-ee None From single sign-on",
-		"ops Never seen in a sign-in Releaser Through local:team, uploads from research Submitter From single sign-on")
+		"ops Never seen in a sign-in Releaser (built-in) Through local:team, uploads from research Submitter (built-in) From single sign-on")
 	has(t, "list", page, `href="/access/groups/grp_1"`, `href="/access/groups/grp_2"`, `href="/access/groups/grp_3"`, `<a href="/access/groups" aria-current="page">Groups</a>`)
 	hasNot(t, "list", page, "/access/groups/grp_0", "<dialog", "More groups")
 	in := text(ask(h, "GET", "/access/groups?q=TEAM"))
@@ -113,7 +113,7 @@ func TestShowGroup(t *testing.T) {
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/groups/grp_1")
 	has(t, "group", w.Body.String(), "Team &lt;b&gt;", `<span class="tag">Local</span>`, "[U&#43;202E]Lab", "<small>From single sign-on</small>", "Add users or groups", `href="/access/groups/grp_1?remove=mbr_2" aria-label="Remove [U&#43;202E]Lab"`, `href="/access/users/u-9"`,
-		`<a class="name" href="/access/roles/releaser?entry=g-1#g-1">Releaser, uploads from ops</a>`, `<a class="name" href="/access/roles/releaser?entry=g-2#g-2">Releaser of ops, for uploads from this group</a>`, "Policy", "Active releases", "Service accounts, as responsible")
+		`<a class="name" href="/access/roles/releaser?entry=g-1#g-1">Releaser (built-in), uploads from ops</a>`, `<a class="name" href="/access/roles/releaser?entry=g-2#g-2">Releaser (built-in) of ops, for uploads from this group</a>`, "Policy", "Active releases", "Service accounts, as responsible")
 	hasNot(t, "group", w.Body.String(), "#g-3", "#g-4", "<dialog")
 	in := ask(h, "GET", "/access/groups/grp_1?delete").Body.String()
 	has(t, "in use", in, "This group is still in use")
@@ -148,8 +148,8 @@ func TestShowDirectoryGroup(t *testing.T) {
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/access/groups/grp_2?delete")
 	has(t, "page", text(w), "ops Assign Role Rename Never seen in a sign-in Check the name for a typing error Members Members are managed in single sign-on, not here. This list is as of the last sign-in of each person.",
-		"Times in Europe/Berlin Members", "Jade &lt;b&gt; jade@example.org 28 Dec 2026, 11:05 More members", "Used in Submitter Releaser, through Team, uploads from research")
-	has(t, "page", w.Body.String(), `href="/access/new?group=grp_2"`, `href="/access/users/u-3"`, `<a class="name" href="/access/groups/grp_1">Releaser, through`)
+		"Times in Europe/Berlin Members", "Jade &lt;b&gt; jade@example.org 28 Dec 2026, 11:05 More members", "Used in Submitter (built-in) Releaser (built-in), through Team, uploads from research")
+	has(t, "page", w.Body.String(), `href="/access/new?group=grp_2"`, `href="/access/users/u-3"`, `<a class="name" href="/access/groups/grp_1">Releaser (built-in), through`)
 	hasNot(t, "page", w.Body.String(), "Delete", "Add a user", "<dialog")
 	has(t, "rename", ask(h, "GET", "/access/groups/grp_2?rename").Body.String(), "Name this group", `action="/access/groups/grp_2/name"`)
 	has(t, "assign", ask(h, "GET", "/access/new?group=grp_2").Body.String(), `<li data-title="ops" data-full="ops">`)

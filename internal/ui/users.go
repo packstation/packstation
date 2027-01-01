@@ -131,7 +131,7 @@ func (u *ui) listUsers(v *visit, q url.Values) ([]listedUser, *string, error) {
 		if err := v.named(l.Grants); err != nil {
 			return nil, nil, err
 		}
-		l.Roles = u.held(l.Grants, func(g grant) bool { return g.User != nil })
+		l.Roles = u.held(l.Grants, func(g grant) string { return g.Is.Name }, func(g grant) bool { return g.User != nil })
 	}
 	return found.Items, found.Next, nil
 }
@@ -142,10 +142,10 @@ type held struct {
 	Risks       []permission
 }
 
-// held puts grants into words, in the order of the page Roles. direct reports whether a grant names the user or group itself.
-func (u *ui) held(grants []grant, direct func(grant) bool) []held {
+// held puts grants into words, in the order of the page Roles. name is what a role is called there. direct reports whether a grant names the user or group itself.
+func (u *ui) held(grants []grant, name func(grant) string, direct func(grant) bool) []held {
 	var all []held
-	add := func(name string, g grant) {
+	add := func(g grant) {
 		var more []string
 		if !direct(g) && g.Group != nil {
 			more = append(more, "through "+g.Group.title())
@@ -160,12 +160,12 @@ func (u *ui) held(grants []grant, direct func(grant) bool) []held {
 		if small != "" {
 			small = strings.ToUpper(small[:1]) + small[1:]
 		}
-		all = append(all, held{name, small, g.Is.Risks()})
+		all = append(all, held{name(g), small, g.Is.Risks()})
 	}
 	grants = slices.Clone(grants)
 	byRole(grants)
 	for _, g := range grants {
-		add(g.RoleName(), g)
+		add(g)
 	}
 	return all
 }

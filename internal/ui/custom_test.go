@@ -42,7 +42,7 @@ func TestAddRole(t *testing.T) {
 	const at = "/access/roles/new"
 
 	empty := ask(h, "GET", at)
-	has(t, "form", text(empty), "Add a role Name Description, optional Start from No permissions Submitter Releaser Auditor Security officer Admin Night shift (Custom) Submissions Upload files",
+	has(t, "form", text(empty), "Add a role Name Description, optional Start from No permissions Submitter (built-in) Releaser (built-in) Auditor (built-in) Security officer (built-in) Admin (built-in) Night shift Submissions Upload files",
 		"Release own uploads No second review", "Only the role Admin can manage users, groups, service accounts and roles Add role Back")
 	_, main, _ := strings.Cut(empty.Body.String(), "<main")
 	hasNot(t, "form", main, " checked", `value="access:manage"`)
@@ -131,7 +131,7 @@ func TestEditCustomRole(t *testing.T) {
 	if has(t, "nothing is revoked after a mistake", text(w), "Not saved Enter a name"); api.changes() != "" || w.Code != 422 {
 		t.Errorf("mistake: %d %s", w.Code, api.changes())
 	}
-	has(t, "still marked", w.Body.String(), `name="revoke" value="g-2" aria-label="Revoke Night shift (Custom) from desk" checked`)
+	has(t, "still marked", w.Body.String(), `name="revoke" value="g-2" aria-label="Revoke Night shift from desk" checked`)
 
 	// Somebody else has changed the role.
 	w = save(night("version", "2", "name", "Late shift", "revoke", "g-2"))
@@ -461,11 +461,11 @@ func TestAssignCustomRole(t *testing.T) {
 	}
 	h, api, _ := newUI(t, answers)
 	page := ask(h, "GET", "/access/new?role=rol_2")
-	has(t, "page", text(page), "Admin Everything, including releasing files, except own uploads Service accounts can't release files Not limited Custom roles Desk See all files, Release files, Change the policy, Read the audit events Service accounts can't release files",
+	has(t, "page", text(page), "Admin Built-in Everything, including releasing files, except own uploads Service accounts can't release files Not limited Desk See all files, Release files, Change the policy, Read the audit events Service accounts can't release files",
 		"Night shift Rejects files See all files, Reject files Uploads from",
 		"plus the policy and the forms Service accounts can't release files Not limited: Change the policy, Change the Parcel Form and the Approval Form")
-	has(t, "page", page.Body.String(), `value="rol_2" checked data-limitable data-unlimited="Desk (Custom): Change the policy, Read the audit events"`, `name="version.rol_2" value="7"`,
-		`value="releaser" data-limitable>`, `value="admin" data-unlimited="Admin">`, `value="security_officer" data-limitable data-unlimited="Security officer: Change the policy, Change the Parcel Form and the Approval Form">`, `value="auditor" data-unlimited="Auditor">`, `value="rol_1" data-limitable>`)
+	has(t, "page", page.Body.String(), `value="rol_2" checked data-limitable data-unlimited="Desk: Change the policy, Read the audit events"`, `name="version.rol_2" value="7"`,
+		`value="releaser" data-limitable>`, `value="admin" data-unlimited="Admin (built-in)">`, `value="security_officer" data-limitable data-unlimited="Security officer (built-in): Change the policy, Change the Parcel Form and the Approval Form">`, `value="auditor" data-unlimited="Auditor (built-in)">`, `value="rol_1" data-limitable>`)
 
 	give := func(form string) *httptest.ResponseRecorder {
 		api.got, api.bodies = nil, nil
@@ -522,7 +522,7 @@ func TestAssignCustomRole(t *testing.T) {
 	}
 
 	// The same for the first role of a new user.
-	has(t, "user", ask(h, "GET", "/access/users/new").Body.String(), `<option value="rol_1">Night shift (Custom)</option>`, `name="version.rol_1" value="3"`)
+	has(t, "user", ask(h, "GET", "/access/users/new").Body.String(), `<option value="rol_1">Night shift</option>`, `name="version.rol_1" value="3"`)
 	api.got, api.bodies = nil, nil
 	w := send(h, "/access/users/new", values(t, "name=Uma&username=uma&role=rol_1&version.rol_1=2"))
 	if has(t, "user", text(w), "Night shift has changed. It now allows: See all files, Reject files."); api.changes() != "" {
