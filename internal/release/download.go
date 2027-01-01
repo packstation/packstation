@@ -84,6 +84,9 @@ func (m *Releases) EndDownload(ctx context.Context, id string, c Content, sent i
 		e.Result = audit.Failed
 		return audit.Record(ctx, m.DB, e)
 	}
+	if m.Downloaded != nil {
+		m.Downloaded(sent)
+	}
 	return pgx.BeginFunc(ctx, m.DB, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "UPDATE releases SET downloads = downloads + 1 WHERE id = $1", id); err != nil {
 			return fmt.Errorf("count download: %w", err)

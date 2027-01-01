@@ -13,6 +13,13 @@ Packstation shows its state and its numbers on a page, and exposes metrics for P
 
 The page needs the `admin` role, or a [custom role](roles.md#custom-roles) with the permission `statistics:read`. It shows no names of users or files.
 
+With the API, `period` is `24h`, `7d` or `30d`:
+
+```bash
+curl -s -H "Authorization: Bearer $token" \
+  'https://packstation.example.org/api/v1/statistics?period=30d' | jq
+```
+
 ## Turn on metrics
 
 Packstation and its workers expose metrics on a separate port. It is off by default.
@@ -63,13 +70,17 @@ The metrics contain no names of users, files, groups or workers, no IDs and no a
 | `packstation_job_failed_attempts_total` | `kind`, `scanner` | Failed attempts since the start, also those that were repeated |
 | `packstation_submissions` | `state` | Open submissions. See [My Parcels](my-parcels.md#states) for the states. |
 | `packstation_workers` | `state`: `waiting`, `expired`, `no_contact`, `not_ready`, `signatures_undated`, `signatures_too_old`, `ready` | Registered workers. Each worker counts once, with the first of these states that applies. `ready` means that it can scan files with all its scanners. A new worker is `not_ready` until it asks for its first scan. See [Workers](workers.md#states). |
-| `packstation_certificate_remaining_seconds` | `certificate`: `tls`, `ca`, `worker` | Time until the certificate expires. `ca` is the CA for workers, and `worker` is the worker certificate that expires first. |
+| `packstation_certificate_remaining_seconds` | `certificate`: `tls`, `public`, `ca`, `worker` | Time until the certificate expires. `public` is the certificate at [`ui.publicUrl`](configuration.md#browser), for example of a reverse proxy. Packstation connects to this address once an hour to read it. The value is missing if it can't connect. `ca` is the CA for workers, and `worker` is the worker certificate that expires first. |
 | `packstation_audit_export_oldest_seconds` | | Age of the oldest [audit event](audit-events.md#export-events) that is not exported yet |
 | `packstation_self_release_grants` | | Grants of [custom roles](roles.md#own-uploads) with `submissions:release-own`. These users can release their own uploads. |
 | `packstation_automatic_release_grants` | | Grants of [custom roles](roles.md#automatic-releases) with `policy:automatic-release`. These users can save a policy that releases files automatically. Admins can too, but are not counted. |
+| `packstation_stored_files`, `packstation_stored_bytes` | `store`: `quarantine`, `release` | Number and size of the stored files, counted at most once a minute |
+| `packstation_database_bytes` | | Size of the database |
+| `packstation_running_transfers` | `direction`: `upload`, `download` | Uploads and downloads that are running |
+| `packstation_transferred_bytes_total` | `direction`: `upload`, `download` | Size of the complete uploads and downloads since the start |
 | `packstation_cleanup_age_seconds` | `store`: `quarantine`, `release` | Time since the last successful cleanup, or since the start. The cleanup runs every hour and deletes files whose time is over. |
 
-If a reverse proxy terminates TLS, there is no `tls` certificate. Monitor the certificate of the proxy instead.
+If a reverse proxy terminates TLS, there is no `tls` certificate. `public` is then the certificate of the proxy.
 
 ## Worker
 

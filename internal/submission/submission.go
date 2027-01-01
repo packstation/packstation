@@ -77,7 +77,8 @@ type Submissions struct {
 	Free         func() (int64, error)
 	MinFreeBytes int64 // that uploads leave on the disk
 
-	Cleaned func() // is called each time that Clean has worked. It can be nil.
+	Cleaned  func()            // is called each time that Clean has worked. It can be nil.
+	Received func(bytes int64) // is called for each complete upload, for the metrics. It can be nil.
 
 	space space
 }

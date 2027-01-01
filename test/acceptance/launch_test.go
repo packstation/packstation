@@ -23,6 +23,7 @@ import (
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/inspection"
 	localusers "github.com/packstation/packstation/internal/local"
+	"github.com/packstation/packstation/internal/metrics"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/queue"
@@ -127,7 +128,7 @@ func launch(o options) (url string, stop func(), err error) {
 	releases := &releasing.Releases{DB: db, Queue: jobs, Quarantine: quarantine, Store: released, KeepEnded: time.Hour, Log: log}
 	srv := httptest.NewServer(server.Handler(server.Options{
 		CA: ca, DB: db, Log: log, Ready: db.Ping, Tokens: tokens, Local: users,
-		Submissions: files, Releases: releases,
+		Submissions: files, Releases: releases, Values: &metrics.Central{DB: db, Log: log, Failed: &metrics.Counter{}}, Zone: time.UTC,
 		Browsers: &server.Browsers{PublicURL: o.publicURL, Providers: []server.Provider{{Browser: provider}}, Sessions: sessions},
 	}))
 	makeOlder = func(submission, scanner string, by time.Duration) error {

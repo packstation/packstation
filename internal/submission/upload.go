@@ -135,6 +135,9 @@ func (m *Submissions) Receive(ctx context.Context, user access.User, id string, 
 		return Submission{}, err
 	}
 	stored = true
+	if m.Received != nil {
+		m.Received(in.run.arrived)
+	}
 	return s, nil
 }
 

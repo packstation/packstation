@@ -23,6 +23,7 @@ import (
 	"github.com/packstation/packstation/internal/legible"
 	"github.com/packstation/packstation/internal/local"
 	"github.com/packstation/packstation/internal/lookup"
+	"github.com/packstation/packstation/internal/metrics"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/signin"
@@ -62,6 +63,11 @@ type Options struct {
 	Releases *release.Releases
 	// MaxScanTime is the longest time for one attempt at a scan.
 	MaxScanTime time.Duration
+	// Downloads are the running ones. Nil: nobody else needs to know them.
+	Downloads *Downloads
+	// Values are for the statistics, whose days are those of Zone.
+	Values *metrics.Central
+	Zone   *time.Location
 	// Ready reports whether the database and the stores can be reached.
 	Ready func(context.Context) error
 	// Proxies are the reverse proxies whose X-Forwarded-For names the client.
@@ -72,7 +78,6 @@ type Options struct {
 	HSTSMaxAge *time.Duration
 	Log        *slog.Logger
 
-	places  *places // the running downloads, by user ID
 	tests   *directoryTests
 	waiting time.Duration // for tests: see waitTime
 	stalled time.Duration // for tests: see stallTime
@@ -164,6 +169,7 @@ func (a *api) routes() []route {
 		{pattern: "POST /api/v1/service-accounts/{id}/tokens", action: "token.create", handler: a.createToken, needs: []access.Permission{access.AccessManage}},
 		{pattern: "DELETE /api/v1/service-accounts/{id}/tokens/{token}", action: "token.revoke", handler: a.revokeToken, needs: []access.Permission{access.AccessManage}},
 
+		{pattern: "GET /api/v1/statistics", action: "statistics.read", query: []string{"period"}, handler: a.readStatistics, needs: []access.Permission{access.StatisticsRead}},
 		{pattern: "GET /api/v1/components", action: "component.list", query: []string{"limit", "cursor"}, handler: a.listComponents, needs: []access.Permission{access.ComponentsManage}},
 		{pattern: "POST /api/v1/components", action: "component.create", handler: a.createComponent, needs: []access.Permission{access.ComponentsManage}},
 		{pattern: "GET /api/v1/components/{id}/scans", action: "component.list_scans", query: []string{"state", "limit", "cursor"}, handler: a.listWorkerScans, needs: []access.Permission{access.ComponentsManage}},
@@ -208,7 +214,10 @@ func (a *api) routes() []route {
 
 // Handler returns the public API.
 func Handler(o Options) http.Handler {
-	o.places, o.tests = &places{of: map[string]int{}}, &directoryTests{of: map[string]*testsOf{}}
+	o.tests = &directoryTests{of: map[string]*testsOf{}}
+	if o.Downloads == nil {
+		o.Downloads = &Downloads{}
+	}
 	if o.stalled == 0 {
 		o.stalled = stallTime
 	}

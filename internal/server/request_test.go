@@ -29,6 +29,7 @@ import (
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/auth"
 	"github.com/packstation/packstation/internal/database/dbtest"
+	"github.com/packstation/packstation/internal/metrics"
 	"github.com/packstation/packstation/internal/policy"
 	"github.com/packstation/packstation/internal/release"
 	"github.com/packstation/packstation/internal/submission"
@@ -74,7 +75,8 @@ func newAPIThatWaits(t *testing.T, waiting time.Duration) (http.Handler, *pgxpoo
 }
 
 func handlerThatWaits(db *pgxpool.Pool, waiting time.Duration) http.Handler {
-	return Handler(Options{DB: db, Submissions: files(db), Releases: &release.Releases{DB: db}, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, waiting: waiting})
+	return Handler(Options{DB: db, Submissions: files(db), Releases: &release.Releases{DB: db}, Tokens: tokens{}, Log: slog.New(slog.DiscardHandler), Proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, waiting: waiting,
+		Values: &metrics.Central{DB: db, Log: slog.New(slog.DiscardHandler), Failed: &metrics.Counter{}}, Zone: time.UTC})
 }
 
 func files(db *pgxpool.Pool) *submission.Submissions {
@@ -468,6 +470,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		"GET /api/v1/service-accounts/{id}/confirmation": "service_account.read", "POST /api/v1/service-accounts/{id}/confirm": "service_account.confirm",
 		"GET /api/v1/service-accounts/{id}/tokens": "token.list", "POST /api/v1/service-accounts/{id}/tokens": "token.create",
 		"DELETE /api/v1/service-accounts/{id}/tokens/{token}": "token.revoke",
+		"GET /api/v1/statistics":                              "statistics.read",
 		"GET /api/v1/components":                              "component.list", "POST /api/v1/components": "component.create", "GET /api/v1/components/{id}": "component.read", "GET /api/v1/components/{id}/scans": "component.list_scans",
 		"DELETE /api/v1/components/{id}": "component.delete", "POST /api/v1/components/{id}/join-token": "component.token",
 		"POST /api/v1/releases/confirm": "release.confirm", "POST /api/v1/releases/{id}/confirm": "release.confirm", "POST /api/v1/releases/{id}/revoke": "release.revoke",
@@ -698,7 +701,7 @@ func TestUserAccess(t *testing.T) {
 		r := r.(map[string]any)
 		names = append(names, fmt.Sprint(r["id"], " ", len(r["permissions"].([]any))))
 	}
-	if got := strings.Join(names, ", "); got != "submitter 3, releaser 6, auditor 1, security_officer 8, admin 16" {
+	if got := strings.Join(names, ", "); got != "submitter 3, releaser 6, auditor 1, security_officer 8, admin 17" {
 		t.Errorf("roles: %s", got)
 	}
 }

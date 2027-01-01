@@ -35,7 +35,8 @@ type Releases struct {
 	KeepMalware time.Duration
 	Log         *slog.Logger
 
-	Cleaned func() // is called each time that Clean has worked. It can be nil.
+	Cleaned    func()            // is called each time that Clean has worked. It can be nil.
+	Downloaded func(bytes int64) // is called for each complete download, for the metrics. It can be nil.
 }
 
 // Why a file is not released. After one of these, nothing has changed.

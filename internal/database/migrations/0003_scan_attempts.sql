@@ -15,5 +15,8 @@ CREATE INDEX ON scan_attempts (worker, started_at, job_id, attempt) WHERE outcom
 CREATE INDEX ON scan_attempts (worker) WHERE ended_at IS NULL;
 CREATE INDEX ON scan_attempts (ended_at) WHERE ended_at IS NOT NULL;
 
+-- To add up the uploads of a period.
+CREATE INDEX ON objects (created_at) INCLUDE (bytes);
+
 -- The scans that run at the time of the update.
 INSERT INTO scan_attempts (job_id, attempt, worker, started_at) SELECT id, attempts, holder, taken_at FROM jobs WHERE kind = 'scan' AND status = 'running';

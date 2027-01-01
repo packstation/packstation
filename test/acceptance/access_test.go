@@ -84,7 +84,7 @@ var roles = map[string][]string{
 	"admin": {
 		"submissions:create", "submissions:read-own", "submissions:cancel-own",
 		"submissions:read", "submissions:release", "submissions:reject", "submissions:retry", "releases:read", "releases:revoke",
-		"releases:confirm-all", "audit:read", "access:manage", "policy:manage", "policy:automatic-release", "components:manage", "forms:manage",
+		"releases:confirm-all", "audit:read", "access:manage", "policy:manage", "policy:automatic-release", "components:manage", "forms:manage", "statistics:read",
 	},
 }
 

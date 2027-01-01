@@ -1061,6 +1061,7 @@ func TestHangUpBeforeARefusal(t *testing.T) {
 func TestBytesOfACutDownload(t *testing.T) {
 	const size = 60_000 // in two steps. A connection takes 65535 bytes at first.
 	s := newScanning(t)
+	s.releases.Downloaded = func(bytes int64) { t.Errorf("%d bytes count as complete", bytes) }
 	id, _ := s.publish("a", strings.Repeat("x", size), toStaff, "")
 	server := httptest.NewUnstartedServer(s.plain)
 	server.EnableHTTP2 = true

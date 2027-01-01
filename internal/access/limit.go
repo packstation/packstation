@@ -156,7 +156,7 @@ func (l Limit) equal(other Limit) bool {
 // unlimited are the permissions that a limit does not change: it is about the files of others. All that are not here can be
 // limited, a new one too.
 var unlimited = []Permission{
-	SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn, AuditRead, AccessManage, PolicyManage, PolicyAutomaticRelease, ComponentsManage, FormsManage,
+	SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn, AuditRead, AccessManage, PolicyManage, PolicyAutomaticRelease, ComponentsManage, FormsManage, StatisticsRead,
 }
 
 func own(p Permission) bool { return p == SubmissionsReadOwn || p == SubmissionsCancelOwn }

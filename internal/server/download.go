@@ -265,14 +265,21 @@ func (a *api) revokeRelease(w http.ResponseWriter, r *http.Request, c caller) er
 	})
 }
 
-// places are for the downloads that run at the same time. One user cannot take all of them.
-type places struct {
+// Downloads has a place for each download that is running. One user cannot take all of them.
+type Downloads struct {
 	mu  sync.Mutex
 	all int
 	of  map[string]int // by user ID
 }
 
-func (p *places) take(user string) error {
+// Running returns how many downloads are running.
+func (p *Downloads) Running() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.all
+}
+
+func (p *Downloads) take(user string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if n := p.of[user]; n >= maxUserDownloads {
@@ -285,11 +292,14 @@ func (p *places) take(user string) error {
 		return &problem{status: http.StatusServiceUnavailable, code: "unavailable", message: "Too many downloads are running. Try again later."}
 	}
 	p.all++
+	if p.of == nil {
+		p.of = map[string]int{}
+	}
 	p.of[user]++
 	return nil
 }
 
-func (p *places) free(user string) {
+func (p *Downloads) free(user string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.all--
@@ -355,11 +365,11 @@ func (a *api) checkDownload(w http.ResponseWriter, r *http.Request, c caller) er
 }
 
 func (a *api) download(w http.ResponseWriter, r *http.Request, c caller) error {
-	if err := a.places.take(c.ID); err != nil {
+	if err := a.Downloads.take(c.ID); err != nil {
 		w.Header().Set("Retry-After", "10")
 		return err
 	}
-	defer a.places.free(c.ID)
+	defer a.Downloads.free(c.ID)
 	id := r.PathValue("id")
 	var content release.Content
 	err := a.change(r, c, func(tx pgx.Tx) (err error) {

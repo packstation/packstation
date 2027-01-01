@@ -63,6 +63,35 @@ func (m *Submissions) begin(ctx context.Context, user, submission string, length
 	return r, nil
 }
 
+// Running returns how many uploads are running.
+func (m *Submissions) Running() (n int) {
+	m.space.mu.Lock()
+	defer m.space.mu.Unlock()
+	for _, r := range m.space.runs {
+		if !r.done {
+			n++
+		}
+	}
+	return n
+}
+
+// Limit returns how many bytes can be in quarantine before uploads are refused, if this many are there now. Nil: nobody knows, or
+// there is no limit.
+func (m *Submissions) Limit(used int64) *int64 {
+	var limit *int64
+	if m.MaxTotalBytes > 0 {
+		limit = new(m.MaxTotalBytes)
+	}
+	if m.Free != nil {
+		if free, err := m.Free(); err == nil {
+			if disk := max(used+free-m.MinFreeBytes, 0); limit == nil || disk < *limit {
+				limit = &disk
+			}
+		}
+	}
+	return limit
+}
+
 // admit checks how many uploads are running and adds this one. It returns the query to wait for.
 func (m *Submissions) admit(r *run) (*query, error) {
 	m.space.mu.Lock()

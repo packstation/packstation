@@ -84,6 +84,7 @@ func Permissions() []PermissionInfo {
 		{ID: PolicyAutomaticRelease, Needs: []Permission{PolicyManage}},
 		{ID: FormsManage},
 		{ID: ComponentsManage},
+		{ID: StatisticsRead},
 		{ID: AuditRead},
 		{ID: AccessManage},
 	}
