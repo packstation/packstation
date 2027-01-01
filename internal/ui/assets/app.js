@@ -438,7 +438,14 @@ function suggest(box, { label, finds, file, offers, free, chosen = () => [], cho
 // A search box of a form. What was chosen stands in a list below it.
 function startPicker(picker) {
   const box = picker.querySelector('input'), picked = picker.querySelector('.picked'), one = 'single' in picker.dataset;
-  const tidy = () => { box.hidden = one && picked.children.length > 0; picker.dispatchEvent(new Event('picked', { bubbles: true })); };
+  const links = document.querySelectorAll(`.notice a[href="#${box.id}"]`);
+  // A link to a mistake cannot lead to a hidden field, so it leads to the button that removes what is chosen.
+  const hide = () => {
+    box.hidden = one && picked.children.length > 0;
+    if (box.hidden) picked.querySelector('button').id = `${box.id}-remove`;
+    for (const a of links) a.hash = box.hidden ? `${box.id}-remove` : box.id;
+  };
+  const tidy = () => { hide(); picker.dispatchEvent(new Event('picked', { bubbles: true })); };
   const mended = () => { box.removeAttribute('aria-invalid'); picker.querySelector('.error')?.remove(); };
   const addRemove = (li) => {
     li.querySelector('input').type = 'hidden'; // without scripts, it is a check box to take the entry out
@@ -464,7 +471,7 @@ function startPicker(picker) {
     },
   });
   [...picked.children].forEach(addRemove);
-  box.hidden = one && picked.children.length > 0;
+  hide();
 }
 
 // fill puts the name that was chosen into the box of a filter, and searches.
