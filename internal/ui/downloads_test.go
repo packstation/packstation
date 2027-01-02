@@ -489,7 +489,7 @@ func TestEndedInReceived(t *testing.T) {
 	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aUser, myDownloads: grants(
 		rel("active", ""), rel("revoked", `,"id":"rel_2","filename":"b.bin","revoked_at":"2026-12-28T14:31:00Z"`), rel("expired", `,"id":"rel_3","filename":"c.bin","expires_at":"2026-12-27T23:00:00Z"`), rel("paused", `,"id":"rel_4","filename":"d.bin"`))})
 	w := ask(h, "GET", "/downloads")
-	has(t, "list", text(w), "b.bin 48.2 MB Ada 28 Dec 2026, 12:00 28 Dec 2026 Revoked c.bin 48.2 MB Ada 28 Dec 2026, 12:00 27 Dec 2026 Expired d.bin", "Paused after a restore")
+	has(t, "list", text(w), "b.bin 48.2 MB Ada 28 Dec 2026, 12:00 Revoked 28 Dec 2026 c.bin 48.2 MB Ada 28 Dec 2026, 12:00 27 Dec 2026 Expired d.bin", "Paused after a restore")
 	has(t, "list", w.Body.String(), `<a class="row-link" href="/received/rel_1">`, `<a class="row-link" href="/received/rel_2">`)
 	hasNot(t, "list", w.Body.String(), "/downloads/rel_2", "/downloads/rel_3", "/downloads/rel_4", "sha-rel_2")
 }
