@@ -1,0 +1,35 @@
+{{define "content"}}{{with .Page}}<a class="back" href="/workers">{{template "icon" "back"}}Workers</a>
+<div class="page-head"><div><h1>{{visible .Name}}</h1>{{if not .Alone}}<p class="head-state">{{template "state" .Condition}}{{range .Notes}}<span>{{.}}</span>{{end}}</p>{{end}}</div>
+{{if not .Alone}}<div class="row">{{if not .Off}}<a data-asks class="btn" id="token" href="{{.Address}}?token">New join token</a>{{end}}<a data-asks class="btn btn-stop" id="remove" href="{{.Address}}?remove">Remove</a></div>{{end}}</div>
+{{with .Token}}{{template "join-token" .}}{{end}}
+{{if .Renew}}<dialog open id="question" aria-labelledby="question-h" data-from="token"><form class="stack" method="post" action="{{.Address}}/token"><h2 id="question-h">New join token for {{visible .Name}}?</h2>
+<p>{{if .Joined}}Already joined. It only needs a token if you set it up again.{{else if eq .State "expired"}}This worker needs it to join again{{else}}This worker needs it to join{{end}}</p>{{if .TokenEnd}}<p>The old token stops working</p>{{end}}<div class="row"><button class="btn btn-primary" type="submit">New join token</button><a class="btn" href="{{.Here}}" data-close autofocus>Back</a></div></form></dialog>{{end}}
+{{with .Remove}}<dialog open id="question" aria-labelledby="question-h" data-from="remove"><form class="stack" method="post" action="{{.Address}}/remove"><h2 id="question-h">Remove {{visible .Name}}?</h2>
+{{if .Joined}}<p>It gets no more files to scan</p>{{else if .TokenEnd}}<p>Its join token stops working</p>{{end}}
+{{with .Only}}<div class="notice t-stop">{{template "icon" "warn"}}<div><strong>No other worker scans with {{visible .}}</strong></div></div>{{end}}
+<div class="row"><button class="btn btn-stop" type="submit">Remove</button><a class="btn" href="{{$.Page.Here}}" data-close autofocus>Keep</a></div></form></dialog>{{end}}
+{{if not .Alone}}<dl class="strip"><div><dt>Scanner{{if .Several}}s{{end}}</dt><dd>{{range .Shown}}<span class="scanner">{{visible .Name}}</span>{{end}}</dd></div>
+{{- if .Dated}}<div><dt>Signatures</dt><dd>{{template "signatures" .}}{{if not .Several}}{{range .Shown}}<small>{{.Day}}</small>{{end}}{{end}}</dd></div>{{end}}
+{{- if .Contact}}<div><dt>Last contact</dt><dd>{{.LastContact}}{{with .UsedFrom}}<small class="value">{{visible .}}</small>{{end}}</dd></div>{{end}}
+{{- with .CertificateEnd}}<div><dt>Certificate</dt><dd>Until {{day .}}</dd></div>{{end}}
+{{- with .Events}}<div><dt class="vh">Events</dt><dd><a href="{{.}}">Show in Audit</a></dd></div>{{end}}</dl>
+{{if .Scans}}<section class="sub" aria-labelledby="now" data-live="{{.Here}}"><h2 id="now">Scanning now</h2>
+{{if .Now}}<table class="table"><caption class="vh">Running scans</caption><thead><tr><th scope="col" class="w-name">File</th><th scope="col" class="wide-only">Uploaded by</th><th scope="col" class="w-mid">Size</th><th scope="col" class="w-mid">For</th></tr></thead><tbody>
+{{range .Now}}<tr>{{template "scanned-file" .}}
+<td data-label="Size"><span class="value">{{.Size}}</span></td>
+<td data-label="For"><span><span class="state">{{template "icon" "busy"}}{{.For}}</span>{{template "which-try" .}}</span></td></tr>
+{{end}}</tbody></table>{{else}}<p class="muted">Nothing</p>{{end}}</section>
+<section class="sub" id="last" aria-labelledby="last-h" data-live><h2 id="last-h">Last scans</h2>
+<nav class="tabs" aria-label="Last scans"><a href="{{.Address}}#last"{{if not .Failed}} aria-current="page"{{end}}>All</a><a href="{{.Address}}?failed=1#last"{{if .Failed}} aria-current="page"{{end}}>Failed</a></nav>
+{{if .Last}}{{template "zone"}}<table class="table"><caption class="vh">Last scans, newest first</caption><thead><tr><th scope="col" class="w-name">File</th><th scope="col" class="wide-only">Uploaded by</th><th scope="col" class="w-result">Result</th><th scope="col" class="w-wait">Took</th><th scope="col" class="w-time">Ended</th></tr></thead><tbody>
+{{range .Last}}<tr>{{template "scanned-file" .}}
+<td data-label="Result"><span>{{template "state" .Condition}}{{with .Why}}<small>{{.}}</small>{{end}}</span></td>
+<td data-label="Took"><span>{{.Took}}{{template "which-try" .}}</span></td>
+<td data-label="Ended">{{with .EndedAt}}<span class="value">{{at .}}</span>{{end}}</td></tr>
+{{end}}</tbody></table>{{else}}<p class="muted">None</p>{{end}}
+{{if or .Older .Newest}}<p class="foot">{{with .Newest}}<a class="btn" href="{{.}}">Newest scans</a>{{end}}{{with .Older}}<a class="btn older" href="{{.}}">Older scans</a>{{end}}</p>{{end}}</section>{{end}}{{end}}{{end}}{{end}}
+
+{{define "scanned-file"}}<td>{{if .File}}<a class="fn" href="{{.Address}}"><bdi>{{visible .File.Name}}</bdi></a>{{else}}<span class="muted">No access to this file</span>{{end}}{{with .Scanner}}<small>{{visible .}}</small>{{end}}<small class="value">{{visible .ID}}</small></td>
+{{if .File}}<td class="wide-only" data-label="Uploaded by"><span>{{if .You}}You{{else}}{{with .File.Uploader}}{{visible .Name}}{{template "mark" .}}{{template "login" .}}{{end}}{{end}}</span></td>{{else}}<td class="wide-only"></td>{{end}}{{end}}
+
+{{define "which-try"}}{{if gt .Number 1}}<small>Attempt {{.Number}}</small>{{end}}{{end}}

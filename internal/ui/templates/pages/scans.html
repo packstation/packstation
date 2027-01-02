@@ -13,7 +13,7 @@
 <thead><tr><th scope="col" class="w-file">File</th><th scope="col" class="w-result">Result</th><th scope="col" class="w-scanner">Scanner</th><th scope="col">Uploaded by</th><th scope="col" class="w-mid end">Scanned</th></tr></thead><tbody>
 {{range .Scans}}<tr><td><a class="row-link" href="{{.Address}}"><span class="fn"><bdi>{{visible .File.Name}}</bdi></span></a></td>
 <td data-label="Result"><span>{{template "state" .Condition}}{{with .Says}}<small>{{.}}</small>{{end}}</span></td>
-<td data-label="Scanner"><span>{{visible .Scanner}}{{with .Worker}}<small>{{.}}</small>{{end}}</span></td>
+<td data-label="Scanner"><span>{{visible .Scanner}}{{with .Worker}}<small>{{template "scan-worker" .}}</small>{{end}}</span></td>
 <td data-label="Uploaded by"><span>{{if .You}}You{{else}}{{with .File.Uploader}}{{visible .Name}}{{template "mark" .}}{{template "login" .}}{{end}}{{end}}</span></td>
 <td class="end" data-label="Scanned"><span class="value">{{at .Result.FinishedAt}}</span></td></tr>
 {{end}}</tbody></table>

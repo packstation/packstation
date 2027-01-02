@@ -123,9 +123,15 @@ INSERT INTO scans VALUES
 INSERT INTO scans SELECT id, 1, 'clamav', 'finished', NULL, 'CLEAN', NULL, NULL FROM ways WHERE 'EVALUATING' = ANY (states) AND id NOT IN (SELECT submission FROM scans);
 
 INSERT INTO jobs (id, submission_id, uploader, kind, scanner, status, attempts, error, holder, taken_at, held_until, run_after, created_at)
-SELECT 'job_' || submission || round || scanner, submission, (SELECT uploader FROM submissions s WHERE s.id = submission), 'scan', scanner, status, CASE WHEN status = 'failed' THEN 3 ELSE 1 END, error,
-  'cmp_2', now(), now() + interval '1 day', now() + interval '1 day', created_at + round * interval '1 minute'
+SELECT 'job_' || submission || round || scanner, submission, (SELECT uploader FROM submissions s WHERE s.id = submission), 'scan', scanner, status, CASE status WHEN 'failed' THEN 3 WHEN 'running' THEN 2 ELSE 1 END, error,
+  CASE scanner WHEN 'clamav' THEN 'cmp_1' ELSE 'cmp_2' END, now(), now() + interval '1 day', now() + interval '1 day', created_at + round * interval '1 minute'
 FROM scans JOIN ways ON id = submission;
+-- The last attempt has the state of the scan. Before it, the worker stopped responding, then was restarted.
+INSERT INTO scan_attempts (job_id, attempt, worker, started_at, ended_at, outcome, error)
+SELECT id, n, holder, created_at + n * interval '1 minute', CASE WHEN n < attempts OR status <> 'running' THEN created_at + (n + 1) * interval '1 minute' END,
+  CASE WHEN n < attempts THEN (ARRAY['lost', 'returned'])[n] WHEN status = 'waiting' THEN CASE WHEN error IS NULL THEN 'returned' ELSE 'failed' END WHEN status <> 'running' THEN status END,
+  CASE WHEN n = 1 AND attempts > 1 THEN 'There was no answer in time.' WHEN n = attempts AND status <> 'running' THEN error END
+FROM jobs, generate_series(1, attempts) n WHERE kind = 'scan';
 INSERT INTO evidence (id, job_id, verdict, findings, coverage_gaps, digest, bytes, adapter_version, engine_version, signature_version, signature_time, started_at, finished_at)
 SELECT 'evd_' || submission || round || scanner, 'job_' || submission || round || scanner, verdict,
   CASE WHEN finding IS NULL THEN '[]' ELSE jsonb_build_array(jsonb_build_object('code', finding, 'summary', finding)) END,

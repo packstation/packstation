@@ -75,6 +75,8 @@
 
 {{define "notice"}}<div class="notice t-stop" role="alert">{{template "icon" "alert"}}<div><strong>{{.Heading}}</strong>{{with .Text}}<p>{{.}}</p>{{end}}</div></div>{{end}}
 
+{{define "scan-worker"}}{{with .Address}}<a class="above" href="{{.}}">{{visible $.Name}}</a>{{else}}{{.}}{{end}}{{end}}
+
 {{define "state"}}<span class="state{{with .Tone}} t-{{.}}{{end}}">{{template "icon" .Icon}}{{.Text}}</span>{{end}}
 
 {{define "shipments"}}<div class="page-head"><h1>Shipments</h1>{{with .From}}<p class="muted">Uploads from {{.}}</p>{{end}}</div>

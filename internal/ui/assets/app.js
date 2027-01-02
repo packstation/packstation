@@ -27,10 +27,10 @@ for (const menu of document.querySelectorAll('.menu, .pick')) {
   if (here) side.scrollTop = here.offsetTop + 2 * here.offsetHeight - side.clientHeight;
 }
 
-// The Back link of a file, a user, a group or a service account leads to the list that the person came from, with its search. If that is not known, it stays as it is.
+// The Back link of a file, a user, a group, a service account or a worker leads to the list that the person came from, with its search. If that is not known, it stays as it is.
 // It also stays on a page below, such as Add to Group, where it leads to the user.
-const backLink = document.querySelector('a.back'), fileOf = location.pathname.match(/^\/(files\/sub|received\/[a-z]{3}|access\/(users|groups|accounts)\/[a-z]{3})_[^/]+/)?.[0];
-const lists = [[/^\/queue(\/(retry|paused|all|scans))?$/, 'Shipments'], [/^\/(files|downloads)$/, 'My Parcels'], [/^\/audit$/, 'Audit'], [/^\/access\/users$/, 'Users'], [/^\/access\/groups$/, 'Groups'], [/^\/access\/accounts$/, 'Service accounts']];
+const backLink = document.querySelector('a.back'), fileOf = location.pathname.match(/^\/(files\/sub|received\/[a-z]{3}|access\/(users|groups|accounts)\/[a-z]{3}|workers\/cmp)_[^/]+/)?.[0];
+const lists = [[/^\/queue(\/(retry|paused|all|scans))?$/, 'Shipments'], [/^\/(files|downloads)$/, 'My Parcels'], [/^\/audit$/, 'Audit'], [/^\/access\/users$/, 'Users'], [/^\/access\/groups$/, 'Groups'], [/^\/access\/accounts$/, 'Service accounts'], [/^\/workers$/, 'Workers'], [/^\/workers\/cmp_[^/]+$/, 'Worker']];
 const listAt = (address) => {
   const to = address && new URL(address), name = to && to.origin === location.origin && lists.find(([path]) => path.test(to.pathname))?.[1];
   if (!name) return null;
@@ -39,14 +39,14 @@ const listAt = (address) => {
 };
 try {
   if (backLink && fileOf) {
-    const last = listAt(document.referrer), before = JSON.parse(sessionStorage.getItem('list')), known = before?.file === fileOf && before;
+    const page = listAt(document.referrer), last = page?.to.startsWith(fileOf) ? null : page, before = JSON.parse(sessionStorage.getItem('list')), known = before?.file === fileOf && before;
     const from = known && (!last || last.events) ? known : last; // after a button, the page before is the file itself
     if (from) sessionStorage.setItem('list', JSON.stringify(from));
     if (from && backLink.getAttribute('href') !== fileOf) {
       backLink.href = from.to;
       backLink.lastChild.data = from.name;
       const places = [...document.querySelectorAll('.nav a')]; // the place in the head is that of the list
-      if (places.some((a) => a.textContent === from.name)) for (const a of places) { if (a.textContent === from.name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+      if (!document.querySelector('.side') && places.some((a) => a.textContent === from.name)) for (const a of places) { if (a.textContent === from.name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
     }
   } else if (!document.querySelector('.topbar') || listAt(location.href)?.events === false) sessionStorage.removeItem('list'); // another person may sign in, or this one looks elsewhere
 } catch { /* no storage: the link stays as it is */ }
@@ -57,7 +57,7 @@ try {
   const same = (href) => [...document.querySelectorAll('main a[href]')].filter((a) => a.getAttribute('href') === href);
   const row = JSON.parse(sessionStorage.getItem('row')), keep = (r) => sessionStorage.setItem('row', JSON.stringify(r));
   if (backLink && fileOf) backLink.addEventListener('click', (e) => { if (row?.list === backLink.getAttribute('href') && !e.ctrlKey && !e.metaKey && !e.shiftKey) keep({ ...row, back: true }); });
-  else if (list()) {
+  if (list()) { // the page of a worker is both
     sessionStorage.removeItem('row');
     if (row?.back && row.list === list()) {
       scrollTo(0, row.y);
@@ -66,7 +66,7 @@ try {
       if (row.keys) link?.focus({ preventScroll: true });
     }
     document.addEventListener('click', (e) => {
-      const link = e.target.closest('main a[href]'), href = link?.getAttribute('href'), all = link && same(href);
+      const link = e.target.closest('main a[href]:not(.back)'), href = link?.getAttribute('href'), all = link && same(href);
       if (link) keep({ list: list(), href, last: all.length - all.indexOf(link), top: link.getBoundingClientRect().top, y: scrollY, keys: !e.detail });
     });
   }

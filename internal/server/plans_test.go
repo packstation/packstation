@@ -26,6 +26,7 @@ func TestListsHaveAPlanForEachValue(t *testing.T) {
 		}
 		return all
 	}
+	s.worker("cmp_1", "scan-1")
 	upload := named()
 	for _, path := range []string{
 		submissions,
@@ -41,6 +42,7 @@ func TestListsHaveAPlanForEachValue(t *testing.T) {
 		releases + "?received=true&current=false",
 		scans,
 		scans + "?verdict=CLEAN&scanner=clamav&since=2026-01-31T12:00:00Z",
+		ofWorker + "failed",
 		"/api/v1/events?result=refused",
 		"/api/v1/events?filename=a",
 	} {

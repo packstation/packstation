@@ -32,7 +32,11 @@ type listedScan struct {
 
 // Address leads to this scan on the page of its file.
 func (s listedScan) Address() string {
-	return file{ID: s.File.ID}.Address() + "?" + url.Values{"scan": {s.ID}}.Encode() + "#" + url.PathEscape(s.ID)
+	return scanAddress(s.File.ID, s.ID)
+}
+
+func scanAddress(fileID, scanID string) string {
+	return file{ID: fileID}.Address() + "?" + url.Values{"scan": {scanID}}.Encode() + "#" + url.PathEscape(scanID)
 }
 
 func (s listedScan) Condition() condition { return s.condition() }

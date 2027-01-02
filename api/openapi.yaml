@@ -1669,6 +1669,49 @@ paths:
         "422": {$ref: "#/components/responses/Invalid"}
         default: {$ref: "#/components/responses/Failed"}
 
+  /api/v1/components/{id}/scans:
+    get:
+      tags: [Components]
+      operationId: listComponentScans
+      summary: List the scans of a worker
+      description: |
+        Contains one entry for each attempt at a scan, the last started first. Packstation deletes each attempt some time after its end, 30 days by default. The results of all scans are in `GET /api/v1/scans`.
+
+        The answer is `404` after the worker was removed.
+      x-permission: components:manage
+      parameters:
+        - $ref: "#/components/parameters/ComponentId"
+        - name: state
+          in: query
+          required: true
+          description: |
+            - `running`: attempts that are running now
+            - `ended`: all others
+            - `failed`: only attempts with the outcome `failed` or `lost`
+          schema: {type: string, enum: [running, ended, failed]}
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of attempts
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: "#/components/schemas/WorkerScan"}
+                  next_cursor: {$ref: "#/components/schemas/NextCursor"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
   /api/v1/components/{id}:
     get:
       tags: [Components]
@@ -3525,7 +3568,7 @@ components:
     ScannerName: {type: string, pattern: "^[a-z0-9][a-z0-9._-]{0,63}$", examples: [clamav]}
     Component:
       type: object
-      required: [id, kind, name, scanners, state, created_at, join_token_expires_at, joined_at, certificate_expires_at, last_used_at, last_used_from, in_contact, scanner_states]
+      required: [id, kind, name, scanners, state, created_at, join_token_expires_at, joined_at, certificate_expires_at, last_used_at, last_used_from, in_contact, scanner_states, running_scans, failed_scans]
       properties:
         id: {$ref: "#/components/schemas/ComponentId"}
         kind: {$ref: "#/components/schemas/ComponentKind"}
@@ -3551,6 +3594,8 @@ components:
           type: array
           description: What the worker said about each of its scanners in its last request for a scan. It gets scans only for scanners that are `ready`.
           items: {$ref: "#/components/schemas/ScannerState"}
+        running_scans: {type: integer, minimum: 0, description: Scans that are running now}
+        failed_scans: {type: integer, minimum: 0, description: "Attempts with the outcome `failed` or `lost` that started in the last 24 hours. If the scan of a file fails three times, that is three attempts."}
     ScannerState:
       type: object
       required: [scanner, state, signature_time]
@@ -4324,19 +4369,46 @@ components:
           description: Only with `submissions:read` for this file
         started_at: {type: string, format: date-time}
         ended_at: {type: [string, "null"], format: date-time, description: "`null` while the attempt is running"}
-        outcome:
-          description: "`null` while the attempt is running"
-          oneOf:
-            - type: string
-              description: |
-                - `finished`: the scan has a result
-                - `failed`: see `error`
-                - `returned`: interrupted, for example by a restart of the worker or the scanner. The scan is repeated.
-                - `lost`: the worker stopped responding
-                - `cancelled`: the result was no longer needed, for example because the file was withdrawn
-              enum: [finished, failed, returned, lost, cancelled]
-            - type: "null"
+        outcome: {$ref: "#/components/schemas/AttemptOutcome"}
         error: {type: [string, "null"]}
+
+    AttemptOutcome:
+      description: "`null` while the attempt is running"
+      oneOf:
+        - type: string
+          description: |
+            - `finished`: the scan has a result
+            - `failed`: see `error`
+            - `returned`: interrupted, for example by a restart of the worker or the scanner. The scan is repeated.
+            - `lost`: the worker stopped responding
+            - `cancelled`: the result was no longer needed, for example because the file was withdrawn
+          enum: [finished, failed, returned, lost, cancelled]
+        - type: "null"
+
+    WorkerScan:
+      type: object
+      description: One attempt of a worker at a scan
+      required: [inspection_id, scanner, attempt, started_at, ended_at, timeout_at, outcome, error, bytes, verdict, submission]
+      properties:
+        inspection_id: {$ref: "#/components/schemas/InspectionId"}
+        scanner: {type: string, examples: [clamav]}
+        attempt: {type: integer, minimum: 1, description: The number in the log of the worker}
+        started_at: {type: string, format: date-time}
+        ended_at: {type: [string, "null"], format: date-time, description: "`null` while the attempt is running"}
+        timeout_at: {type: [string, "null"], format: date-time, description: "The attempt ends at this time at the latest. `null` after its end."}
+        outcome: {$ref: "#/components/schemas/AttemptOutcome"}
+        error: {type: [string, "null"]}
+        bytes: {type: integer, format: int64, minimum: 0, description: Size of the file}
+        verdict:
+          description: The result. `null` if there is none, or if you cannot read the file.
+          oneOf:
+            - $ref: "#/components/schemas/Verdict"
+            - type: "null"
+        submission:
+          description: The file. `null` if you cannot read it.
+          oneOf:
+            - $ref: "#/components/schemas/ScannedFile"
+            - type: "null"
 
     ScanWorker:
       type: object
@@ -4348,6 +4420,14 @@ components:
         name: {type: string, examples: [scan-1]}
         removed: {type: boolean, description: Whether the worker was removed. A new worker can have the same name.}
 
+    ScannedFile:
+      type: object
+      required: [id, filename, uploader]
+      properties:
+        id: {$ref: "#/components/schemas/SubmissionId"}
+        filename: {type: string, examples: [report.pdf]}
+        uploader: {$ref: "#/components/schemas/User"}
+
     ScanResult:
       type: object
       description: One finished scan
@@ -4355,13 +4435,7 @@ components:
       properties:
         id: {$ref: "#/components/schemas/InspectionId"}
         scanner: {type: string, examples: [clamav]}
-        submission:
-          type: object
-          required: [id, filename, uploader]
-          properties:
-            id: {$ref: "#/components/schemas/SubmissionId"}
-            filename: {type: string, examples: [report.pdf]}
-            uploader: {$ref: "#/components/schemas/User"}
+        submission: {$ref: "#/components/schemas/ScannedFile"}
         worker:
           description: The worker that scanned the file, `null` if it is unknown
           oneOf:

@@ -63,6 +63,10 @@ type Component struct {
 	// Shown is for the policy in force, which decides what is too old: the package policy fills it in.
 	Shown     []Scanner `json:"scanner_states" db:"-"`
 	InContact bool      `json:"in_contact" db:"-"` // filled in with Shown, because it needs the time of the database
+
+	// CountScans fills these in.
+	RunningScans int `json:"running_scans" db:"-"`
+	FailedScans  int `json:"failed_scans" db:"-"` // attempts that started in the last 24 hours and failed or were lost
 }
 
 // Said is what a worker has said about one of its scanners.
@@ -118,6 +122,31 @@ func List(ctx context.Context, db *pgxpool.Pool, after *Component, limit int) ([
 		return nil, fmt.Errorf("list components: %w", err)
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Component])
+}
+
+// CountScans fills in how many scans each worker has running, and how many of its attempts failed lately.
+func CountScans(ctx context.Context, db *pgxpool.Pool, workers []Component) error {
+	ids := make([]string, len(workers))
+	for i, w := range workers {
+		ids[i] = w.ID
+	}
+	rows, err := db.Query(ctx, `
+		SELECT (SELECT count(*) FROM scan_attempts a WHERE a.worker = w.id AND a.ended_at IS NULL),
+			(SELECT count(*) FROM scan_attempts a WHERE a.worker = w.id AND a.outcome IN ('failed', 'lost') AND a.started_at > clock_timestamp() - interval '24 hours')
+		FROM unnest($1::text[]) WITH ORDINALITY w (id, n) ORDER BY n`, ids)
+	if err != nil {
+		return fmt.Errorf("count the scans of workers: %w", err)
+	}
+	for i := 0; rows.Next(); i++ {
+		if err := rows.Scan(&workers[i].RunningScans, &workers[i].FailedScans); err != nil {
+			rows.Close()
+			return fmt.Errorf("count the scans of workers: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("count the scans of workers: %w", err)
+	}
+	return nil
 }
 
 // Reader is a database or a transaction.

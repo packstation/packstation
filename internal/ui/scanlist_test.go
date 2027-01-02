@@ -22,17 +22,17 @@ func TestScanList(t *testing.T) {
 	const at = "2026-12-28T09:06:00Z"
 	uma := `{"id":"usr_1","name":"Uma","username":"uma.k","source":"https://sso"}`
 	answers := map[string]string{"GET /api/v1/me": aReleaser, counts: someCount, allScans: someScans +
-		aListedScan("job_1", `in\u202evoice<b>.exe`, uma, `{"name":"scan-1","removed":false}`, found("MALICIOUS", at, `,"findings":[{"code":"Win.<i>","type":"malware"}]`)) + "," +
-		aListedScan("job_2", "b.zip", `{"id":"usr_9","name":"Rob","source":"https://sso"}`, `{"name":"scan-0","removed":true}`, found("UNKNOWN", at, `,"coverage_gaps":["g1","g2","g3","g4","g5"]`)) + "," +
+		aListedScan("job_1", `in\u202evoice<b>.exe`, uma, `{"id":"cmp_1","name":"scan-1","removed":false}`, found("MALICIOUS", at, `,"findings":[{"code":"Win.<i>","type":"malware"}]`)) + "," +
+		aListedScan("job_2", "b.zip", `{"id":"usr_9","name":"Rob","source":"https://sso"}`, `{"id":"cmp_0","name":"scan-0","removed":true}`, found("UNKNOWN", at, `,"coverage_gaps":["g1","g2","g3","g4","g5"]`)) + "," +
 		aListedScan("job_3", "c.csv", uma, "null", found("CLEAN", at, "")) + `],"next_cursor":"n+1"}`}
 	h, _, log := newUI(t, answers)
 	w := ask(h, "GET", scansPath)
 	has(t, "list", text(w), "All files Scans", "Any Nothing found Suspicious Malware found Not fully scanned Unsupported format", "Scanner Any clamav yara", "Since 28 Nov 2026, times in Europe/Berlin",
 		"in[U&#43;202E]voice&lt;b&gt;.exe Malware found Win.&lt;i&gt; clamav scan-1 Uma uma.k 28 Dec 2026, 10:06",
 		"b.zip Not fully scanned g1, g2, g3 and 2 more clamav scan-0, removed You 28 Dec 2026, 10:06", "c.csv Nothing found clamav Uma")
-	has(t, "list", w.Body.String(), `<a href="/queue/scans" aria-current="page">Scans</a>`, `href="/files/sub_1?scan=job_1#job_1"`, `value="2026-11-28"`,
+	has(t, "list", w.Body.String(), `<a href="/queue/scans" aria-current="page">Scans</a>`, `href="/files/sub_1?scan=job_1#job_1"`, `value="2026-11-28"`, `<a class="above" href="/workers/cmp_1">scan-1</a>`,
 		`href="/queue/scans?cursor=n%2B1&amp;since=2026-11-28">Older scans`) // with the first day, so that the period stays the same
-	hasNot(t, "list", w.Body.String(), "Clear", "Newest scans", "Uploads from")
+	hasNot(t, "list", w.Body.String(), "Clear", "Newest scans", "Uploads from", "cmp_0")
 
 	// A search, and the next page of it.
 	answers["GET /api/v1/scans?cursor=n%2B1&limit=50&scanner=old&since=2026-12-01T00%3A00%3A00%2B01%3A00&until=2026-12-06T00%3A00%3A00%2B01%3A00&verdict=MALICIOUS"] = noScans
@@ -97,17 +97,25 @@ func TestLinkToScan(t *testing.T) {
 		"while it is scanned again": {"INSPECTING", grants(scanStart, again, failed, received, started), grants(withID("job_8", aScan("clamav", second, "running", `"error":null,"evidence":null`)), withID("job_9", noAnswer), clean("job_7", "yara", first)),
 			[]string{`<div id="job_7" aria-current="true"><dt>yara`}, nil},
 		"withdrawn before the other scanner was done": {"CANCELLED", grants(withdrawn, step("QUARANTINED", "INSPECTING", at, "system", ""), received, started), grants(withID("job_8", aScan("yara", first, "cancelled", `"error":null,"evidence":null`)), clean("job_7", "clamav", first)),
-			[]string{`Scan stopped</h3>`, `<div id="job_7" aria-current="true"><dt>clamav`, `<div id="job_8"><dt>yara`}, nil},
+			[]string{`Scan interrupted</h3>`, `<div id="job_7" aria-current="true"><dt>clamav`, `<div id="job_8"><dt>yara`}, nil},
 	} {
 		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", c.state, "a.bin", ""), itsHistory: c.history, itsScans: c.scans, sameContent: noGrants})
 		page := ask(h, "GET", "/files/sub_1?scan=job_7").Body.String()
-		has(t, name, page, c.want...)
+		has(t, name, page, append(c.want, `<a class="back" href="/queue/scans">`)...)
 		hasNot(t, name, page, c.not...)
 		if n := strings.Count(page, `aria-current="true"`); n != 1 {
 			t.Errorf("%s: %d scans are marked", name, n)
 		}
 		for _, other := range []string{"", "?scan=job_99", "?scan="} {
-			hasNot(t, name+other, ask(h, "GET", "/files/sub_1"+other).Body.String(), `aria-current="true"`, open, "?scan=")
+			page := ask(h, "GET", "/files/sub_1"+other).Body.String()
+			has(t, name+other, page, `<a class="back" href="/queue">`)
+			hasNot(t, name+other, page, `aria-current="true"`, open, "?scan=")
 		}
 	}
+
+	answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", "PENDING_RELEASE", "a.bin", ""), itsHistory: grants(waits, scanned, received, started), itsScans: grants(clean("job_7", "clamav", first)), sameContent: noGrants}
+	h, _, _ := newUI(t, answers)
+	has(t, "a received file", ask(h, "GET", "/files/sub_1?received&scan=job_7").Body.String(), `<a class="back" href="/downloads">`)
+	answers["GET /api/v1/me"] = strings.Replace(aReleaser, "usr_9", "usr_1", 1)
+	has(t, "an own upload", ask(h, "GET", "/files/sub_1?scan=job_7").Body.String(), `<a class="back" href="/files">`)
 }

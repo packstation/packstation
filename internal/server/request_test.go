@@ -468,7 +468,7 @@ func TestActionsOfTheRoutes(t *testing.T) {
 		"GET /api/v1/service-accounts/{id}/confirmation": "service_account.read", "POST /api/v1/service-accounts/{id}/confirm": "service_account.confirm",
 		"GET /api/v1/service-accounts/{id}/tokens": "token.list", "POST /api/v1/service-accounts/{id}/tokens": "token.create",
 		"DELETE /api/v1/service-accounts/{id}/tokens/{token}": "token.revoke",
-		"GET /api/v1/components":                              "component.list", "POST /api/v1/components": "component.create", "GET /api/v1/components/{id}": "component.read",
+		"GET /api/v1/components":                              "component.list", "POST /api/v1/components": "component.create", "GET /api/v1/components/{id}": "component.read", "GET /api/v1/components/{id}/scans": "component.list_scans",
 		"DELETE /api/v1/components/{id}": "component.delete", "POST /api/v1/components/{id}/join-token": "component.token",
 		"POST /api/v1/releases/confirm": "release.confirm", "POST /api/v1/releases/{id}/confirm": "release.confirm", "POST /api/v1/releases/{id}/revoke": "release.revoke",
 	}

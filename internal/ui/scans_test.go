@@ -129,7 +129,7 @@ func TestShowScans(t *testing.T) {
 		"malware before the other scanner was done": {
 			"REJECTED", decided("malicious", "null", ""), grants(step("EVALUATING", "REJECTED", "2026-12-28T09:06:00Z", "policy", "clamav found malware."), scanned, received, started),
 			grants(aScan("yara", first, "cancelled", `"error":null,"evidence":null`), aScan("clamav", first, "finished", found("MALICIOUS", "2026-12-28T09:06:00Z", `,"findings":[{"code":"Win.Sample"}]`))),
-			[]string{"Malware found 28 Dec 2026, 10:06 clamav Malware found Win.Sample yara Stopped", "Rejected by policy 28 Dec 2026, 10:06, policy-17"}, []string{"Failed", "incomplete", "Scan again"},
+			[]string{"Malware found 28 Dec 2026, 10:06 clamav Malware found Win.Sample yara Interrupted", "Rejected by policy 28 Dec 2026, 10:06, policy-17"}, []string{"Failed", "incomplete", "Scan again"},
 		},
 		"failed": {
 			"INSPECTION_FAILED", "", grants(failed, received, started), grants(noAnswer, aScan("yara", first, "finished", found("CLEAN", "2026-12-28T09:05:00Z", ""))),
@@ -344,6 +344,13 @@ func TestDurationAndWorker(t *testing.T) {
 		scanBy(gone, aScan("clamav", first, "finished", from("2026-12-28T09:04:15Z", "2026-12-28T09:06:00Z"))), scanBy("null", aScan("yara", first, "finished", from(first, first))))}
 	h, _, _ := newUI(t, answers)
 	has(t, "releaser", text(ask(h, "GET", "/files/sub_1")), "at the scan 12 s on scan-&lt;1&gt; yara Version", "less than 1 s Earlier scans", "3 attempts, on scan-&lt;1&gt;", "28 Dec 2026, 10:06, 1 min 45 s on scan-0, removed")
+	hasNot(t, "releaser", ask(h, "GET", "/files/sub_1").Body.String(), `href="/workers`)
+	for from, to := range map[string]string{`"name":"scan-<1>"`: `"id":"cmp_1","name":"scan-<1>"`, `"name":"scan-0"`: `"id":"cmp_0","name":"scan-0"`} { // for somebody who can manage workers
+		answers[itsScans] = strings.ReplaceAll(answers[itsScans], from, to)
+	}
+	page := ask(h, "GET", "/files/sub_1").Body.String()
+	has(t, "admin", page, `12 s on <a class="above" href="/workers/cmp_1">scan-&lt;1&gt;</a></small>`, `3 attempts, on <a class="above" href="/workers/cmp_1">`)
+	hasNot(t, "admin", page, "cmp_0") // a removed worker has no page
 	answers["GET /api/v1/me"] = aSubmitter
 	hasNot(t, "uploader", text(ask(h, "GET", "/files/sub_1")), "12 s", "1 min 45 s", "less than", "scan-")
 	for d, want := range map[time.Duration]string{-time.Second: "less than 1 s", 59 * time.Second: "59 s", time.Minute: "1 min", time.Hour: "1 h", 90 * time.Minute: "1 h 30 min"} {
@@ -351,4 +358,39 @@ func TestDurationAndWorker(t *testing.T) {
 			t.Errorf("%s: %q instead of %q", d, got, want)
 		}
 	}
+}
+
+// A scan with several attempts says why the earlier ones gave no result, and one that runs says since when.
+func TestAttempts(t *testing.T) {
+	history := func(scan string, attempts ...string) string {
+		return strings.Replace(scan, `"attempts"`, `"history":[`+strings.Join(attempts, ",")+`],"attempts"`, 1)
+	}
+	try := func(number, start, end, outcome, why string) string {
+		return `{"attempt":` + number + `,"worker":{"name":"scan-` + number + `","removed":false},"started_at":"` + start + `","ended_at":` + end + `,"outcome":` + outcome + `,"error":` + why + `}`
+	}
+	failed := try("1", "2026-12-28T11:00:00Z", `"2026-12-28T11:30:00Z"`, `"failed"`, `"clamd <i> did not answer."`)
+	back := try("2", "2026-12-28T11:31:00Z", `"2026-12-28T11:31:05Z"`, `"returned"`, "null")
+	now := try("3", "2026-12-28T11:40:00Z", "null", "null", "null")
+	const list = "Attempts without a result clamav, attempt 2 Interrupted 28 Dec 2026, 12:31, 5 s on scan-2 clamav, attempt 1 Failed 28 Dec 2026, 12:30, clamd &lt;i&gt; did not answer, 30 min on scan-1"
+
+	answers := map[string]string{"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", "INSPECTING", "a.bin", ""), itsHistory: grants(step("QUARANTINED", "INSPECTING", "2026-12-28T10:59:00Z", "system", ""), received, started), sameContent: noGrants,
+		itsScans: grants(history(aScan("clamav", first, "running", `"error":null`), failed, back, now))}
+	h, _, _ := newUI(t, answers)
+	has(t, "running", text(ask(h, "GET", "/files/sub_1")), "clamav Scanning since 28 Dec 2026, 12:40 on scan-3 "+list)
+	answers["GET /api/v1/me"] = aSubmitter
+	hasNot(t, "uploader", text(ask(h, "GET", "/files/sub_1")), "since", "clamav", "Attempts")
+
+	answers["GET /api/v1/me"] = aReleaser
+	answers[itsScans] = grants(history(aScan("clamav", first, "running", `"error":null`), try("1", "2026-12-28T11:00:00Z", "null", "null", "null")))
+	page := text(ask(h, "GET", "/files/sub_1"))
+	has(t, "the first one", page, "since 28 Dec 2026, 12:00 on scan-1")
+	hasNot(t, "the first one", page, "Attempts")
+
+	answers[oneFile], answers[itsHistory] = "200 "+sub("sub_1", "PENDING_RELEASE", "a.bin", ""), grants(waits, scanned, received, started)
+	answers[itsScans] = grants(history(aScan("clamav", first, "finished", found("CLEAN", second, "")), failed, back, try("3", first, `"`+second+`"`, `"finished"`, "null")))
+	page = text(ask(h, "GET", "/files/sub_1"))
+	has(t, "finished", page, list)
+	hasNot(t, "finished", page, "attempt 3")
+	answers[itsScans] = grants(history(aScan("clamav", first, "failed", `"error":null`), failed))
+	hasNot(t, "a single one", text(ask(h, "GET", "/files/sub_1")), "Attempts")
 }

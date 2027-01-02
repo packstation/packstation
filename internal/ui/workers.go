@@ -22,7 +22,11 @@ type worker struct {
 	UsedFrom       *string    `json:"last_used_from"`
 	InContact      bool       `json:"in_contact"`
 	Said           []said     `json:"scanner_states"`
+	Running        int        `json:"running_scans"`
+	Failures       int        `json:"failed_scans"` // attempts of the last 24 hours
 }
+
+func (w worker) Address() string { return workersPath + "/" + url.PathEscape(w.ID) }
 
 // said is the last answer of a worker about one of its scanners.
 type said struct {
@@ -81,10 +85,10 @@ func (w worker) Contact() *time.Time {
 // A worker renews its certificate 10 days before the end, and tries again until it works.
 const renewed = 7 * 24 * time.Hour
 
-// shownScanner is a scanner in the row of its worker.
+// shownScanner is a scanner of a worker with the age of its signatures.
 type shownScanner struct {
-	Name, Signatures string // the day of its signatures, empty if that is not known
-	Old              bool
+	Name, Age, Day string // Age and Day are empty if that is not known
+	Old            bool   // too old for the policy
 }
 
 type workerRow struct {
@@ -93,7 +97,32 @@ type workerRow struct {
 	Condition   condition
 	Notes       []string
 	LastContact string
-	Events      string // what it did, for people who may see it
+}
+
+// Dated reports whether the age of any signatures is known.
+func (r workerRow) Dated() bool {
+	return slices.ContainsFunc(r.Shown, func(s shownScanner) bool { return s.Age != "" })
+}
+
+// Several reports whether a value has to say which scanner it is about.
+func (w worker) Several() bool { return len(w.Scanners) > 1 }
+
+// Scans reports whether the worker can have scanned something.
+func (w worker) Scans() bool { return w.State != "waiting" }
+
+// Busy says how much the worker scans now.
+func (w worker) Busy() string { return plural(w.Running, "scan") }
+
+// ageOf says how old signatures are.
+func ageOf(d time.Duration) string {
+	switch hours := int(d.Hours()); {
+	case hours < 1:
+		return "Less than 1 hour old"
+	case hours < 48:
+		return plural(hours, "hour") + " old"
+	default:
+		return plural(hours/24, "day") + " old"
+	}
 }
 
 func (u *ui) workerRow(w worker) workerRow {
@@ -109,7 +138,7 @@ func (u *ui) workerRow(w worker) workerRow {
 		s := shownScanner{Name: name}
 		for _, last := range w.Said {
 			if last.Scanner == name && last.Signatures != nil {
-				s.Signatures, s.Old = u.day(*last.Signatures), unready != nil && last.State == "signatures_too_old"
+				s.Age, s.Day, s.Old = ageOf(u.Now().Sub(*last.Signatures)), u.day(*last.Signatures), unready != nil && last.State == "signatures_too_old"
 			}
 		}
 		row.Shown = append(row.Shown, s)
@@ -169,21 +198,21 @@ func (u *ui) removal(w worker, all []worker) *removal {
 
 // joinToken is shown once.
 type joinToken struct {
-	ID, Name string    // of the worker
-	Value    string    `json:"value"`
-	End      time.Time `json:"expires_at"`
-	Within   string    `json:"-"` // how long it works. The end alone can look over, because it is in the zone of the server.
+	Name   string    // of the worker
+	Back   string    // the page without it
+	From   string    // the row or the button that gets the focus afterwards
+	Value  string    `json:"value"`
+	End    time.Time `json:"expires_at"`
+	Within string    `json:"-"` // how long it works. The end alone can look over, because it is in the zone of the server.
 }
 
 type workersPage struct {
 	listing
-	Off    bool // no worker can join
-	Rows   []workerRow
-	Renew  *worker // the question before a new join token
-	Remove *removal
-	Add    *workerForm
-	Shown  *joinToken
-	Alone  bool // nothing else could be read
+	Off   bool // no worker can join
+	Rows  []workerRow
+	Add   *workerForm
+	Token *joinToken
+	Alone bool // nothing else could be read
 }
 
 const workersPath = "/workers"
@@ -197,32 +226,23 @@ func (u *ui) drawWorkers(v *visit, status int, page workersPage) error {
 	}
 	slices.SortFunc(workers, func(a, b worker) int { return strings.Compare(a.Name, b.Name) })
 	page.Off = !u.Workers
-	q := v.r.URL.Query()
-	for _, w := range workers {
-		if w.ID == q.Get("token") && !page.Off {
-			page.Renew = &w
-		}
-		if w.ID == q.Get("remove") {
-			page.Remove = u.removal(w, workers)
-		}
-	}
 	page.listing = v.list(workersPath, "Name", "workers")
 	for _, w := range cut(&page.listing, workers, func(w worker) []string { return []string{w.Name} }) {
 		row := u.workerRow(w)
-		if v.me.can("audit:read") {
-			row.Events = auditBy(w.ID, w.Name)
+		if w.Failures > 0 {
+			row.Notes = append(row.Notes, plural(w.Failures, "failed scan")+" in 24 hours")
 		}
 		page.Rows = append(page.Rows, row)
 	}
 	return v.show(status, "workers", "Workers", page)
 }
 
-// showJoinToken answers with the only page that has the value, so it has to come even if the list does not.
-func (u *ui) showJoinToken(v *visit, t *joinToken) error {
+// showAdded answers with the only page that has the join token, so it has to come even if the list does not.
+func (u *ui) showAdded(v *visit, t *joinToken) error {
 	t.Within = period(t.End.Sub(u.Now()).Round(time.Minute))
-	if err := u.drawWorkers(v, http.StatusOK, workersPage{Shown: t}); err != nil {
+	if err := u.drawWorkers(v, http.StatusOK, workersPage{Token: t}); err != nil {
 		u.Log.Warn("page after a new join token", "error", err)
-		return v.show(http.StatusOK, "workers", "Workers", workersPage{listing: v.list(workersPath, "", ""), Shown: t, Alone: true})
+		return v.show(http.StatusOK, "workers", "Workers", workersPage{listing: v.list(workersPath, "", ""), Token: t, Alone: true})
 	}
 	return nil
 }
@@ -264,7 +284,7 @@ func (f *workerForm) Mistakes() []Mistake {
 
 func (u *ui) showWorkerForm(v *visit) error {
 	if !u.Workers {
-		return v.goTo("/workers")
+		return v.goTo(workersPath)
 	}
 	return u.drawWorkers(v, http.StatusOK, workersPage{Add: &workerForm{Scanner: knownScanners()[0].ID}})
 }
@@ -303,8 +323,8 @@ func (u *ui) addWorker(v *visit) error {
 	}
 	err = v.call(http.MethodPost, "/api/v1/components", map[string]any{"kind": "worker", "name": f.Name, "scanners": []string{f.scanner()}}, &added)
 	if err == nil {
-		added.Token.ID, added.Token.Name = added.ID, added.Name
-		return u.showJoinToken(v, &added.Token)
+		added.Token.Name, added.Token.Back, added.Token.From = added.Name, workersPath, added.ID
+		return u.showAdded(v, &added.Token)
 	}
 	if isRefusal(err, "already_exists") {
 		f.NameError = "This name is taken"
@@ -321,24 +341,4 @@ func (u *ui) addWorker(v *visit) error {
 		return err
 	}
 	return again(http.StatusUnprocessableEntity)
-}
-
-func (u *ui) renewJoinToken(v *visit) error {
-	path := "/api/v1/components/" + url.PathEscape(v.r.PathValue("id"))
-	var w worker
-	if err := v.call(http.MethodGet, path, nil, &w); err != nil {
-		return err
-	}
-	t := joinToken{ID: w.ID, Name: w.Name}
-	if err := v.call(http.MethodPost, path+"/join-token", nil, &t); err != nil {
-		return err
-	}
-	return u.showJoinToken(v, &t)
-}
-
-func (u *ui) removeWorker(v *visit) error {
-	if err := v.call(http.MethodDelete, "/api/v1/components/"+url.PathEscape(v.r.PathValue("id")), nil, nil); err != nil {
-		return err
-	}
-	return v.goTo(v.list(workersPath, "", "").Back())
 }

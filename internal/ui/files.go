@@ -604,7 +604,10 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				continue
 			} else {
 				s.Head.Text = "Waiting for a new scan"
-				s.Rows = progress(running)
+				s.Rows = u.progress(running, full)
+				if full {
+					u.showAttempts(&s, running)
+				}
 				if len(f.Missing) > 0 {
 					noScanner(&s, "starts")
 				} else if !next.IsZero() {
@@ -623,7 +626,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			if found := f.deciding(done); i == ended && found != nil {
 				r := stop{Head: *found, Time: u.at(c.At)}
 				u.showScans(&r, done, true, full, f.undecided())
-				if e := f.Evaluation; full && f.State == "PENDING_RELEASE" && e != nil && e.ValidUntil != nil && len(r.Folded) > 0 {
+				if e := f.Evaluation; full && f.State == "PENDING_RELEASE" && e != nil && e.ValidUntil != nil && len(r.Folded) > 0 && r.Folded[0].Name == "Scanner" {
 					r.Folded[0].Rows = append(r.Folded[0].Rows, row{Name: "Good until", Text: u.at(*e.ValidUntil)})
 				}
 				stops = append(stops, r)
@@ -636,7 +639,7 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				decided = c
 			}
 			if c.To == "INSPECTING" && ended < 0 && i < len(changes)-1 && worst(done) != nil { // withdrawn before all scanners were done
-				s.Head = condition{"minus", "", "Scan stopped"}
+				s.Head = condition{"minus", "", "Scan interrupted"}
 				u.showScans(&s, done, false, full, false)
 				break
 			}
@@ -644,7 +647,10 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 				continue
 			}
 			if c.To == "INSPECTING" {
-				s.Rows = progress(running)
+				s.Rows = u.progress(running, full)
+				if full {
+					u.showAttempts(&s, running)
+				}
 				if len(f.Missing) > 0 {
 					noScanner(&s, "continues")
 				} else if !next.IsZero() {
