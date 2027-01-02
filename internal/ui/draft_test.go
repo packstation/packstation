@@ -123,7 +123,7 @@ func TestDraft(t *testing.T) {
 		"up":           {"up.2", nil, []string{"Classification One of Public, Internal, required Edit Remove Public Internal Ticket Text, optional Edit Remove Personal data?", "Other order of the questions"}, []string{`value="up.1" aria-label="Move Ticket up" autofocus`, "data-unsaved"}},
 		"up to first":  {"up.1", nil, []string{"Other order"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="0">`}},
 		"down to last": {"down.1", nil, []string{"Other order"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="2">`}},
-		"edit":         {"edit.0", map[string]string{"open.2": "yes"}, []string{"Question Help text, optional Answer"}, []string{`name="label.0" type="text" maxlength="200" autocomplete="off" value="Classification" aria-required="true" autofocus`, `<dd class="value">class</dd>`, `name="label.2" value="Ticket"`}},
+		"edit":         {"edit.0", map[string]string{"open.2": "yes"}, []string{"Question Help text, optional See &lt;b&gt; Answer"}, []string{`name="label.0" type="text" maxlength="200" autocomplete="off" value="Classification" aria-required="true" autofocus`, `<dd class="value">class</dd>`, `name="label.2" value="Ticket"`}},
 		"remove":       {"remove.1", nil, []string{"Automation has to change too Removed personal"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="1">`}},
 		"remove last":  {"remove.2", nil, []string{"Removed ticket"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="1">`}},
 		"remove only":  {"remove.0", map[string]string{"row": "0"}, []string{"Removed class"}, []string{`value="add" autofocus`}},
@@ -153,6 +153,25 @@ func TestDraft(t *testing.T) {
 	page := text(send(h, "/compliance/edit", aDraft("add", map[string]string{"row": strings.Join(rows, "|")})))
 	has(t, "full", page, "A form can have up to 50 questions")
 	hasNot(t, "full", page, "Add a question")
+}
+
+// The API can save a help text with several lines. To open its question and save the form changes nothing in it.
+func TestHelpWithSeveralLines(t *testing.T) {
+	for name, saved := range map[string]string{"lines": `One\n<b>\n\nTwo`, "from Windows": `One\r\n<b>\r\n\r\nTwo\r\n`} {
+		inForce := formInForce("form-4", saved4, strings.Replace(class, "See <b>", saved, 1), personal, ticketID)
+		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anOfficer, theForm: inForce, saveForm + "?replaces=form-4": inForce})
+		page := send(h, "/compliance/edit", filled(t, ask(h, "GET", "/compliance/edit"), "edit.0"))
+		has(t, name, page.Body.String(), `id="help.0"`, "None yet")
+		page = send(h, "/compliance/edit", filled(t, page, "show"))
+		has(t, name+", nothing is typed", text(page), "None yet")
+		hasNot(t, name+", nothing is typed", page.Body.String(), "data-unsaved", "U+000")
+		has(t, name+", in the preview", page.Body.String(), `-help">One<br>&lt;b&gt;<br><br>Two</span>`)
+
+		send(h, "/compliance/edit", filled(t, page, "save", "label.2", "Change"))
+		if got := f.changes(); !strings.Contains(got, `"help":"One\n\u003cb\u003e\n\nTwo"`) {
+			t.Errorf("%s: saved %s", name, got)
+		}
+	}
 }
 
 // Save comes back once with what automation has to follow, if the page has not shown it yet.

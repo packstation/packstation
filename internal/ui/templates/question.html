@@ -4,7 +4,7 @@
 {{else if eq .Type "date"}}<input {{template "answer" .}} type="date" value="{{.Answer}}">
 {{else if eq .Type "reason"}}<textarea {{template "answer" .}}></textarea>
 {{else}}<input {{template "answer" .}} type="text" maxlength="2000" autocomplete="off" value="{{.Answer}}">{{end}}
-{{with .Error}}<span class="error" id="{{$.Name}}-error">{{template "icon" "alert"}}{{.}}</span>{{end}}{{with .Help}}<span class="help" id="{{$.Name}}-help">{{visible .}}</span>{{end}}</div>{{end}}
+{{with .Error}}<span class="error" id="{{$.Name}}-error">{{template "icon" "alert"}}{{.}}</span>{{end}}{{with .Help}}<span class="help" id="{{$.Name}}-help">{{range $i, $line := lines .}}{{if $i}}<br>{{end}}{{visible $line}}{{end}}</span>{{end}}</div>{{end}}
 
 {{define "answer"}}class="input{{if eq .Type "date"}} short{{end}}" id="{{.Name}}" name="{{.Name}}"{{if .Required}} aria-required="true"{{end}}{{if .Error}} aria-invalid="true"{{end}}{{if or .Help .Error}} aria-describedby="{{if .Error}}{{.Name}}-error{{end}}{{if and .Help .Error}} {{end}}{{if .Help}}{{.Name}}-help{{end}}"{{end}}{{end}}
 

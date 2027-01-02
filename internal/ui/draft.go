@@ -190,7 +190,7 @@ func (d *draft) compare(f *askedForm) {
 		} else if !q.Required && old.Required {
 			other("Now optional", q.ID)
 		}
-		if q.Label != old.Label || q.Help != old.Help {
+		if q.Label != old.Label || asTyped(q.Help) != asTyped(old.Help) {
 			other("Other wording of", q.ID)
 		}
 	}
@@ -235,11 +235,14 @@ func newDraft(f *askedForm) *draft {
 	return d
 }
 
+// asTyped is a text as it comes back from the page. The API can save other line breaks, and spaces around it.
+func asTyped(s string) string { return strings.TrimSpace(unix.Replace(s)) }
+
 // readDraft takes the draft from the page.
 func readDraft(of *formOf, in url.Values) *draft {
 	d := &draft{Of: of, Reason: in.Has("reason_required")}
 	for _, n := range in["row"][:min(len(in["row"]), mostQuestion)] {
-		text := func(name string) string { return strings.TrimSpace(unix.Replace(in.Get(name + "." + n))) }
+		text := func(name string) string { return asTyped(in.Get(name + "." + n)) }
 		r := &draftRow{New: in.Has("new." + n), Open: in.Has("open." + n)}
 		r.question = question{ID: text("id"), Label: text("label"), Help: text("help"), Type: text("type"), Required: in.Has("required." + n)}
 		for line := range strings.Lines(unix.Replace(in.Get("choices." + n))) {
