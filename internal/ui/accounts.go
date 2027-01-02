@@ -46,15 +46,23 @@ func (a account) ResponsibleNames() string {
 	return list(names)
 }
 
-// Left names the responsible users who can't sign in any more. While a token is valid, they can still use it.
-func (a account) Left() string {
+// Inactive names the responsible users who can't sign in any more.
+func (a account) Inactive() string {
 	var names []string
 	for _, p := range a.Responsible.Users {
-		if p.Inactive && a.NextExpiry != nil {
+		if p.Inactive {
 			names = append(names, p.Full())
 		}
 	}
 	return list(names)
+}
+
+// Left is the same while a token is valid: they can still use it.
+func (a account) Left() string {
+	if a.NextExpiry == nil {
+		return ""
+	}
+	return a.Inactive()
 }
 
 const (

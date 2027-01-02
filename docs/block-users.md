@@ -46,7 +46,7 @@ If Keycloak gets its users from LDAP, also set its [cache policy](keycloak.md).
 2. **Create a new token** and use it in your jobs.
 3. **Revoke the old tokens.**
 
-The list of service accounts shows **Responsible user can't sign in** if a responsible user is blocked, or if their account in the LDAP directory was removed or disabled, or has expired. Packstation checks the directory [once a day](ldap.md#changes-in-the-directory). The warning disappears after step 1, even if the old tokens are still valid, and also when the last token has ended or is revoked. It doesn't appear for:
+The list of service accounts shows **Responsible user can't sign in** if a responsible user is blocked, or if their account in the LDAP directory was removed or disabled, or has expired. Packstation checks the directory [once a day](ldap.md#changes-in-the-directory). The warning disappears after step 1, even if the old tokens are still valid, and also when the last token has ended or is revoked. Until step 1, the page of the account shows who can't sign in under **Responsible**, also without a valid token. Neither appears for:
 
 - Users who were removed or disabled at an identity provider, until you block them in Packstation.
 - Members of a responsible group.
