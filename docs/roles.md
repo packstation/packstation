@@ -16,24 +16,21 @@ If none of these roles fits, create a [custom role](#custom-roles).
 
 ## Manage roles in the browser
 
-Open **Administration > Roles**. The page lists the roles and how many groups and users have each of them. The roles of the table above have the label **Built-in**. Select a role to see who has it. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
+Open **Administration > Roles**. The roles of the table above have the label **Built-in**. Requires the `admin` role and [sign-in with a browser](sign-in.md#sign-in-with-a-browser).
 
-- **Assign Role** gives one or more roles to a group or a user. It creates one grant for each role.
-- **To revoke grants,** select the role and then **Edit**. Select the bin next to each grant, then **Save**. Other grants of the group or user stay.
+- **To assign roles,** select **Assign Role**. See [Grant a role to a group](#grant-a-role-to-a-group). The pages of a role, group, user and service account have the same button.
+- **To revoke grants,** select the role and then **Edit**. Select the bin next to each grant, then **Save**. Other grants of the group or user stay. You can also revoke a grant of a single user on the page of that user.
 - **To let all users upload files,** select **Submitter** and then **Edit**. **Everyone can upload files** grants the role to the group [`local:everyone`](groups.md#default-role).
-
-In the form of **Assign Role**:
-
-- **Group** finds groups by name or display name. For a group that isn't in Packstation yet, enter the name exactly as it is in the token and choose **Use exactly**. A group is marked "Never seen in a sign-in" until one of its members signs in.
-- **User** finds users and service accounts. Users of an identity provider or LDAP directory appear after their first sign-in, local users at once.
-- **Uploads from** [limits a releaser or a security officer](#limit-a-releaser) to the files of certain groups or users. The form names the selected roles that this limit does not change.
-- **Last day** is the last day on which the grants are valid, in the zone of `ui.timeZone`. A role that the group or user already has keeps its own.
-
-The form saves one role after the other. If one fails, select **Retry** to save the rest.
 
 ## Grant a role to a group
 
-Requires the `admin` role. See [Send requests](api.md#send-requests) for `$token`.
+Requires the `admin` role.
+
+**In the browser,** open **Administration > Roles** and select **Assign Role**. For a single sign-on group that isn't in Packstation yet, enter the name exactly as it is in the token and choose **Use exactly**. The group is marked **Never seen in a sign-in** until one of its members signs in. Users of an identity provider or LDAP directory appear after their first sign-in, local users and service accounts at once.
+
+**Last day** is in the zone of `ui.timeZone`. A role that the group or user already has keeps its own. The form saves one role after the other. If one fails, select **Retry** to save the rest.
+
+**With the API,** see [Send requests](api.md#send-requests) for `$token`:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
@@ -44,7 +41,7 @@ Group names are case-sensitive and must match the token. The grant applies from 
 
 ## Check the access of a user
 
-**In the browser,** open **Administration > Users** and select the user. You see their roles, and the group that each role comes from.
+**In the browser,** open **Administration > Users** or **Service accounts** and select the user or account.
 
 **With the API,** use the `id` from the user search:
 
@@ -59,7 +56,11 @@ Both show the roles of a user and the grants they come from. The groups are thos
 
 ## List users and their roles
 
-Requires the `admin` role. List all users, most recently active first, or only the members of a group:
+Requires the `admin` role.
+
+**In the browser,** open **Administration > Users**, **Groups**, or **Service accounts**. The search in **Users** also finds email addresses. **Members** of a single sign-on group doesn't list users who haven't signed in yet.
+
+**With the API,** list all users, most recently active first, or only the members of a group:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v1/users?source=people' | jq
@@ -77,7 +78,11 @@ curl -s -H "Authorization: Bearer $token" 'https://packstation.example.org/api/v
 
 ## Limit a releaser
 
-By default, a releaser can view and release the files of all users. Set `uploads_from` to limit a grant to the files of certain groups or users:
+By default, a releaser can view and release the files of all users.
+
+**In the browser,** open **Assign Role** and select the role. Under **Uploads from**, choose **Only these** and then the groups or users. If the form shows **Already assigned without a limit**, revoke the other grant, because the new one has no effect beside it.
+
+**With the API,** set `uploads_from` to limit a grant to the files of certain groups or users:
 
 ```bash
 curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
