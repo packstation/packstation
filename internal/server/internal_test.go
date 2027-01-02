@@ -31,6 +31,7 @@ import (
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/link"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/queue"
 	"github.com/packstation/packstation/internal/storage"
@@ -52,6 +53,7 @@ type port struct {
 	url        string
 	address    string           // for the next start. Empty: any free port.
 	server     *httptest.Server // the one that start has opened last
+	links      []*link.Link     // of the workers
 	log        *lockedBuffer
 	ahead      atomic.Int64 // how far the clock for certificates is ahead
 }
@@ -134,6 +136,9 @@ func (p *port) restart(ca *pki.CA) {
 	p.Helper()
 	address := p.server.Listener.Addr().String()
 	p.server.Close()
+	for _, l := range p.links {
+		_ = l.Close() // or its next request could go into a connection that the server has just closed
+	}
 	*p.ca = *ca // the public port creates join tokens with it
 	p.address = address
 	p.start()

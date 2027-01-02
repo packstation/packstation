@@ -1,11 +1,14 @@
 package server
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -30,6 +33,7 @@ func (p *port) open(dir, token string) (*link.Link, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.links = append(p.links, l)
 	return l, l.Close() // for the next one with this directory. The link can still be used.
 }
 
@@ -178,6 +182,26 @@ func caFor(t *testing.T) func(end time.Time, names ...string) *pki.CA {
 	}
 }
 
+// byCompany returns the CA with a certificate that the root of a company has signed.
+func byCompany(t *testing.T, ca *pki.CA) *pki.CA {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := *ca.Certificate
+	c.SignatureAlgorithm = 0
+	der, err := x509.CreateCertificate(rand.Reader, &c, &x509.Certificate{Subject: pkix.Name{CommonName: "Example Root"}}, c.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := ca.With(der, time.Now())
+	if err != nil || !next.Signed() {
+		t.Fatalf("not signed by the company: %v", err)
+	}
+	return next
+}
+
 // A worker trusts the certificate that the CA had when it joined. It gets the next one with a renewal, before that one ends.
 func TestLinkGetsTheNextCertificateOfTheCA(t *testing.T) {
 	const day = 24 * time.Hour
@@ -194,17 +218,69 @@ func TestLinkGetsTheNextCertificateOfTheCA(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Run("years before the end", func(t *testing.T) {
+	for name, next := range map[string]func(*pki.CA) *pki.CA{
+		"years before the end":                      func(ca *pki.CA) *pki.CA { return ca },
+		"years before the end, signed by a company": func(ca *pki.CA) *pki.CA { return byCompany(t, ca) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, ca, dir, l := start(t, 90*day)
+			p.restart(next(ca(time.Now().Add(1000 * day))))
+			_, token := newWorker(t, p.public, "scan-2")
+			both := []*link.Link{l, p.mustOpen(t.TempDir(), token)}
+			for range 5 { // until day 105
+				p.later(21 * day)
+				for _, l := range both {
+					renew(t, l)
+					p.works("renewed", l, "invalid")
+				}
+			}
+			p.restart(p.ca) // a connection that is still open would hide the end
+			for _, l := range both {
+				p.works("after the first end", l, "invalid")
+			}
+			p.works("after the first end and a restart of the worker", p.mustOpen(dir, ""), "invalid")
+		})
+	}
+	t.Run("after an update from a release that ignores it", func(t *testing.T) {
 		p, ca, dir, l := start(t, 90*day)
+		file := filepath.Join(dir, link.File)
+		stored := func() (s map[string]any) {
+			t.Helper()
+			content, err := os.ReadFile(file) //nolint:gosec // from the test
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(content, &s); err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}
+		first := stored()["ca"]
 		p.restart(ca(time.Now().Add(1000 * day)))
-		for range 5 { // until day 105
+		for range 4 { // until day 84
 			p.later(21 * day)
 			renew(t, l)
-			p.works("renewed", l, "invalid")
 		}
-		p.restart(p.ca) // a connection that is still open would hide the end
+		s := stored() // the certificate of the worker is from today, and the one of the CA from its join
+		s["ca"] = first
+		content, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_ = l.Close()
+		l = p.mustOpen(dir, "")
+		renew(t, l)
+		after := stored()
+		renew(t, l)
+		if stored()["ca"] == first || stored()["certificate"] != after["certificate"] {
+			t.Error("the worker has not taken the next certificate of the CA, or asks again and again")
+		}
+		p.later(11 * day)
+		p.restart(p.ca)
 		p.works("after the first end", l, "invalid")
-		p.works("after the first end and a restart of the worker", p.mustOpen(dir, ""), "invalid")
 	})
 	t.Run("on the last day", func(t *testing.T) {
 		p, ca, dir, l := start(t, 25*day)

@@ -329,7 +329,11 @@ func (l *Link) Run(ctx context.Context) {
 // stored, the current certificate still works and can be renewed again.
 func (l *Link) Renew(ctx context.Context) error {
 	old := l.current()
-	if l.now().Before(old.cert.Leaf.NotAfter.Add(-pki.RenewBefore)) {
+	end := old.cert.Leaf.NotAfter
+	if old.ca.NotAfter.Before(end) { // the CA has got another certificate since the last renewal, and this brings it
+		end = old.ca.NotAfter
+	}
+	if l.now().Before(end.Add(-pki.RenewBefore)) {
 		return nil
 	}
 	if _, err := l.certificate(); err != nil { // a connection that is still open would hide the reason
