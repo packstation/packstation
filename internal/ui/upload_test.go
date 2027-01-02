@@ -458,7 +458,7 @@ func TestCacheOfSearch(t *testing.T) {
 	check("/access/find?in=audience&q=kim", http.StatusInternalServerError, "no-store")
 	answers["GET /api/v1/me"] = `401 {"code":"unauthenticated","message":"x"}`
 	check("/access/find?in=audience&q=kim", http.StatusSeeOther, "no-store")
-	script, err := os.ReadFile("assets/app.js")
+	script, err := os.ReadFile("scripts/search.js")
 	if err != nil || !strings.Contains(string(script), "fetch(`/access/find?${new URLSearchParams({ in: finds, ...(file && { file }), q })}`, { cache: 'no-store' })") {
 		t.Errorf("the script lets the browser store names: %v", err)
 	}

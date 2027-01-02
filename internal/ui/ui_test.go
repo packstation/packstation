@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/packstation/packstation/internal/access"
@@ -212,7 +214,7 @@ func TestAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := "/assets/" + fingerprint(files) + "/"
+	base := "/assets/" + fingerprint(files, joinScripts(scriptFiles)) + "/"
 	urls := regexp.MustCompile(`url\(['"]?([^'")]+)`).FindAllSubmatch(css, -1)
 	if len(urls) == 0 {
 		t.Error("no fonts in the style sheet")
@@ -231,10 +233,57 @@ func TestAssets(t *testing.T) {
 			t.Errorf("%s has no value", m[1])
 		}
 	}
-	for _, path := range []string{base, base + "fonts/", base + "../ui.go", "/assets/old/app.css"} {
+	for _, path := range []string{base, base + "fonts/", base + "../ui.go", base + "start.js", base + "scripts/start.js", "/scripts/start.js", "/assets/old/app.css"} {
 		if w := ask(h, "GET", path); w.Code == http.StatusOK {
 			t.Errorf("%s: %d", path, w.Code)
 		}
+	}
+}
+
+// The script of the pages is one file for browsers, with the same headers as the other files.
+func TestScript(t *testing.T) {
+	h, _, _ := newUI(t, nil)
+	files, err := fs.Sub(assetFiles, "assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := joinScripts(scriptFiles)
+	base := "/assets/" + fingerprint(files, script) + "/"
+	got, other := ask(h, "GET", base+"app.js"), ask(h, "GET", base+"theme.js")
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), script) {
+		t.Errorf("app.js: %d with %d bytes, want %d", got.Code, got.Body.Len(), len(script))
+	}
+	got.Header().Del("Content-Length")
+	other.Header().Del("Content-Length")
+	if !maps.EqualFunc(got.Header(), other.Header(), slices.Equal) {
+		t.Errorf("the headers of app.js are %v, and of theme.js %v", got.Header(), other.Header())
+	}
+
+	folder, err := fs.ReadDir(scriptFiles, "scripts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := fstest.MapFS{}
+	for _, f := range folder {
+		if !slices.Contains(scripts, f.Name()) {
+			t.Errorf("%s is not in the list of scripts", f.Name())
+		}
+		data, err := fs.ReadFile(scriptFiles, "scripts/"+f.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed["scripts/"+f.Name()] = &fstest.MapFile{Data: data}
+	}
+	if len(folder) != len(scripts) {
+		t.Errorf("%d scripts in the list, %d in the folder", len(scripts), len(folder))
+	}
+	for name, f := range changed { // a browser keeps the old script if the address stays the same
+		before := f.Data
+		f.Data = append(slices.Clone(before), ' ')
+		if "/assets/"+fingerprint(files, joinScripts(changed))+"/" == base {
+			t.Errorf("the address of the assets stays the same when %s changes", name)
+		}
+		f.Data = before
 	}
 }
 

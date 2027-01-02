@@ -58,7 +58,7 @@ func routes(t *testing.T) []route {
 func needs(t *testing.T, path string) []access.Permission {
 	t.Helper()
 	if slices.Contains([]string{
-		"/", "/{$}", "/assets/", "/parcels", "/downloads", "/downloads/{id}", "/received/{id}",
+		"/", "/{$}", "/assets/", "/assets/app.js", "/parcels", "/downloads", "/downloads/{id}", "/received/{id}",
 		"/files", "/files/new", "/files/{id}", "/files/{id}/upload", "/files/{id}/withdraw", "/files/{id}/retry",
 		"/files/{id}/release", "/files/{id}/reject", "/files/{id}/revoke", "/files/{id}/confirm",
 		"/sign-in/local", "/setup", "/setup/finish", "/setup/done", "/sign-out",

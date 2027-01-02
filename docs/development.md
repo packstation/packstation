@@ -99,7 +99,7 @@ The gate is the command `packstation gate`. To run it from the source code:
 | Task | Packages |
 |---|---|
 | Commands and settings | [cli](../internal/cli), [config](../internal/config) |
-| HTTP API and pages | [server](../internal/server), [ui](../internal/ui) |
+| HTTP API and pages | [server](../internal/server), [ui](../internal/ui) (the scripts of the pages are in `scripts`, and Packstation joins them when it starts) |
 | Sign-in | [auth](../internal/auth) (identity provider), [directory](../internal/directory) and [signin](../internal/signin) (LDAP), [local](../internal/local) (local users), [session](../internal/session) (browser sessions), [attempts](../internal/attempts) (limits for passwords), [lookup](../internal/lookup) (keeps LDAP rights up to date) |
 | Permissions | [access](../internal/access) |
 | Way of a file | [submission](../internal/submission) (upload), [queue](../internal/queue) (jobs), [inspection](../internal/inspection) (results, and the decision after them), [policy](../internal/policy) (reads and applies the policy document), [release](../internal/release) (decision of a releaser, copy and download), [workflow](../internal/workflow) (states) |

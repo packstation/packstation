@@ -266,7 +266,7 @@ type policyDraft struct {
 	Told     []string // the same for what somebody else has changed
 
 	typed   *typed
-	follows bool // only the list of changes is asked for, see app.js
+	follows bool // only the list of changes is asked for, see drafts.js
 }
 
 // policyMistake is about a setting. At is its field in the form.
