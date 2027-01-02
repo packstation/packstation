@@ -10,6 +10,8 @@ const part = (done, all) => {
   return `${(done / unit).toFixed({ 1: 0, 1e3: 0, 1e6: 1, 1e9: 2 }[unit])} of ${size(all)}`;
 };
 
+const modified = (f) => { const d = new Date(f?.lastModified); return d.getUTCFullYear() >= 1 && d.getUTCFullYear() <= 9999 ? d.toISOString() : ''; };
+
 const startForm = (form) => {
   const box = form.querySelector('[type=file]'), field = (name) => form.querySelector(`[name=${name}]`);
   const chosen = () => {
@@ -31,6 +33,7 @@ const startForm = (form) => {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (form.dataset.sent) return; // app.js sets it, but only after this
+    field('file_modified_at').value = modified(box.files[0]);
     const button = form.querySelector('[type=submit]'), silent = document.getElementById('silent');
     button.setAttribute('aria-busy', 'true');
     try {

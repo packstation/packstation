@@ -30,6 +30,8 @@ type release struct {
 	Place    string    `json:"destination"`
 	File     string    `json:"submission_id"`
 
+	FileDate *time.Time `json:"file_modified_at"`
+
 	Revoked *time.Time `json:"revoked_at"`
 	Why     string     `json:"revocation_reason"` // only for a single release
 

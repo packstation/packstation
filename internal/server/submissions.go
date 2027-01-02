@@ -86,9 +86,22 @@ func checkFilename(name string) []field {
 	return nil
 }
 
+// checkFileModifiedAt changes the time to UTC and refuses years that PostgreSQL or JSON cannot keep.
+func checkFileModifiedAt(at *time.Time) []field {
+	if at == nil {
+		return nil
+	}
+	*at = at.UTC()
+	if y := at.Year(); y < 1 || y > 9999 {
+		return []field{{"file_modified_at", "Use a year from 0001 to 9999 in UTC."}}
+	}
+	return nil
+}
+
 func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller) error {
 	var in struct {
 		Filename     string       `json:"filename"`
+		FileDate     *time.Time   `json:"file_modified_at"`
 		Audience     *audience    `json:"requested_audience"`
 		Destinations []string     `json:"requested_destinations"`
 		ExpiresAt    *time.Time   `json:"requested_expires_at"`
@@ -99,7 +112,8 @@ func (a *api) createSubmission(w http.ResponseWriter, r *http.Request, c caller)
 		return err
 	}
 	wrong := checkFilename(in.Filename)
-	n := submission.New{Filename: in.Filename, Destinations: []string{access.Central}, ExpiresAt: in.ExpiresAt}
+	wrong = append(wrong, checkFileModifiedAt(in.FileDate)...)
+	n := submission.New{Filename: in.Filename, FileDate: in.FileDate, Destinations: []string{access.Central}, ExpiresAt: in.ExpiresAt}
 	var sent audience // check removes what is there twice
 	if in.Audience != nil {
 		sent = *in.Audience

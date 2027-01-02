@@ -205,6 +205,18 @@ func TestShowFile(t *testing.T) {
 			sub("sub_1", "QUARANTINED", "data.zip", `,"uploader":{"id":"usr_9","name":"Cy","source":"local"}`), grants(received, started),
 			[]string{"Uploaded by Cy", "For Cy (uploader), Research and Bo"}, []string{"Withdraw file", "For You"},
 		},
+		"with file date": {
+			sub("sub_1", "QUARANTINED", "data.zip", `,"file_modified_at":"2026-12-20T13:30:00Z"`), grants(received, started),
+			[]string{"Upload started 28 Dec 2026, 10:00 File date 20 Dec 2026, 14:30 From the uploader&#39;s computer"}, nil,
+		},
+		"with file date of another user": {
+			sub("sub_1", "QUARANTINED", "data.zip", `,"uploader":{"id":"usr_9","name":"Cy","source":"local"},"file_modified_at":"2026-12-20T13:30:00Z"`), grants(received, started),
+			[]string{"Uploaded by Cy", "Upload started 28 Dec 2026, 10:00 File date 20 Dec 2026, 14:30 From the uploader&#39;s computer"}, nil,
+		},
+		"without file date": {
+			sub("sub_1", "QUARANTINED", "data.zip", `,"file_modified_at":null`), grants(received, started),
+			[]string{"Upload started 28 Dec 2026, 10:00"}, []string{"File date", "From the uploader"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, _, log := newUI(t, map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + c.file, itsHistory: c.history, itsScans: noGrants})

@@ -84,7 +84,7 @@ const twoClicksUploadOnce = async () => {
     const send = fetch, form = document.querySelector('main form'), box = form.querySelector('[type=file]'), files = new DataTransfer();
     window.sent = 0;
     window.fetch = (...what) => (sent++ ? send(...what) : Promise.reject(new TypeError('no network')));
-    files.items.add(new File(['twice'], 'twice.txt'));
+    files.items.add(new File(['twice'], 'twice.txt', { lastModified: Date.UTC(2024, 5, 15, 13, 45) }));
     box.files = files.files;
     box.dispatchEvent(new Event('change'));
     form.querySelectorAll('select').forEach((s) => { s.selectedIndex = 1; });
@@ -95,6 +95,11 @@ const twoClicksUploadOnce = async () => {
   }));
   if (tried !== 1) problem(`two clicks send ${tried} requests`);
   await loads(() => run(() => { for (let i = 0; i < 2; i++) document.querySelector('main form').requestSubmit(); })); // opens the page of the file
+  const date = await run(() => {
+    const row = [...document.querySelectorAll('main .facts div')].find((d) => d.querySelector('dt')?.textContent === 'File date');
+    return { value: row?.querySelector('.value')?.textContent, small: row?.querySelector('small')?.textContent };
+  });
+  if (date.value !== '15 Jun 2024, 13:45' || date.small !== "From the uploader's computer") problem(`file date on the page of the file: ${JSON.stringify(date)}`);
   const uploads = await run(async () => (await (await fetch('/files?q=twice.txt')).text()).split('<bdi>twice.txt</bdi>').length - 1);
   if (uploads !== 1) problem(`two clicks upload a file ${uploads} times`);
 };

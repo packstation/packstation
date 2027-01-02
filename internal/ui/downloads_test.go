@@ -457,7 +457,8 @@ func TestReceived(t *testing.T) {
 		me, release string
 		want, not   []string
 	}{
-		"available": {aUser, rel("active", ""), []string{"My Parcels a.bin State Released Uploaded by Ada Size 48.2 MB Times Europe/Berlin Released 28 Dec 2026, 12:00 Until 29 Dec 2026, 12:00 CET " + sums + " Download Compare the SHA-256"}, []string{"Reason", "Expired", "Revoked"}},
+		"available": {aUser, rel("active", ""), []string{"My Parcels a.bin State Released Uploaded by Ada Size 48.2 MB Times Europe/Berlin Released 28 Dec 2026, 12:00 Until 29 Dec 2026, 12:00 CET " + sums + " Download Compare the SHA-256"}, []string{"Reason", "Expired", "Revoked", "File date", "From the uploader"}},
+		"file date": {aUser, rel("active", `,"file_modified_at":"2026-12-20T13:30:00Z"`), []string{"Until 29 Dec 2026, 12:00 CET File date 20 Dec 2026, 14:30 From the uploader's computer " + sums}, nil},
 		"revoked":   {aUser, rel("revoked", revoked), []string{"State Revoked Uploaded by Ada Size 48.2 MB Times Europe/Berlin Revoked 22 Dec 2026, 15:31 Reason Use b[U&#43;202E].bin instead Released 28 Dec 2026, 12:00 " + sums}, []string{"Until", "Download", "Expired"}},
 		"expired":   {aUser, rel("expired", ""), []string{"State Expired Uploaded by Ada Size 48.2 MB Times Europe/Berlin Expired 29 Dec 2026, 12:00 Released 28 Dec 2026, 12:00 " + sums}, []string{"Until", "Download", "Reason"}},
 		"paused":    {aUser, rel("paused", ""), []string{"State Paused after a restore", "A releaser has to confirm it"}, []string{"Download Compare"}},

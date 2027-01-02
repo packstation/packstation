@@ -2,7 +2,7 @@
 
 Requires the `submitter` role. See [Roles](roles.md) to grant it.
 
-Packstation doesn't change the file. Its dates and permissions on your disk are not part of the upload. To keep them, upload an archive.
+Packstation doesn't change the file. The browser sends the file's modification date, and the page of the file shows it as given by the uploader's computer. Other dates and permissions on your disk are not part of the upload. To keep them, upload an archive.
 
 ## Upload a file in the browser
 
@@ -35,6 +35,8 @@ See [Send requests](api.md#send-requests) for `$token`.
     Use `requested_audience` for the users and groups who should get the file. See [Find users and groups](#find-users-and-groups) for their IDs. If the [Parcel Form](forms.md) has required fields, also send `compliance`. See the [API](api.md) for all fields.
 
     If you only need the file until a certain time, add this time as `requested_expires_at`, for example `"requested_expires_at": "2027-01-31T00:00:00Z"`. A releaser can choose another time. If a [rule](policy.md#rules) releases the file, the release ends at this time at the latest. If the policy has a [longest time for releases](policy.md#settings), a later time returns `422 invalid`.
+
+    To include when the file was last changed on disk, add `file_modified_at` in RFC 3339, for example `"file_modified_at": "2026-12-20T13:30:00Z"`. It is shown on the page of the file as given by the uploader, and the policy never uses it.
 
 2. **Send the file.**
 
