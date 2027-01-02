@@ -224,7 +224,7 @@ paths:
                 adapter_version: {type: string, minLength: 1, maxLength: 100}
                 engine_version: {type: string, maxLength: 100}
                 signature_version: {type: string, maxLength: 100, description: Version of the signatures or rules}
-                signature_time: {type: string, format: date-time, description: "When the signatures or rules were made. Without it, they count as too old, unless the policy ignores their age. A time more than 24 hours in the future or before the year 2000 is `invalid`."}
+                signature_time: {type: string, format: date-time, description: "When the signatures or rules were made. Without it, they are treated as too old, unless the policy ignores their age. A time more than 24 hours in the future or before the year 2000 is `invalid`."}
       responses:
         "204":
           description: The result is stored

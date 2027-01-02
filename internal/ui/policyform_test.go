@@ -596,7 +596,7 @@ func TestPolicyFormOfASecurityOfficer(t *testing.T) {
 
 	page := ask(h, "GET", editForm)
 	const warning = "Your role does not allow automatic releases Rules that release files without a person: builds. Ask an administrator to save it"
-	has(t, "a rule that releases", text(page), warning, "Another scanner needs a worker first. Ask an administrator")
+	has(t, "a rule that releases", text(page), warning, "To use another scanner, ask an administrator to add a worker for it")
 	page = send(h, editForm, filled(t, page, "edit.3"))
 	has(t, "another rule", page.Body.String(), `name="action.3" value="release" disabled`)
 	hasNot(t, "search field", page.Body.String(), "data-offers")

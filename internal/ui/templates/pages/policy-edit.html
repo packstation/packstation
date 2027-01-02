@@ -47,7 +47,7 @@
 <div class="one"><label for="unknown.{{.N}}">Not fully scanned</label><select class="input" id="unknown.{{.N}}" name="unknown.{{.N}}">{{template "verdict" .Unknown}}</select></div>
 <div class="one"><label for="unsupported.{{.N}}">Unsupported format</label><select class="input" id="unsupported.{{.N}}" name="unsupported.{{.N}}" aria-describedby="unsupported.{{.N}}-help"><option value=""{{if not .Unsupported}} selected{{end}}>Same as Not fully scanned</option>{{template "verdict" .Unsupported}}</select><span class="help" id="unsupported.{{.N}}-help">A format that the scanner never checks</span></div>
 {{template "age" .SignaturesField}}{{template "age" .ResultsField}}</fieldset>{{end}}</li>{{end}}</ol>
-{{with .ScannersError}}<span class="error add">{{template "icon" "alert"}}{{.}}</span>{{end}}<p class="help add">Another scanner needs a worker first. {{if .Manages}}<a href="/workers">Add a worker</a>{{else}}Ask an administrator{{end}}</p></section>
+{{with .ScannersError}}<span class="error add">{{template "icon" "alert"}}{{.}}</span>{{end}}<p class="help add">To use another scanner, {{if .Manages}}<a href="/workers">add a worker</a>{{else}}ask an administrator to add a worker{{end}} for it</p></section>
 <section aria-labelledby="rules"><h2 id="rules">Rules</h2>{{with .First}}{{template "first-rules" .}}<ol class="fields">{{range .}}{{template "rule-row" .}}{{end}}</ol>{{end}}
 {{with .Then}}{{template "then-rules"}}<ol class="fields">{{range .}}{{template "rule-row" .}}{{end}}</ol>{{end}}
 <p class="add"><button class="btn" name="do" value="add"{{if .AddFocus}} autofocus{{end}}>Add a rule</button></p>
