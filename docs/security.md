@@ -8,19 +8,19 @@ Only the latest release gets security fixes.
 
 ## Check a release
 
-Every image and archive of a release has an attestation: a signed record of the commit and the workflow that built it. To check one, you need the [GitHub CLI](https://cli.github.com). Replace `0.1.1` with your version.
+Every image and archive of a release has an attestation: a signed record of the commit and the workflow that built it. To check one, you need the [GitHub CLI](https://cli.github.com). Replace `0.1.2` with your version.
 
 The image:
 
 ```bash
-gh attestation verify oci://ghcr.io/packstation/packstation:0.1.1 --repo packstation/packstation \
+gh attestation verify oci://ghcr.io/packstation/packstation:0.1.2 --repo packstation/packstation \
   --signer-workflow packstation/packstation/.github/workflows/release.yml
 ```
 
 An archive:
 
 ```bash
-gh attestation verify packstation_0.1.1_linux_amd64.tar.gz --repo packstation/packstation \
+gh attestation verify packstation_0.1.2_linux_amd64.tar.gz --repo packstation/packstation \
   --signer-workflow packstation/packstation/.github/workflows/release.yml
 ```
 
