@@ -56,7 +56,7 @@ function suggest(box, { label, finds, file, offers, free, chosen = () => [], cho
   };
   if (over) {
     over.addEventListener('scroll', place);
-    for (const e of ['resize', 'scroll']) visualViewport.addEventListener(e, place);
+    for (const e of ['resize', 'scroll']) visualViewport.addEventListener(e, place, { signal: pageEnds.signal });
   }
   const wait = (yes) => find.classList.toggle('waits', yes);
   const close = () => { wait(false); show(false); };

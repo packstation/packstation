@@ -29,7 +29,7 @@ const startLimits = (part) => {
       limits.hidden = !now.length;
     };
     for (const type of ['change', 'picked']) form.addEventListener(type, say);
-    addEventListener('pageshow', say); // the browser may have filled in the form again
+    addEventListener('pageshow', say, { signal: pageEnds.signal }); // the browser may have filled in the form again
     say();
   }
 };
