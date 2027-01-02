@@ -18,7 +18,7 @@ func TestBackToRefusedForm(t *testing.T) {
 
 	for what, want := range map[string]string{
 		"release": "/files/sub_1?release#release", "reject": "/files/sub_1?reject", "revoke": "/files/sub_1?revoke",
-		"withdraw": "/files/sub_1?withdraw", "confirm": "/files/sub_1", "retry": "/files/sub_1",
+		"withdraw": "/files/sub_1?withdraw", "confirm": "/files/sub_1?confirm", "retry": "/files/sub_1",
 	} {
 		w := ask(h, "GET", "/files/sub_1/"+what)
 		if got := w.Header().Get("Location"); w.Code != http.StatusSeeOther || got != want {

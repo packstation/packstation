@@ -865,6 +865,13 @@ for (const path of ['/access', '/files', '/files/new', '/files/sub_pendingreleas
 }
 await send('ada', '/restore?from=/workers');
 if (await run(`location.pathname !== '/workers' || !!document.querySelector('.restoring')`)) problem('restore mode does not end', here);
+// Confirm Release asks first. Until somebody answers, the release stays paused.
+await open('/files/sub_released');
+await run(`document.getElementById('confirm').click()`);
+await until(`document.querySelector('dialog:modal [data-close]') === document.activeElement`);
+await look('ada: confirm a paused release?');
+await open('/files/sub_released');
+await says('Paused after a restore');
 await open('/queue/paused');
 await run(`window.stays = true; document.getElementById('all').click()`);
 await until(`document.querySelector('dialog:modal')`);

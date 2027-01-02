@@ -352,6 +352,8 @@ func (u *ui) showFile(v *visit) error {
 		d.Reject = &reasonForm{}
 	case q.Has("revoke"):
 		d.Revoke = &reasonForm{}
+	case q.Has("confirm"):
+		d.Confirm = &reasonForm{}
 	case q.Has("release"):
 		d.Form = u.newReleaseForm(v)
 	}
@@ -492,9 +494,7 @@ func (u *ui) drawFile(v *visit, status int, d drawing) error {
 	}
 	if page.Released != nil && page.Released.Confirm {
 		page.Released.Confirm = !d.Lost
-		if page.Confirm = d.Confirm; page.Confirm == nil {
-			page.Confirm = &reasonForm{}
-		}
+		page.Confirm = d.Confirm
 	}
 	page.Next = u.next(f)
 	if f.Out() && page.Released == nil {
