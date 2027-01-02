@@ -302,8 +302,8 @@ type folded struct {
 
 // showScans adds scans to a step, the newest first in all. Every result of a file counts, also those of earlier scans.
 // So an earlier one is folded only if the newest one of the same scanner is not better. named says that the heading of the
-// step is the result. waits says that a decision is still to be made.
-func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
+// step is the result. waits says that a decision is still to be made. The first rows are about the scanners, and it returns how many.
+func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) int {
 	byScanner := map[string][]scan{}
 	for _, c := range all {
 		byScanner[c.Scanner] = append(byScanner[c.Scanner], c)
@@ -348,7 +348,7 @@ func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 			}
 		}
 		if v := newest.versions(); v != "" {
-			r := row{Name: name, Text: v}
+			r := row{Name: "Scanner", Text: name, Small: v}
 			r.add(newest.took(), newest.Worker)
 			versions = append(versions, r)
 		}
@@ -356,15 +356,15 @@ func (u *ui) showScans(s *stop, all []scan, named, full, waits bool) {
 	if named && len(s.Rows) == 1 && all[0].Result != nil {
 		s.Scan, s.Rows = all[0].ID, all[0].details()
 	}
-	if full && versions != nil {
-		s.Folded = append(s.Folded, folded{Name: "Scanner", Rows: versions})
+	if !full {
+		return 0
 	}
-	if full {
-		u.showAttempts(s, all)
-	}
-	if full && earlier != nil {
+	s.Rows = append(versions, s.Rows...)
+	u.showAttempts(s, all)
+	if earlier != nil {
 		s.Folded = append(s.Folded, folded{Name: "Earlier scans", Rows: earlier})
 	}
+	return len(versions)
 }
 
 // showHere marks the scan that a link led to, and opens the list that has it.

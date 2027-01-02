@@ -151,7 +151,7 @@ func TestShowFile(t *testing.T) {
 	}{
 		"waiting for the scan": {
 			sub("sub_1", "QUARANTINED", "data.zip", answered), grants(received, started),
-			[]string{"data.zip State Waiting for scan Size 48.2 MB", "Declared 28 Dec 2026, 10:00 Class &lt;b&gt; Internal Personal data? No Ticket No answer Received 28 Dec 2026, 10:04 SHA-256 9f86 d081", "Requested For You, Research and Bo Download from Central Packstation", "Withdraw file"},
+			[]string{"data.zip State Waiting for scan Size 48.2 MB", "Declared 28 Dec 2026, 10:00 Class &lt;b&gt; Internal Personal data? No Ticket No answer Received 28 Dec 2026, 10:04 SHA-256 9f86 d081", "Requested For You, Research and Bo Last day Not requested Download from Central Packstation", "Withdraw file"},
 			[]string{"By", "Upload started", "<dialog"},
 		},
 		"without answers and audience": {

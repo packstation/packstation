@@ -116,6 +116,11 @@ func TestQueueSearch(t *testing.T) {
 		"nobody in a tab":     {path: "/queue/retry?by=zz", want: []string{"No file matches", `href="/queue/all?by=zz" data-in-place>Search all files`}},
 		"nothing in a tab":    {path: "/queue/retry?file=zz", want: []string{"No file matches", `href="/queue/all?file=zz" data-in-place>Search all files`, `<details class="more fold" open><summary>More filters</summary>`}},
 		"tabs keep it":        {path: "/queue/all?by=Ada&by_id=usr_1&by_name=Ada&file=zz&state=REVOKED", want: []string{`href="/queue?by=Ada&amp;by_id=usr_1&amp;by_name=Ada&amp;file=zz"`, `href="/queue/retry?by=Ada&amp;by_id=usr_1&amp;by_name=Ada&amp;file=zz"`}, not: []string{`href="/queue/retry"`}},
+		"only mine":           {path: "/queue?file=a&releasable=true", asked: "filename=a&limit=50&order=oldest&releasable=true&state=PENDING_RELEASE", want: []string{"b.bin", `name="releasable" value="true" autocomplete="off" checked>`, `href="/queue">Clear`, `href="/queue/retry?file=a"`}},
+		"none of mine":        {path: "/queue?releasable=true", want: []string{"<h2>Nothing that you can release is waiting</h2>"}, not: []string{"Search all files", "Clear"}},
+		"none of mine, name":  {path: "/queue?file=zz&releasable=true", want: []string{"No file that you can release matches", `href="/queue/all?file=zz" data-in-place>Search all files`}},
+		"only mine, off":      {path: "/queue", want: []string{`value="true" autocomplete="off"><span>Only files that you can release`, "<h2>Nothing to release</h2>"}, not: []string{"Clear"}},
+		"only mine, all":      {path: "/queue/all?releasable=true", asked: "include_own=true&limit=50&releasable=true", want: []string{"b.bin"}, not: []string{"Only files that you can release", "Clear"}},
 		"nothing everywhere":  {path: "/queue/all?file=zz", want: []string{"No file matches"}, not: []string{"Search all files"}},
 	} {
 		answers := map[string]string{"GET /api/v1/me": aReleaser, counts: someCount, "GET /api/v1/submissions": noGrants}
@@ -131,8 +136,15 @@ func TestQueueSearch(t *testing.T) {
 		hasNot(t, name, w.Body.String(), c.not...)
 	}
 
+	// The next files are also only those that this person can release. Who releases nothing has no check box.
+	const mine = "GET /api/v1/submissions?limit=50&order=oldest&releasable=true&state=PENDING_RELEASE"
+	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": aReleaser, counts: someCount, mine: strings.Replace(listOf(sub("sub_2", "PENDING_RELEASE", "b.bin", "")), "null}", `"n"}`, 1)})
+	has(t, "next files", ask(h, "GET", "/queue?releasable=true").Body.String(), `href="/queue?cursor=n&amp;releasable=true">Newer files`, "Waiting for release <span class=\"value\">3<")
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": `200 {"id":"usr_9","name":"Rob","source":"https://sso","permissions":["submissions:read"]}`, "GET /api/v1/submissions": noGrants})
+	hasNot(t, "reads only", ask(h, "GET", "/queue?releasable=true").Body.String(), "can release")
+
 	// During a restore, the API refuses the search for users. The field still takes a text.
-	h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": strings.Replace(aReleaser, `"limits"`, `"restoring":true,"limits"`, 1), counts: someCount, "GET /api/v1/submissions": noGrants})
+	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": strings.Replace(aReleaser, `"limits"`, `"restoring":true,"limits"`, 1), counts: someCount, "GET /api/v1/submissions": noGrants})
 	page := ask(h, "GET", "/queue").Body.String()
 	has(t, "paused", page, `name="by"`)
 	hasNot(t, "paused", page, "data-suggests")

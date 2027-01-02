@@ -163,8 +163,9 @@ type event struct {
 	SourceIP string         `json:"source_ip"`
 	ClientID string         `json:"client_id"`
 
-	Link string `json:"-"` // opens or closes it
-	Open bool   `json:"-"`
+	Link  string `json:"-"` // opens or closes it
+	Open  bool   `json:"-"`
+	Shows bool   `json:"-"` // it is open, and this person can open the page of its file
 }
 
 // Who is the name of the actor.
@@ -525,7 +526,7 @@ type auditPage struct {
 	File                string            // the page shows the events of this file only
 	OneFile             bool
 	Opens               bool   // this person can open the page of every file
-	Address             string // of the page of the one file
+	Address             string // of the page of the one file, if this person can open it
 	Results             []action
 	People              []user // several people match the name
 	MorePeople          bool
@@ -535,6 +536,15 @@ type auditPage struct {
 
 // The fields of the search. The rest of the address says which part of the result is shown.
 var auditFields = []string{"file", "actor", "action", "result", "since", "until"}
+
+// canOpen reports whether this person can open the page of a file. It only asks for those who can open some files: the API records
+// everybody else as refused.
+func (v *visit) canOpen(id string) bool {
+	if id == "" || !v.me.has("submissions:read") && !v.me.has("submissions:read-own") {
+		return false
+	}
+	return v.call(http.MethodGet, "/api/v1/submissions/"+url.PathEscape(id), nil, nil) == nil
+}
 
 func (u *ui) showAudit(v *visit) error {
 	in := v.r.URL.Query()
@@ -588,9 +598,10 @@ func (u *ui) showAudit(v *visit) error {
 	}
 	for _, e := range found.Items {
 		if page.OneFile && page.File == "" {
-			page.File, page.Address = e.Filename, e.File()
+			page.File = e.Filename
 		}
 		e.Open = e.ID == in.Get("event")
+		e.Shows = e.Open && !page.OneFile && e.SubmissionID != "" && (page.Opens || v.canOpen(e.SubmissionID))
 		opened := e.ID
 		if e.Open {
 			opened = ""
@@ -602,6 +613,9 @@ func (u *ui) showAudit(v *visit) error {
 		}
 		last := &page.Days[len(page.Days)-1]
 		last.Events = append(last.Events, e)
+	}
+	if page.OneFile && len(found.Items) > 0 && (page.Opens || v.canOpen(found.Items[0].SubmissionID)) {
+		page.Address = found.Items[0].File()
 	}
 	in.Del("event")
 	if found.Next != nil {

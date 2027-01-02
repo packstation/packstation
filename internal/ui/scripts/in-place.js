@@ -60,35 +60,42 @@ const renew = (page, used, tells, find) => {
   if (!find && !next?.matches('li, h1')) next?.scrollIntoView({ block: 'nearest' }); // a whole question can be higher than the window
 };
 
-// visit shows another list in the place of this one: a search, a tab, a filter or the next files. The old one stays until then. If the
-// answer is anything else, such as the sign-in page, an error or a page of another version, the browser loads the address as a whole.
-let visiting; // the one that is on its way
+let visiting; // the address that is on its way
 let settles, steps = false, stepped; // a state that is about to apply, one chosen with the arrow keys, and its address
 const halt = () => { clearTimeout(settles); visiting?.stop.abort(); visiting?.button.removeAttribute('aria-busy'); visiting = null; };
 const said = document.createElement('p');
 said.className = 'vh'; said.setAttribute('role', 'status');
 if (document.querySelector('[data-in-place]')) document.body.append(said);
 
-const visit = async (address, button) => {
-  const to = new URL(address, location.href), main = document.querySelector('main'), form = main.querySelector('form[data-in-place]');
-  const passes = steps; steps = false;
-  if (visiting?.to === to.href) return;
+// load returns the page with an address, or nothing if something else was clicked in the meantime. If the answer does not have what is
+// wanted, such as the sign-in page, an error or a page of another version, the browser loads the address as a whole.
+const load = async (to, button, wanted) => {
+  if (visiting?.to === to.href) return null;
   halt();
   const mine = visiting = { to: to.href, button, stop: new AbortController() };
-  const sent = form && new FormData(form), was = document.activeElement;
   let page;
   button.setAttribute('aria-busy', 'true');
-  said.textContent = '';
   try {
     const answer = await fetch(to, { headers: { Accept: 'text/html' }, signal: mine.stop.signal });
     if (!answer.redirected) page = new DOMParser().parseFromString(await answer.text(), 'text/html'); // also if a list takes too long. Another error has no list, see below
   } catch { /* the browser shows what is wrong */ }
-  while (visiting === mine && main.querySelector('[aria-expanded=true]')) await new Promise((done) => { setTimeout(done, 100); }); // somebody is choosing
-  if (visiting !== mine) return;
+  while (visiting === mine && document.querySelector('main [role=combobox][aria-expanded=true]')) await new Promise((done) => { setTimeout(done, 100); }); // somebody is choosing
+  if (visiting !== mine) return null;
   halt();
   // What is around the list has to be the same: the person, their rights, the restore banner, and the version of the scripts and styles.
   const around = (d) => [...d.querySelectorAll('link[rel=stylesheet], script[src], .menu-who, .nav a, .restoring a')].map((e) => e.getAttribute('href') ?? e.getAttribute('src') ?? e.textContent).join('\n');
-  if (!page?.querySelector('main [data-in-place]') || around(page) !== around(document)) { location.assign(to); return; }
+  if (!page?.querySelector(wanted) || around(page) !== around(document)) { location.assign(to); return null; }
+  return page;
+};
+
+// visit shows another list in the place of this one: a search, a tab, a filter or the next files. The old one stays until then.
+const visit = async (address, button) => {
+  const to = new URL(address, location.href), main = document.querySelector('main'), form = main.querySelector('form[data-in-place]');
+  const passes = steps; steps = false;
+  const sent = form && new FormData(form), was = document.activeElement;
+  said.textContent = '';
+  const page = await load(to, button, 'main [data-in-place]');
+  if (!page) return;
 
   // What was typed in the meantime stays. A name and the person who was chosen for it belong together.
   const now = form && new FormData(form), next = page.querySelector('form[data-in-place]');
@@ -128,20 +135,46 @@ const visit = async (address, button) => {
   const rows = main.querySelectorAll('.rows tbody tr').length, what = to.pathname.endsWith('/scans') ? 'scan' : 'file';
   said.textContent = rows ? `${rows} ${what}${rows === 1 ? '' : 's'}${main.querySelector('.foot a:not(.older)') ? ' on this page' : ''}${main.querySelector('.foot .older') ? ', more below' : ''}` : main.querySelector('.blank h2')?.textContent ?? '';
 };
+
+// unfold opens or closes a row of Audit. Nothing else on the page changes, so other events stay open. The address names the last one.
+const unfold = async (link) => {
+  const to = new URL(link.href), next = new URL(to), row = link.closest('tr'), opens = link.getAttribute('aria-expanded') === 'false';
+  if (opens) {
+    const event = (await load(to, link, `tr[id="${row.id}"] + .event`))?.querySelector(`tr[id="${row.id}"] + .event`);
+    if (!event) return;
+    row.after(event);
+    startCopyButtons(event);
+    next.searchParams.delete('event');
+  } else {
+    const main = document.querySelector('main'), { top } = row.getBoundingClientRect();
+    row.nextElementSibling.remove();
+    main.style.minHeight = '';
+    const short = row.getBoundingClientRect().top - top; // at the end of the page, the row would move down
+    if (short > 0) { main.style.minHeight = `${main.offsetHeight + short}px`; scrollBy(0, short); }
+    next.searchParams.set('event', row.id);
+  }
+  link.href = next;
+  link.setAttribute('aria-expanded', opens);
+  row.classList.toggle('opened', opens);
+  if (opens || new URLSearchParams(location.search).get('event') === row.id) history.replaceState(history.state, '', to);
+  renewed = performance.now(); last = 'visit'; // a double click opens it once
+};
 document.addEventListener('click', (e) => {
   const link = e.target.closest?.('a[href]');
   if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  if (link.matches('.row-link[aria-expanded]')) { e.preventDefault(); unfold(link); return; }
   if (!link.closest('[data-in-place]')) { halt(); return; }
   e.preventDefault();
   visit(link.href, link);
 });
-// A state applies at once. With the arrow keys, somebody passes others on the way to it.
+// A state or a check box applies at once. With the arrow keys, somebody passes other states on the way to one.
 let keys;
 for (const type of ['keydown', 'pointerdown']) document.addEventListener(type, () => { keys = type === 'keydown'; }, true);
 document.addEventListener('change', ({ target }) => {
-  if (!target.matches('[data-in-place] select')) return;
+  if (!target.matches('[data-in-place] :is(select, [type=checkbox])')) return;
   halt(); // the answer for an older choice is of no use
-  settles = setTimeout(() => { if (target.isConnected) { steps = keys; target.form.requestSubmit(); steps = false; } }, keys ? 400 : 0);
+  const passes = keys && target.matches('select');
+  settles = setTimeout(() => { if (target.isConnected) { steps = passes; target.form.requestSubmit(); steps = false; } }, passes ? 400 : 0);
 });
 addEventListener('pagehide', halt);
 

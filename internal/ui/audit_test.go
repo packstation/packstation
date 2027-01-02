@@ -44,7 +44,7 @@ func TestAudit(t *testing.T) {
 	if q := f.got[len(f.got)-1].URL.Query(); q.Get("submission_id") != "s-1" {
 		t.Errorf("asked for %v", q)
 	}
-	has(t, "hash", ask(h, "GET", "/audit?event=e-2").Body.String(), `href="/audit?file=ab12">All events of this hash`, `id="sha">ab12</span>`, `data-copies="sha"`)
+	has(t, "hash", ask(h, "GET", "/audit?event=e-2").Body.String(), `href="/audit?file=ab12">All events of this hash`, `id="sha-e-2">ab12</span>`, `data-copies="sha-e-2"`)
 	hasNot(t, "already by hash", text(ask(h, "GET", "/audit?event=e-2&file=ab12")), "All events of this hash")
 	hasNot(t, "no hash", text(ask(h, "GET", "/audit?event=e-3")), "All events of this")
 }
@@ -55,21 +55,33 @@ func TestAuditOpensFile(t *testing.T) {
 		ev("e-2", "2026-12-27T09:00:00Z", "group.create", "ok", `,"details":{"group":"local:team"}`),
 	)
 	reads := strings.Replace(anAdmin, `"audit:read"`, `"audit:read","submissions:read"`, 1)
+	limited := strings.Replace(aLimited, `"submissions:read"`, `"submissions:read","audit:read"`, 1)
+	file := "200 " + sub("sub_1", "RELEASED", "a.bin", "")
 	for name, c := range map[string]struct {
-		me, page, events string
-		link             bool
+		me, page, events, file string
+		link                   bool
+		asks                   int // for the file
 	}{
-		"event of a file":     {reads, "event=e-1", list, true},
-		"one file":            {reads, "submission=sub_1", list, true},
-		"event of a group":    {reads, "event=e-2", list, false},
-		"closed event":        {reads, "", list, false},
-		"file without events": {reads, "submission=sub_1", noGrants, false},
-		"auditor":             {anAuditor, "event=e-1", list, false},
-		"auditor, one file":   {anAuditor, "submission=sub_1", list, false},
-		"limited releaser":    {strings.Replace(aLimited, `"submissions:read"`, `"submissions:read","audit:read"`, 1), "event=e-1", list, false},
+		"event of a file":     {reads, "event=e-1", list, "", true, 0},
+		"one file":            {reads, "submission=sub_1", list, "", true, 0},
+		"event of a group":    {reads, "event=e-2", list, file, false, 0},
+		"closed event":        {reads, "", list, file, false, 0},
+		"file without events": {reads, "submission=sub_1", noGrants, file, false, 0},
+		"auditor":             {anAuditor, "event=e-1", list, file, false, 0},
+		"auditor, one file":   {anAuditor, "submission=sub_1", list, file, false, 0},
+		"limited, event":      {limited, "event=e-1", list, file, true, 1},
+		"limited, closed":     {limited, "", list, file, false, 0},
+		"limited, one file":   {limited, "submission=sub_1&event=e-1", list, file, true, 1},
+		"limited, not theirs": {limited, "event=e-1", list, "404 " + refused, false, 1},
+		"limited, one of all": {limited, "submission=sub_1", list, "404 " + refused, false, 1},
+		"limited, no answer":  {limited, "submission=sub_1", list, `500 {"code":"internal","message":"x"}`, false, 1},
+		"own files":           {strings.Replace(limited, `"submissions:read",`, "", 1), "submission=sub_1", list, file, true, 1},
 	} {
-		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, events: c.events})
+		h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, events: c.events, oneFile: c.file})
 		w := ask(h, "GET", "/audit?"+c.page)
+		if asks := len(slices.DeleteFunc(f.got, func(r *http.Request) bool { return r.URL.Path != "/api/v1/submissions/sub_1" })); asks != c.asks {
+			t.Errorf("%s: asked %d times for the file, want %d", name, asks, c.asks)
+		}
 		if got := strings.Count(w.Body.String(), `href="/files/sub_1">Show file</a>`); w.Code != http.StatusOK || (got == 1) != c.link || got > 1 {
 			t.Errorf("%s: %d, %d links", name, w.Code, got)
 		}

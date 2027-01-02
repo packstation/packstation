@@ -311,6 +311,7 @@ form[inert] { animation: locked 0s 300ms forwards; }
 .filters { display: flex; flex-wrap: wrap; gap: var(--space-md); padding-block: var(--space-md); }
 .filters .field { width: 13.75rem; }
 .filters .row { align-self: end; }
+.filters > .check { min-height: var(--control); align-self: end; align-content: center; }
 .filters .field:first-child { width: 20rem; }
 .filters.scans .field { width: 12rem; }
 .filters.scans .fold .field { width: 10.5rem; }
@@ -367,7 +368,7 @@ a.above { position: relative; z-index: 1; width: fit-content; }
 .table.rows :is(.btn, .sha) { position: relative; z-index: 1; } /* or the link of the row gets the click */
 /* The whole row is the link, so the whole row answers. */
 @media (hover: hover) { .table.rows tr:has(> td > .row-link):hover { background: var(--color-paper-3); } }
-.table.rows tr:has(> td > .row-link:active) { background: var(--color-paper-3); }
+.table.rows tr:has(> td > .row-link:is(:active, [aria-busy='true'])) { background: var(--color-paper-3); }
 .row-link:focus-visible { outline: none; }
 .row-link:focus-visible::after { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .only { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-lg); padding-block: var(--space-md); }
@@ -934,6 +935,7 @@ dialog::backdrop { background: var(--color-sunken); opacity: 0.8; }
   .filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .filters.filters .field.field.field { width: auto; }
   .filters .row { grid-area: 1 / 2; }
+  .filters > .check { grid-column: 1 / -1; }
   .filters.scans { grid-template-columns: minmax(0, 1fr); } /* beside two buttons, a result would be cut off */
   .filters.scans .row { grid-area: auto; }
   .fold { grid-column: 1 / -1; }

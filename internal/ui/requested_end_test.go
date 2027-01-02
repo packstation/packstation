@@ -224,7 +224,7 @@ func TestRequestedEndNotForRecipients(t *testing.T) {
 
 // The page of the file says it until the file is released, also to the uploader, and a new version asks for the same day.
 func TestRequestedEndElsewhere(t *testing.T) {
-	for end, says := range map[string]string{"2027-01-30T23:00:00Z": "Until 30 Jan 2027 Download from", "2027-01-30T14:00:00Z": "Until 30 Jan 2027, 15:00 CET Download from"} {
+	for end, says := range map[string]string{"2027-01-30T23:00:00Z": "Last day 30 Jan 2027 Download from", "2027-01-30T14:00:00Z": "Last day 30 Jan 2027, 15:00 CET Download from"} {
 		answers := releaseAnswers()
 		answers[oneFile] = judged("evl_1", "default", "policy-17", `,"requested_expires_at":"`+end+`"`)
 		h, _, _ := newUI(t, answers)

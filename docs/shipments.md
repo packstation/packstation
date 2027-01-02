@@ -15,7 +15,7 @@ You can also open **Shipments** with a [custom role](roles.md#custom-roles) that
 Before you release a file, check its [scan result](my-parcels.md#scan-results), the uploader and the requested audience.
 
 - If a [scan](my-parcels.md#scan-a-file-again) failed, select **Scan again**. If a [release](#retry-a-failed-release) failed, select **Retry**.
-- Your own uploads are in the list too, but another releaser has to release them, unless you have the permission [`submissions:release-own`](roles.md#own-uploads).
+- Your own uploads are in the list too, but another releaser has to release them, unless you have the permission [`submissions:release-own`](roles.md#own-uploads). To leave out files that you can't release, select **Only files that you can release**.
 - With a [limited role](roles.md#limit-a-releaser), you only see your own uploads and the files of certain groups and users. Their names are next to the title of the list. The numbers on the tabs only include these files.
 - If a scanner that the policy requires isn't ready on any worker, users who can manage [workers](workers.md) see a warning above the list.
 - **Misleading name** marks a filename with characters that change how other programs display it. Packstation shows their code points instead, for example `invoice[U+202E]fdp.exe`.

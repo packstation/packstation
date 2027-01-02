@@ -1,5 +1,5 @@
 // How people find their way: the Back links, the navigation at the side, the bar at the top and "Skip to content".
-import { click, follow, followText, keys, loads, must, normalSize, open, openAgain, problem, resize, run, setSize, sleep, submit, tab, until } from './browser.mjs';
+import { click, clickAt, exists, follow, followText, keys, loads, middleOf, must, normalSize, open, openAgain, problem, resize, run, setSize, sleep, submit, tab, until } from './browser.mjs';
 import { markPage, openQuestion, questionIsGone } from './steps.mjs';
 
 const pathname = () => run(() => location.pathname);
@@ -67,7 +67,10 @@ export const backToTheSamePlace = async (...lists) => {
   await setSize(1280, 500);
   for (const { path, link, opens, searches, question } of lists) {
     await open(path);
-    if (opens) await loads(() => run((opens) => [...document.querySelectorAll(`main ${opens}`)].at(-1).click(), opens));
+    if (opens) {
+      await run((opens) => [...document.querySelectorAll(`main ${opens}`)].at(-1).click(), opens);
+      await until((link) => document.querySelector(`main ${link}`), link);
+    }
     if (searches) {
       await markPage();
       await run((searches) => { document.getElementById('file').value = searches; }, searches);
@@ -231,6 +234,14 @@ export const listsChangeInTheirPlace = async () => {
   await isNow({ path: '/queue', search: 'file=pla', stays: true, focus: 'file', says: /^\d+ files?|^No file/ }, 'a search');
   must(await run(() => document.getElementById('file').value) === 'plate', 'a search loses what was typed after it');
 
+  // A check box applies at once, and only its own tab has it.
+  const tick = () => run(() => { const box = document.getElementById('releasable'); box.focus(); box.click(); });
+  await openShipments();
+  await tick();
+  await isNow({ path: '/queue', search: 'releasable=true', stays: true, focus: 'releasable', requests: 1 }, 'only files that somebody can release');
+  await tick();
+  await isNow({ search: '', stays: true, focus: 'releasable', requests: 2 }, 'all files again');
+
   await openShipments();
   await run(() => { window.openTab('/queue/retry'); window.openTab('/queue/all'); window.openTab('/queue/all'); });
   await isNow({ path: '/queue/all', tab: '/queue/all', stays: true, requests: 2 }, 'three quick clicks on tabs');
@@ -285,6 +296,54 @@ export const otherAnswersLoadThePage = async () => {
     }`));
     await isNow({ path: '/queue/all', stays: false }, what);
   }
+};
+// An event in Audit opens and closes without a new page. Its row stays where it is, and so does everything else.
+export const eventsOpenInTheirPlace = async () => {
+  const press = async (index) => {
+    const before = await run((index) => {
+      const row = document.querySelectorAll('.rows tr[id]')[index], link = row.querySelector('.row-link'), { top, left } = link.getBoundingClientRect();
+      link.focus({ preventScroll: true });
+      return { top, x: left + 20, y: top + 5, open: link.ariaExpanded, entries: history.length };
+    }, index);
+    await clickAt(before);
+    await until((index, open) => document.querySelectorAll('.rows tr[id]')[index].querySelector('.row-link').ariaExpanded !== open, index, before.open)
+      .catch(() => problem('an event does not open or close', `event ${index}`));
+    await sleep(600); // longer than a double click
+    const now = await run((index) => {
+      const row = document.querySelectorAll('.rows tr[id]')[index], link = row.querySelector('.row-link'), named = new URLSearchParams(location.search).get('event');
+      return {
+        top: link.getBoundingClientRect().top, entries: history.length, stays: !!window.stays, typed: document.getElementById('file').value, focus: document.activeElement === link,
+        open: link.ariaExpanded === 'true' && row.nextElementSibling.matches('.event') && named === row.id,
+        closed: link.ariaExpanded === 'false' && !row.nextElementSibling?.matches('.event') && named !== row.id,
+      };
+    }, index);
+    if (Math.abs(now.top - before.top) > 1 || now.entries !== before.entries || !now.stays || !now.focus || now.typed !== 'typed' || !(before.open === 'true' ? now.closed : now.open)) problem('an event does not open or close in its place', `event ${index}: ${JSON.stringify([before, now])}`);
+  };
+  await normalSize();
+  await open('/audit');
+  await markPage();
+  const last = await run(() => { document.getElementById('file').value = 'typed'; return document.querySelectorAll('.rows tr[id]').length - 1; });
+  await press(0);
+  await press(2); // the first one is above it, near the start of the page
+  await press(0);
+  await press(2);
+  await run(() => scrollTo(0, document.body.scrollHeight));
+  await press(last);
+  await run(() => scrollTo(0, document.body.scrollHeight));
+  await press(last); // the page gets shorter
+  await press(last);
+  // The address opens the same event, and two quick clicks open it once.
+  const event = await run(() => location.pathname + location.search + location.hash);
+  await open('/queue'); // the browser does not load the address that it shows already
+  await open(event);
+  must(await run(() => document.querySelector('.opened').id === location.hash.slice(1) && document.querySelectorAll('.event').length === 1), 'the address of an event does not open it');
+  await open('/audit');
+  const first = await middleOf('.row-link');
+  await clickAt(first);
+  await until(() => document.querySelector('.opened + .event'));
+  await clickAt(first, 2);
+  await sleep(300);
+  must(await exists('.opened + .event'), 'a double click on an event does not leave it open');
 };
 // Back loads the list before, and leads to the same place in it.
 export const backAfterAListInItsPlace = async () => {
