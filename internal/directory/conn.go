@@ -19,15 +19,18 @@ import (
 )
 
 const (
-	connections    = 4 // at the same time, for each of the three uses
-	connectTimeout = 5 * time.Second
-	maxAge         = time.Minute // of a connection. Then a server that is back is used again, and no firewall has forgotten it.
-	maxPacket      = 1 << 20     // bytes, for one entry or one answer
-	storeTime      = 5 * time.Second
-	forEver        = 100 * 365 * 24 * time.Hour
+	connections = 4           // at the same time, for each of the three uses
+	maxAge      = time.Minute // of a connection. Then a server that is back is used again, and no firewall has forgotten it.
+	maxPacket   = 1 << 20     // bytes, for one entry or one answer
+	storeTime   = 5 * time.Second
+	forEver     = 100 * 365 * 24 * time.Hour
 )
 
-var answerTimeout = 10 * time.Second // a variable for the tests
+// Variables for the tests.
+var (
+	connectTimeout = 5 * time.Second // for each server. Callers have 15 seconds, so the third one is still asked if two are down.
+	answerTimeout  = 10 * time.Second
+)
 
 var (
 	errNoPassword = fmt.Errorf("%w: nothing was sent", ErrSearchAccount)
@@ -143,7 +146,16 @@ func (d *Directory) check(ctx context.Context, c *conn, s *server) error {
 	return nil
 }
 
+// dial connects to a server. If the name server gave no answer, it tries once more: a single lost answer uses up the whole time.
 func (d *Directory) dial(ctx context.Context, s *server) (*conn, error) {
+	c, err := d.dialOnce(ctx, s)
+	if lookup := (*net.DNSError)(nil); errors.As(err, &lookup) && lookup.IsTimeout {
+		return d.dialOnce(ctx, s)
+	}
+	return c, err
+}
+
+func (d *Directory) dialOnce(ctx context.Context, s *server) (*conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 	raw, err := new(net.Dialer).DialContext(ctx, "tcp", s.address)
