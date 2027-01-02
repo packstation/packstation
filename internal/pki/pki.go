@@ -14,10 +14,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -32,7 +35,8 @@ const (
 	Lifetime    = 30 * 24 * time.Hour
 	RenewBefore = 10 * 24 * time.Hour
 
-	caYears = 10
+	// DefaultCALifetime is 10 years without the leap days.
+	DefaultCALifetime = 87600 * time.Hour
 	// skew is how far the clock of the other side can be behind.
 	skew = 5 * time.Minute
 	// maxRequest is far above a certificate request with an ML-DSA-65 key, which has about 5 KB.
@@ -48,41 +52,56 @@ type CA struct {
 	key         *mldsa.PrivateKey
 }
 
-// Create makes a new CA and writes it to path. It never replaces a file: the error is then fs.ErrExist.
+// Create makes a new CA with the default lifetime and writes it to path. It never replaces a file: the error is then
+// fs.ErrExist.
 func Create(path string, now time.Time) (*CA, error) {
-	return create(path, now, os.Link) // a rename would replace a file that is there
+	return CreateUntil(path, now, End(now, DefaultCALifetime))
 }
 
-// Replace is like Create, but it replaces the file.
-func Replace(path string, now time.Time) (*CA, error) { return create(path, now, os.Rename) }
+// CreateUntil is like Create, for a CA that ends at another time.
+func CreateUntil(path string, now, end time.Time) (*CA, error) {
+	return create(path, now, end, os.Link) // a rename would replace a file that is there
+}
 
-func create(path string, now time.Time, place func(from, to string) error) (*CA, error) {
+// Replace is like CreateUntil, but it replaces the file.
+func Replace(path string, now, end time.Time) (*CA, error) { return create(path, now, end, os.Rename) }
+
+func create(path string, now, end time.Time, place func(from, to string) error) (*CA, error) {
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, err
 	}
-	cert, err := sign(&x509.Certificate{
-		Subject:   pkix.Name{CommonName: "Packstation internal CA"},
-		NotBefore: now.Add(-skew), NotAfter: End(now),
+	cert, err := selfSigned(nil, key, now, end)
+	if err != nil {
+		return nil, err
+	}
+	ca := &CA{Certificate: cert, key: key}
+	return ca, ca.write(path, place)
+}
+
+// selfSigned makes the certificate of a CA. A new one has no name yet.
+func selfSigned(name []byte, key *mldsa.PrivateKey, now, end time.Time) (*x509.Certificate, error) {
+	return sign(&x509.Certificate{
+		RawSubject: name, Subject: pkix.Name{CommonName: "Packstation internal CA"},
+		NotBefore: now.Add(-skew), NotAfter: end,
 		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
 	}, nil, key.Public(), key)
+}
+
+func (ca *CA) write(path string, place func(from, to string) error) error {
+	private, err := x509.MarshalPKCS8PrivateKey(ca.key)
 	if err != nil {
-		return nil, err
-	}
-	private, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return nil, err
+		return err
 	}
 	// Both are in one file, so a key never meets the certificate of another CA.
-	content := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})...)
-	if err := writePrivate(path, content, place); err != nil {
-		return nil, err
-	}
-	return &CA{Certificate: cert, key: key}, nil
+	content := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate.Raw}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})...)
+	return writePrivate(path, content, place)
 }
 
 // End returns when a CA that is created now ends. A certificate has no fractions of a second.
-func End(now time.Time) time.Time { return now.AddDate(caYears, 0, 0).Truncate(time.Second) }
+func End(now time.Time, lifetime time.Duration) time.Time {
+	return now.Add(lifetime).Truncate(time.Second)
+}
 
 // Load reads a CA that Create has written.
 func Load(path string) (*CA, error) {
@@ -123,6 +142,15 @@ func parse(content []byte) (*CA, error) {
 	}
 	return &CA{Certificate: cert, key: key}, nil
 }
+
+// Same says whether two certificates are for the same CA: a certificate that was issued with one of them also fits the
+// other. A CA keeps its key and its name when its certificate is renewed. The bytes of the name count, not its text.
+func Same(a, b *x509.Certificate) bool {
+	return bytes.Equal(a.RawSubject, b.RawSubject) && bytes.Equal(a.RawSubjectPublicKeyInfo, b.RawSubjectPublicKeyInfo)
+}
+
+// Key is the fingerprint of the key of a CA. It stays the same when the certificate of the CA is renewed.
+func Key(ca *x509.Certificate) [sha256.Size]byte { return sha256.Sum256(ca.RawSubjectPublicKeyInfo) }
 
 // ParseRequest returns the key of a certificate request. Everything else in it is ignored, because Central Packstation
 // decides what a certificate says.
@@ -235,6 +263,42 @@ func ReplacePrivate(path string, content []byte) error { return writePrivate(pat
 
 // CreatePrivate is like ReplacePrivate, but it never replaces a file: the error is then fs.ErrExist.
 func CreatePrivate(path string, content []byte) error { return writePrivate(path, content, os.Link) }
+
+// CheckUser refuses if the file belongs to another user than one that is written now. That user could not read the new one.
+// A file that is missing or that this user can't read is fine: a new one repairs that. Two files are compared, because some
+// network drives have one owner for all files.
+func CheckUser(path string) error {
+	old, err := os.Open(path) //nolint:gosec // from the settings
+	if err != nil {
+		return nil //nolint:nilerr // reading or writing it shows the reason
+	}
+	there, err := old.Stat()
+	if err = errors.Join(err, old.Close()); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".new-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	written, err := f.Stat()
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if before, now := owner(there), owner(written); before != now {
+		return fmt.Errorf("%s belongs to the user %s, but this command runs as %s. Packstation could not read the new file. Run the command as %s", path, before, now, before)
+	}
+	return nil
+}
+
+// owner is the ID of a user, with the name if this computer knows it.
+func owner(info fs.FileInfo) string {
+	id := strconv.FormatUint(uint64(info.Sys().(*syscall.Stat_t).Uid), 10)
+	if u, err := user.LookupId(id); err == nil {
+		return id + " (" + u.Username + ")"
+	}
+	return id
+}
 
 func writePrivate(path string, content []byte, place func(from, to string) error) error {
 	dir := filepath.Dir(path)

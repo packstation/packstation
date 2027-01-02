@@ -157,6 +157,9 @@ groups:
       - alert: PackstationCertificateExpires
         expr: packstation_certificate_remaining_seconds < 7 * 86400
         annotations: {summary: "The certificate {{ $labels.certificate }} expires in less than 7 days"}
+      - alert: PackstationCAEndsSoon
+        expr: packstation_certificate_remaining_seconds{certificate="ca"} < 90 * 86400
+        annotations: {summary: "The CA for workers ends in less than 90 days"}
       - alert: PackstationCleanupFails
         expr: packstation_cleanup_age_seconds > 3 * 3600
         annotations: {summary: "Old files in the store {{ $labels.store }} are not deleted"}
@@ -166,7 +169,7 @@ groups:
 ```
 
 - **Signatures:** the default policy does not accept a scan with signatures older than 48 hours. With older ones, files wait. If you change `scanners.clamav.maxSignatureAge`, change the alert too.
-- **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that the renewal fails. See [Replace the CA](after-a-compromise.md#replace-the-ca) for the CA.
+- **Certificates:** a worker renews its certificate 10 days before the end, so an alert means that the renewal fails. Renew the CA before it ends, see [CA for workers](ca.md). Otherwise, every worker has to join again.
 - **Cleanup:** if it keeps failing, old files are not deleted and the storage fills up. The log shows the reason. In [restore mode](backup.md#restore), nothing is deleted, so this alert fires too.
 - **Own uploads:** if users must never be able to release their own uploads, also alert on `packstation_self_release_grants > 0`.
 - **Automatic releases:** if only admins may allow them, also alert on `packstation_automatic_release_grants > 0`.

@@ -24,7 +24,10 @@ These commands run `packstation` in a container of its own. For other commands w
 | `migrate` | Creates or updates the tables. Run it before the first start and after every update. | Central | Yes, also `database.migrationUrl` |
 | `init` | Sets up a new installation and assigns the first admin | Central | Yes |
 | `ca create` | Creates the CA for workers and the key for local users, if they are missing | Central | Yes |
-| `ca replace` | Replaces the CA for workers. Every worker has to join again. | Central | Yes |
+| `ca request` | Prints a certificate request for the CA, so that [your company can sign it](ca.md#let-your-company-sign-the-ca) | Central | Yes |
+| `ca import FILE` | Imports the signed certificate. `-` reads it from standard input. | Central | Yes |
+| `ca renew` | [Renews the CA](ca.md#renew-the-ca) with the same key. Workers don't have to join again. | Central | Yes |
+| `ca replace` | Replaces the CA for workers with a new one. Every worker has to join again. | Central | Yes |
 | `grant` | Assigns a role to a group or a user | Central | Yes |
 | `setup-code USER` | Creates a new setup code for a local user. The old password and authenticator app stop working. | Central | Yes |
 | `block-user USER` | Blocks a user. `USER` is a user ID, a username, an email address, or the user ID of the provider. | Central | Yes |
@@ -54,6 +57,8 @@ The commands from `init` to `retry-search-account` work directly on the database
 | `init` | `--worker NAME` | Also registers a worker and prints its join token |
 | `init` | `--join-token-file FILE` | Writes the join token to a new file instead. Needs `--worker`. |
 | `init` | `--trial` | For a trial on `localhost`. Also creates a certificate, and a role with which the admin can release their own uploads. Needs `--admin-user`. |
+| `ca import` | `--allow-short` | Also imports a certificate that is valid for less than 60 days |
+| `ca renew`, `ca replace` | `--discard-signed` | Required if your company signed the CA. Packstation signs the new certificate itself. |
 | `grant` | `--role ROLE` | `submitter`, `releaser`, `auditor`, `security_officer` or `admin`. Required. |
 | `grant` | `--group NAME`, `--user ID` | Who gets the role. Use one of them. |
 | `grant` | `--group-name NAME` | Name in Packstation for a new LDAP group |

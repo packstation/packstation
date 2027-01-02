@@ -81,6 +81,10 @@ paths:
                 additionalProperties: false
                 properties:
                   certificate: {$ref: "#/components/schemas/Certificate"}
+                  ca:
+                    type: string
+                    contentEncoding: base64
+                    description: Certificate of the CA in DER. Store it in place of the one that you have, but only if key and name are the same. The CA can get a new certificate before the old one ends. The field is missing if the certificate of the CA does not work.
         default: {$ref: "#/components/responses/Failed"}
 
   /internal/v1/jobs:

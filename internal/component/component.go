@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/id"
+	"github.com/packstation/packstation/internal/pki"
 )
 
 // Worker scans files. It is the only kind that can be registered today.
@@ -274,11 +276,74 @@ func ReplaceCA(ctx context.Context, tx pgx.Tx, end time.Time, by audit.Source) (
 	if err != nil {
 		return nil, fmt.Errorf("replace CA: %w", err)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE join_tokens SET replaced_at = clock_timestamp() WHERE used_at IS NULL AND replaced_at IS NULL"); err != nil {
-		return nil, fmt.Errorf("replace CA: %w", err)
+	if _, err := endTokens(ctx, tx); err != nil {
+		return nil, err
 	}
 	slices.Sort(names)
 	return names, audit.Record(ctx, tx, audit.Event{Source: by, Action: "ca.replace", Result: audit.OK, Details: map[string]any{"components": len(names), "expires_at": end}})
+}
+
+// caLock is the advisory lock that lets one command at a time change the CA. The number has no meaning. The row in instance
+// would not do: a server that starts would wait for it.
+const caLock = 7225_8476
+
+// LockCA waits until no other command changes the CA. Read ca.pem after it: the key from before could be a stolen one that
+// the other command has just replaced.
+func LockCA(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", caLock); err != nil {
+		return fmt.Errorf("lock CA: %w", err)
+	}
+	return nil
+}
+
+// endTokens ends all join tokens, because they have the fingerprint of the certificate that the CA had until now. It returns
+// how many could still be used.
+func endTokens(ctx context.Context, tx pgx.Tx) (open int, err error) {
+	if err := tx.QueryRow(ctx, `
+		WITH ended AS (UPDATE join_tokens SET replaced_at = clock_timestamp() WHERE used_at IS NULL AND replaced_at IS NULL RETURNING expires_at)
+		SELECT count(*) FROM ended WHERE expires_at > clock_timestamp()`).Scan(&open); err != nil {
+		return 0, fmt.Errorf("end join tokens: %w", err)
+	}
+	return open, nil
+}
+
+// RenewCA records a new certificate for the CA with the same key. The certificates of the components stay valid, but the open
+// join tokens end. It returns how many. action is ca.import or ca.renew.
+func RenewCA(ctx context.Context, tx pgx.Tx, action string, end time.Time, by audit.Source) (tokens int, err error) {
+	if tokens, err = endTokens(ctx, tx); err != nil {
+		return 0, err
+	}
+	return tokens, audit.Record(ctx, tx, audit.Event{Source: by, Action: action, Result: audit.OK, Details: map[string]any{"join_tokens": tokens, "expires_at": end}})
+}
+
+// Names returns the names of all registered components.
+func Names(ctx context.Context, db Reader) ([]string, error) {
+	rows, err := db.Query(ctx, "SELECT name FROM components WHERE removed_at IS NULL ORDER BY name")
+	if err != nil {
+		return nil, fmt.Errorf("names of the components: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("names of the components: %w", err)
+	}
+	return names, nil
+}
+
+// OfAnotherCA returns the names of the components whose certificate is still valid, but from a CA with another key. They
+// refuse Central Packstation, and it refuses them.
+func OfAnotherCA(ctx context.Context, db Reader, ca *x509.Certificate) ([]string, error) {
+	text, _ := Fingerprint(pki.Key(ca)).MarshalText() // it never fails
+	rows, err := db.Query(ctx, `
+		SELECT name FROM components
+		WHERE removed_at IS NULL AND certificate_expires_at > clock_timestamp() AND certificates->>'ca' <> $1 ORDER BY name`, string(text))
+	if err != nil {
+		return nil, fmt.Errorf("components of another CA: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("components of another CA: %w", err)
+	}
+	return names, nil
 }
 
 // lock returns a registered component, which nobody else can change until the transaction ends.

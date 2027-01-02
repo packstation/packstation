@@ -50,6 +50,15 @@ type Certificates struct {
 	// Ended refuses every certificate until the next join, because the CA was replaced. Whoever has the key of the old
 	// one could make a certificate with a number that looks forgotten.
 	Ended bool `json:"ended"`
+	// CA is the fingerprint of the key of the CA that the component trusts. It is nil until the component connects, if it
+	// has joined with a release that does not store it.
+	CA *Fingerprint `json:"ca"`
+}
+
+// learns says whether the CA has to be stored for a component that shows this certificate from it. A component has no
+// certificate from another CA than the one it trusts. Only the current certificate counts, because the others end soon.
+func (c *Certificates) learns(shown Certificate, ca Fingerprint) bool {
+	return c.Current != nil && *c.Current == shown && (c.CA == nil || *c.CA != ca)
 }
 
 // Use says whether a component may use this certificate, and records its first use. The caller has checked that the CA

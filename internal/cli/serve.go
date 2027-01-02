@@ -25,6 +25,7 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/config"
 	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/local"
@@ -258,8 +259,8 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			return err
 		}
 		defer reserved.Close()
-		background.Go(func() { watchCA(backgroundCtx, ca, log) })
-		log.Info("listening for workers", "address", internal.Addr().String())
+		background.Go(func() { watchCA(backgroundCtx, db, ca, log, time.After) })
+		log.Info("listening for workers", "address", internal.Addr().String(), "ca_expires", ca.Certificate.NotAfter)
 		ports = append(ports, func(ctx context.Context) error {
 			return server.Run(ctx, internal, ca.ServerTLS(time.Now, log), server.InternalHandler(server.InternalOptions{DB: reserved, CA: ca, Jobs: scans, Store: quarantine, Log: log}), log)
 		})
@@ -330,17 +331,52 @@ func together(ctx context.Context, all ...func(context.Context) error) error {
 	return errors.Join(errs...)
 }
 
-// watchCA says once an hour why no worker can connect any more. The server only logs a TLS error for each connection.
-func watchCA(ctx context.Context, ca *pki.CA, log *slog.Logger) {
-	for tick := time.NewTicker(time.Hour); ; {
-		if end := ca.Certificate.NotAfter; !time.Now().Before(end) {
-			log.Error("the internal CA has expired, so no worker can connect", "expired", end)
+// firstLook is the time that workers have to connect after the start. After a restore, the database can be older than ca.pem.
+// It then has another CA for a worker until the worker has connected.
+const firstLook = 5 * time.Minute
+
+// watchCA says once an hour why workers cannot connect. The server only logs a TLS error for each connection. Once a day, it
+// says that the CA ends soon. after is time.After.
+func watchCA(ctx context.Context, db component.Reader, ca *pki.CA, log *slog.Logger, after func(time.Duration) <-chan time.Time) {
+	wait := firstLook
+	for round := 0; ; round++ {
+		reportCA(ca, time.Now(), round%24 == 0, log)
+		if round > 0 {
+			reportWorkers(ctx, db, ca, log)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-after(wait):
 		}
+		wait = time.Hour
+	}
+}
+
+// caEndsSoon is early, because a company can need weeks to sign the next certificate.
+const caEndsSoon = 90 * 24 * time.Hour
+
+func reportCA(ca *pki.CA, now time.Time, daily bool, log *slog.Logger) {
+	end := ca.Certificate.NotAfter
+	renew := "run packstation ca renew, and restart Packstation"
+	if ca.Signed() {
+		renew = "run packstation ca request, have it signed, run packstation ca import, and restart Packstation"
+	}
+	if err := ca.Check(now); !now.Before(end) {
+		log.Error("the internal CA has expired, so no worker can connect: "+renew+". Every worker then needs a new join token", "expired", end)
+	} else if err != nil {
+		log.Error("the certificate of the internal CA does not work, so no worker can join, and others can stop: import a certificate that works, or restore ca.pem from your backup", "error", err)
+	} else if left := end.Sub(now); daily && left < caEndsSoon {
+		log.Warn("the internal CA ends soon. Before that, "+renew, "expires", end, "days_left", int(left.Hours()/24))
+	}
+}
+
+func reportWorkers(ctx context.Context, db component.Reader, ca *pki.CA, log *slog.Logger) {
+	switch names, err := component.OfAnotherCA(ctx, db, ca.Certificate); {
+	case err != nil && ctx.Err() == nil:
+		log.Error("cannot check which CA the workers have", "error", err)
+	case len(names) > 0:
+		log.Error("these workers cannot connect, because their certificate is from another CA than ca.pem: create a new join token for each of them. If ca.pem is the wrong one, restore it from your backup instead, but never one that was stolen", "workers", names)
 	}
 }
 

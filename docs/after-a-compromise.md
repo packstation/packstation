@@ -47,8 +47,12 @@ If `ca.pem` was stolen or lost, create a new CA. Run this [on the host](commands
 packstation ca replace
 ```
 
+If your company [signed the CA](ca.md#let-your-company-sign-the-ca), add `--discard-signed`. Also ask for the stolen certificate to be revoked, because other systems of your company may trust it.
+
 1. Restart `packstation serve`. Until then, it uses the old CA.
 2. Create a new join token for each worker. The command prints their names.
 3. Set the token and restart the worker.
 
-All previous certificates and join tokens stop working. If you still have `ca.pem` in a backup and it was not stolen, restore it instead.
+All previous certificates and join tokens stop working. Back up the new `ca.pem`. To have it signed by your company, run `packstation ca request` again after that.
+
+`packstation ca renew` and `packstation ca import` don't help after a theft, because they keep the key. If you still have `ca.pem` in a backup and it was not stolen, restore it instead.

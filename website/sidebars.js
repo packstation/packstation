@@ -11,7 +11,7 @@ export default {
     section('Users and roles', ['roles', 'groups', 'service-accounts', 'block-users']),
     section('Files', ['uploads', 'my-parcels', 'downloads', 'shipments']),
     section('Policy and scanning', ['policy', 'forms', 'workers', 'clamav', 'custom-scanners']),
-    section('Operations', ['backup', 'update', 'monitoring', 'audit-events', 'debugging', 'after-a-compromise']),
+    section('Operations', ['backup', 'update', 'monitoring', 'audit-events', 'debugging', 'ca', 'after-a-compromise']),
     section('Reference', ['configuration', 'commands', 'limitations', 'api', 'architecture', 'trust']),
     section('Project', ['development', 'security']),
   ],

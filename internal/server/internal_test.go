@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -30,6 +31,7 @@ import (
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/database"
+	"github.com/packstation/packstation/internal/link"
 	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/queue"
 	"github.com/packstation/packstation/internal/storage"
@@ -49,6 +51,9 @@ type port struct {
 	checkEvery time.Duration // how often a download checks its job; not at all if a test does not set it
 	ca         *pki.CA
 	url        string
+	address    string           // for the next start. Empty: any free port.
+	server     *httptest.Server // the one that start has opened last
+	links      []*link.Link     // of the workers
 	log        *lockedBuffer
 	ahead      atomic.Int64 // how far the clock for certificates is ahead
 }
@@ -113,10 +118,30 @@ func (p *port) start() {
 		checked.ServeHTTP(w, r)
 	}))
 	s.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
+	if p.address != "" {
+		_ = s.Listener.Close()
+		var err error
+		if s.Listener, err = (&net.ListenConfig{}).Listen(t.Context(), "tcp", p.address); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s.TLS = p.ca.ServerTLS(p.now, slog.New(slog.DiscardHandler))
 	s.StartTLS()
 	t.Cleanup(s.Close)
-	p.url = s.URL
+	p.url, p.server = s.URL, s
+}
+
+// restart closes the port and opens it with the certificate and key of another CA, at the address that the workers know.
+func (p *port) restart(ca *pki.CA) {
+	p.Helper()
+	address := p.server.Listener.Addr().String()
+	p.server.Close()
+	for _, l := range p.links {
+		_ = l.Close() // or its next request could go into a connection that the server has just closed
+	}
+	*p.ca = *ca // the public port creates join tokens with it
+	p.address = address
+	p.start()
 }
 
 // worker is one that uses the port. Its certificate can be changed between requests.
@@ -734,7 +759,7 @@ func TestFirstUseAtTheSameTime(t *testing.T) {
 		state := &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert.Leaf}, VerifiedChains: [][]*x509.Certificate{{cert.Leaf, p.ca.Certificate}}}
 		identity, leaf, err := pki.Component(state, p.now())
 		if err == nil {
-			_, err = component.Identify(t.Context(), p.own, component.Shown{Identity: identity, Certificate: leaf}, p.now(), audit.Source{CorrelationID: "c"})
+			_, err = component.Identify(t.Context(), p.own, p.ca, component.Shown{Identity: identity, Certificate: leaf}, p.now(), audit.Source{CorrelationID: "c"})
 		}
 		if err != nil {
 			t.Errorf("%s: %v", what, err)

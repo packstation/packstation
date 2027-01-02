@@ -140,7 +140,7 @@ func (a *internal) certified(w http.ResponseWriter, r *http.Request, rt internal
 		defer a.running.Delete(identity)
 	}
 	p.shown = component.Shown{Identity: identity, Certificate: cert}
-	p.Component, err = component.Identify(ctx, a.DB, p.shown, a.now(), p.source)
+	p.Component, err = component.Identify(ctx, a.DB, a.CA, p.shown, a.now(), p.source)
 	switch {
 	case errors.Is(err, component.ErrNone):
 		a.refusedComponent(p.source, err, identity.ID)
@@ -327,7 +327,12 @@ func (a *internal) renew(w http.ResponseWriter, r *http.Request, p peer) error {
 		return err
 	}
 	a.Log.Info("certificate renewed", "component_id", p.ID, "name", p.Name, "certificate_expires", cert.NotAfter)
-	write(w, http.StatusCreated, map[string][]byte{"certificate": cert.Raw})
+	out := map[string][]byte{"certificate": cert.Raw}
+	// A worker that has a good certificate of the CA must not replace it by one that does not work.
+	if err := a.CA.Check(a.now()); err == nil {
+		out["ca"] = a.CA.Certificate.Raw
+	}
+	write(w, http.StatusCreated, out)
 	return nil
 }
 

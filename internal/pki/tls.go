@@ -7,10 +7,42 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 )
+
+// Check finds out whether certificates from this CA work. The CA can have limits for the ones below it, for example for
+// names, and Go applies them on the other side of a connection. So this makes a certificate for each side, and checks it with
+// the settings of the other one, as a connection does.
+func (ca *CA) Check(now time.Time) error {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		return err
+	}
+	worker, err := ca.Issue(Identity{ID: "check"}, key.PublicKey(), now)
+	if err != nil {
+		return err
+	}
+	central, err := ca.issueCentral(now)
+	if err != nil {
+		return err
+	}
+	clock := func() time.Time { return now }
+	client, server := ClientTLS(ca.Certificate, nil, clock), ca.ServerTLS(clock, slog.New(slog.DiscardHandler))
+	if _, err := central.Leaf.Verify(x509.VerifyOptions{
+		DNSName: client.ServerName, Roots: client.RootCAs, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}); err != nil {
+		return fmt.Errorf("the certificate of Central Packstation is refused: %w", err)
+	}
+	if _, err := worker.Verify(x509.VerifyOptions{
+		Roots: server.ClientCAs, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}); err != nil {
+		return fmt.Errorf("the certificate of a worker is refused: %w", err)
+	}
+	return nil
+}
 
 // ErrNoCertificate means that the other side has not shown a certificate.
 var ErrNoCertificate = errors.New("no client certificate")

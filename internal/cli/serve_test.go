@@ -24,6 +24,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +37,7 @@ import (
 	"github.com/packstation/packstation/internal/auth/authtest"
 	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/config"
+	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/local"
 	"github.com/packstation/packstation/internal/pki"
@@ -1345,20 +1348,20 @@ func TestCreateCA(t *testing.T) {
 func TestInitKeys(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ca.pem")
-	if _, err := initKeys(dir, true); err == nil || !strings.Contains(err.Error(), "restore it from your backup") {
+	if _, err := initKeys(dir, pki.DefaultCALifetime, true); err == nil || !strings.Contains(err.Error(), "restore it from your backup") {
 		t.Errorf("components without a CA: %v", err)
 	}
 	if err := os.WriteFile(path, []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := initKeys(dir, true); err == nil || !strings.Contains(err.Error(), "keysDir: "+path) {
+	if _, err := initKeys(dir, pki.DefaultCALifetime, true); err == nil || !strings.Contains(err.Error(), "keysDir: "+path) {
 		t.Errorf("a broken CA: %v", err)
 	}
 	after, _ := os.ReadFile(path) //nolint:gosec // a file of this test
 	if string(after) != "broken" {
 		t.Error("init replaced a file")
 	}
-	if _, err := initKeys(path, false); err == nil || !strings.Contains(err.Error(), "keysDir") {
+	if _, err := initKeys(path, pki.DefaultCALifetime, false); err == nil || !strings.Contains(err.Error(), "keysDir") {
 		t.Errorf("a file as the directory: %v", err)
 	}
 }
@@ -1684,22 +1687,122 @@ func TestOnePortEndsTheOther(t *testing.T) {
 	}
 }
 
-func TestExpiredCA(t *testing.T) {
-	old, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now().AddDate(-11, 0, 0))
+func TestReportCA(t *testing.T) {
+	now := time.Now()
+	ca, err := pki.Create(filepath.Join(t.TempDir(), pki.File), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	good, err := pki.Create(filepath.Join(t.TempDir(), pki.File), time.Now())
+	request, err := ca.Request()
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopped, stop := context.WithCancel(t.Context())
-	stop()
-	for ca, want := range map[*pki.CA]int{old: 1, good: 0} {
+	end := ca.Certificate.NotAfter
+	signed, err := ca.With(company(t, string(request), now.Add(-time.Hour), end), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const soon, ended = "level=WARN msg=\"the internal CA ends soon", "level=ERROR msg=\"the internal CA has expired"
+	for name, test := range map[string]struct {
+		ca    *pki.CA
+		now   time.Time
+		daily bool
+		want  []string // one for each line
+	}{
+		"good":                        {ca, now, true, nil},
+		"91 days left":                {ca, end.AddDate(0, 0, -91), true, nil},
+		"89 days left":                {ca, end.AddDate(0, 0, -89), true, []string{soon + ".*run packstation ca renew, .* days_left=89"}},
+		"89 days left, signed":        {signed, end.AddDate(0, 0, -89), true, []string{soon + ".*run packstation ca request, .*run packstation ca import, .* days_left=89"}},
+		"89 days left, an hour later": {ca, end.AddDate(0, 0, -89), false, nil},
+		"at the end":                  {ca, end, false, []string{ended + ".*run packstation ca renew, .*new join token"}},
+		"not valid yet":               {ca, now.Add(-time.Hour), false, []string{"level=ERROR msg=\"the certificate of the internal CA does not work.* error=.*not yet valid"}},
+	} {
 		var log bytes.Buffer
-		watchCA(stopped, ca, slog.New(slog.NewTextHandler(&log, nil)))
-		if n := strings.Count(log.String(), "level=ERROR"); n != want {
-			t.Errorf("%d errors, want %d: %s", n, want, log.String())
+		reportCA(test.ca, test.now, test.daily, slog.New(slog.NewTextHandler(&log, nil)))
+		lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+		if log.Len() == 0 {
+			lines = nil
 		}
+		ok := len(lines) == len(test.want)
+		for i := range lines {
+			ok = ok && regexp.MustCompile(test.want[i]).MatchString(lines[i])
+		}
+		if !ok {
+			t.Errorf("%s: got %q, want %q", name, lines, test.want)
+		}
+	}
+}
+
+func TestWatchCA(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	if _, _, err := database.Migrate(t.Context(), owner, server); err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.Open(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now()
+	create := func(days int) *pki.CA {
+		ca, err := pki.CreateUntil(filepath.Join(t.TempDir(), pki.File), now, now.AddDate(0, 0, days))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ca
+	}
+	ca, other := create(1000), create(80)
+	if _, err := db.Exec(t.Context(), `
+		INSERT INTO components (id, kind, name, scanners, created_at, joined_at, certificate_expires_at, certificates) VALUES
+			('cmp_1', 'worker', 'w-2', '{clamav}', now(), now(), now() + interval '1 day', jsonb_build_object('ca', $1::text)),
+			('cmp_2', 'worker', 'w-1', '{clamav}', now(), now(), now() + interval '1 day', jsonb_build_object('ca', $1::text))`, fmt.Sprintf("%x", pki.Key(ca.Certificate))); err != nil {
+		t.Fatal(err)
+	}
+
+	// The end once a day, from the start on. The workers once an hour, but not before they have had the time to connect.
+	const rounds = 50
+	var log bytes.Buffer
+	seen := func(other *pki.CA) (soon, locked []int, waits []time.Duration) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		log.Reset()
+		watchCA(ctx, db, other, slog.New(slog.NewTextHandler(&log, nil)), func(d time.Duration) <-chan time.Time {
+			if strings.Contains(log.String(), "level=WARN msg=\"the internal CA ends soon") {
+				soon = append(soon, len(waits))
+			}
+			if strings.Contains(log.String(), "create a new join token for each of them.") && strings.Contains(log.String(), "workers=\"[w-1 w-2]\"") {
+				locked = append(locked, len(waits))
+			}
+			log.Reset()
+			if waits = append(waits, d); len(waits) == rounds {
+				stop()
+				return nil
+			}
+			next := make(chan time.Time, 1)
+			next <- now
+			return next
+		})
+		return soon, locked, waits
+	}
+	soon, locked, waits := seen(other)
+	if !slices.Equal(soon, []int{0, 24, 48}) {
+		t.Errorf("says in the rounds %v that the CA ends soon", soon)
+	}
+	if len(locked) != rounds-1 || locked[0] != 1 {
+		t.Errorf("names the workers in the rounds %v", locked)
+	}
+	if waits[0] != 5*time.Minute || slices.ContainsFunc(waits[1:], func(d time.Duration) bool { return d != time.Hour }) {
+		t.Errorf("waits %v", waits)
+	}
+	if soon, locked, _ := seen(ca); soon != nil || locked != nil || log.Len() > 0 {
+		t.Errorf("the right CA: %v, %v, %s", soon, locked, &log)
+	}
+
+	// A stop is not an error.
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	reportWorkers(ctx, db, other, slog.New(slog.NewTextHandler(&log, nil)))
+	if log.Len() > 0 {
+		t.Errorf("after the stop: %s", &log)
 	}
 }
