@@ -78,19 +78,26 @@ func TestSignedCA(t *testing.T) {
 	if ca.Signed() || !good.Signed() {
 		t.Error("cannot tell who signed the CA")
 	}
+	// Go reads no certificate with a negative serial number, as some old roots have. The tests need nothing else from it.
+	old := &x509.Certificate{Raw: bytes.Replace(good.Certificate.Raw, []byte{2, 1, 2, 2, 1, 2}, []byte{2, 1, 2, 2, 1, 0xff}, 1)}
+	if _, err := x509.ParseCertificate(old.Raw); err == nil {
+		t.Fatal("Go reads the certificate that it should not read")
+	}
 	for name, test := range map[string]struct {
 		content []byte
 		want    *CA
 	}{
-		"PEM":                      {inPEM(good.Certificate), good},
-		"DER":                      {good.Certificate.Raw, good},
-		"with text around":         {append([]byte("Subject: a\n"), inPEM(good.Certificate)...), good},
-		"with the ones above":      {inPEM(good.Certificate, other.Certificate), good},
-		"with those first":         {inPEM(other.Certificate, good.Certificate), good},
-		"with the one before":      {inPEM(longer.Certificate, good.Certificate), longer},
-		"with the one after":       {inPEM(good.Certificate, longer.Certificate), longer},
-		"in the lines of Windows":  {bytes.ReplaceAll(inPEM(good.Certificate), []byte("\n"), []byte("\r\n")), good},
-		"the one from Packstation": {inPEM(ca.Certificate), ca},
+		"with one above that Go cannot read": {inPEM(good.Certificate, old), good},
+		"after one that Go cannot read":      {inPEM(old, good.Certificate), good},
+		"PEM":                                {inPEM(good.Certificate), good},
+		"DER":                                {good.Certificate.Raw, good},
+		"with text around":                   {append([]byte("Subject: a\n"), inPEM(good.Certificate)...), good},
+		"with the ones above":                {inPEM(good.Certificate, other.Certificate), good},
+		"with those first":                   {inPEM(other.Certificate, good.Certificate), good},
+		"with the one before":                {inPEM(longer.Certificate, good.Certificate), longer},
+		"with the one after":                 {inPEM(good.Certificate, longer.Certificate), longer},
+		"in the lines of Windows":            {bytes.ReplaceAll(inPEM(good.Certificate), []byte("\n"), []byte("\r\n")), good},
+		"the one from Packstation":           {inPEM(ca.Certificate), ca},
 	} {
 		next, err := ca.With(test.content, start)
 		if err != nil || !next.Certificate.Equal(test.want.Certificate) || !next.key.Equal(ca.key) {
@@ -110,6 +117,7 @@ func TestSignedCA(t *testing.T) {
 		want    string
 	}{
 		"empty":                 {nil, "no certificate in PEM or DER"},
+		"unreadable":            {inPEM(other.Certificate, old, old), "cannot read: certificate 2: x509: negative serial number"},
 		"PKCS #7":               {pem.EncodeToMemory(&pem.Block{Type: "PKCS7", Bytes: []byte("x")}), "openssl pkcs7"},
 		"broken":                {pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("x")}), "x509"},
 		"with a private key":    {append(inPEM(good.Certificate), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: []byte("secret")})...), "contains a private key"},

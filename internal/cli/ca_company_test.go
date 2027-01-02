@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"io"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -18,7 +19,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/packstation/packstation/internal/component"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/pki"
 )
@@ -169,6 +172,11 @@ func TestCAOfACompany(t *testing.T) {
 		t.Errorf("got %s, want %s", got, want)
 	}
 
+	var end time.Time
+	if err := conn.QueryRow(t.Context(), "SELECT (details->>'expires_at')::timestamptz FROM audit_events WHERE action = 'ca.import'").Scan(&end); err != nil || !end.Equal(load().Certificate.NotAfter) {
+		t.Errorf("the audit log has the end %v, %v", end, err)
+	}
+
 	// The next one comes from standard input, and may be short.
 	var output bytes.Buffer
 	root := newRootCommand()
@@ -235,8 +243,14 @@ func TestCAOfACompany(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := importing(company(t, request, now.Add(-time.Hour), now.AddDate(1, 0, 0))); err != nil {
+	if _, err := importing(company(t, request, now.Add(-time.Hour), time.Now().Add(2*time.Second)), "--allow-short"); err != nil {
 		t.Fatal(err)
+	}
+	for time.Now().Before(load().Certificate.NotAfter) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := run(t, "ca", "replace"); err == nil || !strings.Contains(err.Error(), "--discard-signed") || !load().Signed() {
+		t.Errorf("replace after the end of the company's certificate: %v", err)
 	}
 	if _, err := run(t, "ca", "replace", "--discard-signed"); err != nil || load().Signed() || pki.Same(load().Certificate, old.Certificate) {
 		t.Errorf("replace --discard-signed: %v", err)
@@ -398,5 +412,146 @@ func TestMetricsOfARenewedCA(t *testing.T) {
 				t.Errorf("the log is\n%s", logs)
 			}
 		})
+	}
+}
+
+// reader runs something before the first byte is read.
+type reader struct {
+	io.Reader
+	first func()
+}
+
+func (r *reader) Read(p []byte) (int, error) {
+	if r.first != nil {
+		r.first()
+		r.first = nil
+	}
+	return r.Reader.Read(p)
+}
+
+// Two commands at the same moment: whoever comes second reads the CA that the first one has written, and never brings back its
+// key from before. That one can be stolen.
+func TestOneCommandChangesTheCA(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	dir := t.TempDir()
+	path, file := filepath.Join(dir, pki.File), filepath.Join(dir, "signed.crt")
+	t.Setenv("PACKSTATION_KEYS_DIR", dir)
+	for _, args := range [][]string{{"migrate"}, {"ca", "create"}} {
+		if _, err := run(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := pgxpool.New(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	request, err := run(t, "ca", "request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	signed := company(t, request, now.Add(-time.Hour), now.AddDate(1, 0, 0))
+	if err := os.WriteFile(file, signed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ command, want string }{{"import " + file, "no certificate in the file is for the key"}, {"renew", ""}, {"replace", ""}} {
+		first, err := db.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = first.Rollback(context.WithoutCancel(t.Context())) }() // or the pool never closes
+		if err := component.LockCA(t.Context(), first); err != nil {
+			t.Fatal(err)
+		}
+		stolen, err := pki.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second := make(chan error, 1)
+		go func() {
+			root := newRootCommand()
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			root.SetArgs(append([]string{"ca"}, strings.Fields(test.command)...))
+			second <- root.ExecuteContext(t.Context())
+		}()
+		for waiting := 0; waiting == 0; time.Sleep(5 * time.Millisecond) {
+			if err := db.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory'").Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-second:
+				t.Fatalf("%s did not wait: %v", test.command, err)
+			default:
+			}
+		}
+		if _, err := run(t, "ca", "request"); err != nil { // it changes nothing, so it does not wait
+			t.Error(err)
+		}
+		if _, err := pki.Replace(path, now, now.AddDate(2, 0, 0)); err != nil {
+			t.Fatal(err)
+		}
+		if err := first.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-second; (err == nil) != (test.want == "") || err != nil && !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: %v", test.command, err)
+		}
+		if ca, err := pki.Load(path); err != nil || pki.Same(ca.Certificate, stolen.Certificate) {
+			t.Errorf("%s brought the key from before back, %v", test.command, err)
+		}
+	}
+
+	// Who types the certificate holds up nobody.
+	if request, err = run(t, "ca", "request"); err != nil {
+		t.Fatal(err)
+	}
+	root := newRootCommand()
+	root.SetIn(&reader{bytes.NewReader(company(t, request, now.Add(-time.Hour), now.AddDate(1, 0, 0))), func() {
+		if _, err := run(t, "ca", "renew"); err != nil {
+			t.Errorf("while the other command waits for its input: %v", err)
+		}
+	}})
+	root.SetOut(io.Discard)
+	root.SetArgs([]string{"ca", "import", "-"})
+	if err := root.ExecuteContext(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
+
+// As root, the new file would belong to root, and the user that runs Packstation could not read it.
+func TestCAOfAnotherUser(t *testing.T) {
+	const foreign = "/etc/passwd"
+	if os.Getuid() == 0 {
+		t.Skip("the file has to belong to another user")
+	}
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	dir := t.TempDir()
+	path, file := filepath.Join(dir, pki.File), filepath.Join(t.TempDir(), "signed.crt")
+	t.Setenv("PACKSTATION_KEYS_DIR", dir)
+	if _, err := run(t, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(foreign, path); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"import", file}, {"renew"}, {"replace"}} {
+		if _, err := run(t, append([]string{"ca"}, args...)...); err == nil || !strings.Contains(err.Error(), "belongs to the user 0 (root), but this command runs as "+strconv.Itoa(os.Getuid())) || !strings.HasSuffix(err.Error(), "Run the command as 0 (root)") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if to, err := os.Readlink(path); err != nil || to != foreign {
+		t.Errorf("the file was replaced: %s, %v", to, err)
+	}
+	if files, _ := os.ReadDir(dir); len(files) != 1 {
+		t.Errorf("files left behind: %v", files)
 	}
 }

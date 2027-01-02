@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1687,28 +1688,9 @@ func TestOnePortEndsTheOther(t *testing.T) {
 }
 
 func TestReportCA(t *testing.T) {
-	server, owner := dbtest.Empty(t)
-	if _, _, err := database.Migrate(t.Context(), owner, server); err != nil {
-		t.Fatal(err)
-	}
-	db, err := database.Open(t.Context(), server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
 	now := time.Now()
-	create := func() *pki.CA {
-		ca, err := pki.Create(filepath.Join(t.TempDir(), pki.File), now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ca
-	}
-	ca, other := create(), create()
-	if _, err := db.Exec(t.Context(), `
-		INSERT INTO components (id, kind, name, scanners, created_at, joined_at, certificate_expires_at, certificates) VALUES
-			('cmp_1', 'worker', 'w-2', '{clamav}', now(), now(), now() + interval '1 day', jsonb_build_object('ca', $1::text)),
-			('cmp_2', 'worker', 'w-1', '{clamav}', now(), now(), now() + interval '1 day', jsonb_build_object('ca', $1::text))`, fmt.Sprintf("%x", pki.Key(ca.Certificate))); err != nil {
+	ca, err := pki.Create(filepath.Join(t.TempDir(), pki.File), now)
+	if err != nil {
 		t.Fatal(err)
 	}
 	request, err := ca.Request()
@@ -1720,7 +1702,7 @@ func TestReportCA(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const soon, locked, ended = "level=WARN msg=\"the internal CA ends soon", "level=ERROR msg=\"these workers cannot connect", "level=ERROR msg=\"the internal CA has expired"
+	const soon, ended = "level=WARN msg=\"the internal CA ends soon", "level=ERROR msg=\"the internal CA has expired"
 	for name, test := range map[string]struct {
 		ca    *pki.CA
 		now   time.Time
@@ -1734,10 +1716,9 @@ func TestReportCA(t *testing.T) {
 		"89 days left, an hour later": {ca, end.AddDate(0, 0, -89), false, nil},
 		"at the end":                  {ca, end, false, []string{ended + ".*run packstation ca renew, .*new join token"}},
 		"not valid yet":               {ca, now.Add(-time.Hour), false, []string{"level=ERROR msg=\"the certificate of the internal CA does not work.* error=.*not yet valid"}},
-		"another CA":                  {other, now, false, []string{locked + ".* workers=\"\\[w-1 w-2\\]\""}},
 	} {
 		var log bytes.Buffer
-		reportCA(t.Context(), db, test.ca, test.now, test.daily, slog.New(slog.NewTextHandler(&log, nil)))
+		reportCA(test.ca, test.now, test.daily, slog.New(slog.NewTextHandler(&log, nil)))
 		lines := strings.Split(strings.TrimSpace(log.String()), "\n")
 		if log.Len() == 0 {
 			lines = nil
@@ -1750,20 +1731,78 @@ func TestReportCA(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", name, lines, test.want)
 		}
 	}
+}
 
-	// It says so at the start, and not only after an hour. A stop is not an error.
-	ctx, stop := context.WithCancel(t.Context())
-	var log lockedBuffer
-	done := make(chan struct{})
-	go func() { defer close(done); watchCA(ctx, db, other, slog.New(slog.NewTextHandler(&log, nil))) }()
-	for !strings.Contains(log.String(), "these workers cannot connect") {
-		time.Sleep(time.Millisecond)
+func TestWatchCA(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	if _, _, err := database.Migrate(t.Context(), owner, server); err != nil {
+		t.Fatal(err)
 	}
+	db, err := database.Open(t.Context(), server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now()
+	create := func(days int) *pki.CA {
+		ca, err := pki.CreateUntil(filepath.Join(t.TempDir(), pki.File), now, now.AddDate(0, 0, days))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ca
+	}
+	ca, other := create(1000), create(80)
+	if _, err := db.Exec(t.Context(), `
+		INSERT INTO components (id, kind, name, scanners, created_at, joined_at, certificate_expires_at, certificates) VALUES
+			('cmp_1', 'worker', 'w-2', '{clamav}', now(), now(), now() + interval '1 day', jsonb_build_object('ca', $1::text)),
+			('cmp_2', 'worker', 'w-1', '{clamav}', now(), now(), now() + interval '1 day', jsonb_build_object('ca', $1::text))`, fmt.Sprintf("%x", pki.Key(ca.Certificate))); err != nil {
+		t.Fatal(err)
+	}
+
+	// The end once a day, from the start on. The workers once an hour, but not before they have had the time to connect.
+	const rounds = 50
+	var log bytes.Buffer
+	seen := func(other *pki.CA) (soon, locked []int, waits []time.Duration) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		log.Reset()
+		watchCA(ctx, db, other, slog.New(slog.NewTextHandler(&log, nil)), func(d time.Duration) <-chan time.Time {
+			if strings.Contains(log.String(), "level=WARN msg=\"the internal CA ends soon") {
+				soon = append(soon, len(waits))
+			}
+			if strings.Contains(log.String(), "create a new join token for each of them.") && strings.Contains(log.String(), "workers=\"[w-1 w-2]\"") {
+				locked = append(locked, len(waits))
+			}
+			log.Reset()
+			if waits = append(waits, d); len(waits) == rounds {
+				stop()
+				return nil
+			}
+			next := make(chan time.Time, 1)
+			next <- now
+			return next
+		})
+		return soon, locked, waits
+	}
+	soon, locked, waits := seen(other)
+	if !slices.Equal(soon, []int{0, 24, 48}) {
+		t.Errorf("says in the rounds %v that the CA ends soon", soon)
+	}
+	if len(locked) != rounds-1 || locked[0] != 1 {
+		t.Errorf("names the workers in the rounds %v", locked)
+	}
+	if waits[0] != 5*time.Minute || slices.ContainsFunc(waits[1:], func(d time.Duration) bool { return d != time.Hour }) {
+		t.Errorf("waits %v", waits)
+	}
+	if soon, locked, _ := seen(ca); soon != nil || locked != nil || log.Len() > 0 {
+		t.Errorf("the right CA: %v, %v, %s", soon, locked, &log)
+	}
+
+	// A stop is not an error.
+	ctx, stop := context.WithCancel(t.Context())
 	stop()
-	<-done
-	before := log.String()
-	watchCA(ctx, db, ca, slog.New(slog.NewTextHandler(&log, nil)))
-	if log.String() != before {
-		t.Errorf("after the stop: %s", log.String()[len(before):])
+	reportWorkers(ctx, db, other, slog.New(slog.NewTextHandler(&log, nil)))
+	if log.Len() > 0 {
+		t.Errorf("after the stop: %s", &log)
 	}
 }

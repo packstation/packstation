@@ -28,13 +28,14 @@ A restart interrupts uploads and downloads that take longer than 30 seconds.
 
 By default, the CA is valid for 10 years. You can change this with [`internal.caLifetime`](configuration.md#internal-port), which Packstation uses when it creates or renews the CA.
 
-Packstation logs a warning once a day when less than 90 days are left. You can also set up an [alert](monitoring.md#alerts).
+Packstation logs a warning once a day when less than 90 days are left. With a lifetime of less than 90 days (`2160h`), it does so from the first day. You can also set up an [alert](monitoring.md#alerts).
 
-1. **Update all workers of 0.1.** They ignore the new certificate of the CA, and stop when the one that they joined with ends.
+1. **Update all workers of 0.1.** They ignore the new certificate of the CA, and stop when the one that they joined with ends. A worker logs its version at the start, in the line `worker started`.
 2. **Renew the CA** with `packstation ca renew`. The command prints the new end.
 3. **Restart Packstation.** Until then, it uses the old certificate.
-4. **Back up `ca.pem`** again.
-5. **Create new join tokens** for workers that have not joined yet. The old tokens no longer work.
+4. **Check the new end.** It is in the log line `listening for workers` as `ca_expires`, and under **Administration > Statistics** in the row **Internal CA**.
+5. **Back up `ca.pem`** again.
+6. **Create new join tokens** for workers that have not joined yet. The old tokens no longer work.
 
 Workers receive the new certificate of the CA with the next renewal of their own, within 20 days. Near the end of the old CA, they renew every hour.
 
@@ -71,7 +72,7 @@ Your PKI signs the CA of Packstation as an intermediate CA. It has to support ML
     openssl x509 -req -in packstation.csr -CA root.crt -CAkey root.key -days 1095 -copy_extensions copy -out packstation.crt
     ```
 
-4. **Import the certificate.** The file can also contain the certificates above it:
+4. **Import the certificate.** The file can also contain the root and other intermediate certificates:
 
     ```bash
     docker compose exec -T central packstation ca import - < packstation.crt
@@ -79,7 +80,7 @@ Your PKI signs the CA of Packstation as an intermediate CA. It has to support ML
 
     Packstation tests the certificate first. If workers could not use it, the command fails with the reason and changes nothing.
 
-5. **Restart Packstation, back up `ca.pem` and create new join tokens,** as in steps 3 to 5 of [Renew the CA](#renew-the-ca).
+5. **Restart Packstation, check the new end, back up `ca.pem` and create new join tokens,** as in steps 3 to 6 of [Renew the CA](#renew-the-ca).
 
 Repeat these steps before the certificate ends. For a certificate that is valid for less than 60 days, add `--allow-short` to `ca import`.
 
@@ -98,4 +99,6 @@ Repeat these steps before the certificate ends. For a certificate that is valid 
 | `the certificate has the name ...` | The PKI changed the name or its encoding. Use the subject of the request unchanged. |
 | `the certificate is not for a CA` | The PKI used a template for servers or users. Use one for intermediate CAs. |
 | `the certificate does not work for workers` | A limit doesn't fit. Compare the certificate with the table above. |
+| `certificate has expired or is not yet valid` | Compare the start and the end of the certificate with the clock of the host. If the certificate starts later, import it then. |
+| `ca.pem belongs to the user ...` | You ran the command as another user, for example as root. Run it as the user in the error. |
 | `the file contains no certificate in PEM or DER` | Convert the file. For PKCS #7 (`.p7b`): `openssl pkcs7 -print_certs -in chain.p7b -out packstation.crt` |

@@ -57,7 +57,7 @@ func (e *ShortError) Error() string {
 // With returns the CA with the certificate in content, which is the answer to Request. It can have others too, such as the
 // ones above it. With a *ShortError, it returns the CA anyway.
 func (ca *CA) With(content []byte, now time.Time) (*CA, error) {
-	all, err := certificatesIn(content)
+	all, unread, err := certificatesIn(content)
 	if err != nil {
 		return nil, err
 	}
@@ -68,6 +68,8 @@ func (ca *CA) With(content []byte, now time.Time) (*CA, error) {
 		}
 	}
 	switch {
+	case cert == nil && unread != nil:
+		return nil, fmt.Errorf("no certificate in the file is for the key in ca.pem, but there is one that Packstation cannot read: %w", unread)
 	case cert == nil:
 		return nil, errors.New("no certificate in the file is for the key in ca.pem: sign the request from packstation ca request")
 	case !cert.IsCA:
@@ -86,26 +88,30 @@ func (ca *CA) With(content []byte, now time.Time) (*CA, error) {
 	return next, nil
 }
 
-func certificatesIn(content []byte) (all []*x509.Certificate, err error) {
+// certificatesIn returns all certificates that Go can read. Some old roots are not among them, and nothing depends on those.
+// unread has the reason for the first one.
+func certificatesIn(content []byte) (all []*x509.Certificate, unread, err error) {
 	if cert, err := x509.ParseCertificate(content); err == nil {
-		return []*x509.Certificate{cert}, nil // DER
+		return []*x509.Certificate{cert}, nil, nil // DER
 	}
+	number := 0
 	for block, rest := pem.Decode(content); block != nil; block, rest = pem.Decode(rest) {
 		switch {
 		case strings.Contains(block.Type, "PRIVATE KEY"):
-			return nil, errors.New("the file contains a private key. Packstation keeps its own key, so it only needs the certificate")
+			return nil, nil, errors.New("the file contains a private key. Packstation keeps its own key, so it only needs the certificate")
 		case block.Type == "CERTIFICATE":
-			cert, err := x509.ParseCertificate(block.Bytes)
-			if err != nil {
-				return nil, err
+			number++
+			if cert, err := x509.ParseCertificate(block.Bytes); err == nil {
+				all = append(all, cert)
+			} else if unread == nil {
+				unread = fmt.Errorf("certificate %d: %w", number, err)
 			}
-			all = append(all, cert)
 		}
 	}
-	if len(all) == 0 {
-		return nil, errors.New("the file contains no certificate in PEM or DER. To convert a PKCS #7 file (.p7b), run: openssl pkcs7 -print_certs -in FILE -out ca.crt")
+	if number == 0 {
+		return nil, nil, errors.New("the file contains no certificate in PEM or DER. To convert a PKCS #7 file (.p7b), run: openssl pkcs7 -print_certs -in FILE -out ca.crt")
 	}
-	return all, nil
+	return all, unread, nil
 }
 
 // Renewed returns the CA with a new certificate that Packstation signs. Key and name stay, so it is no help after a theft.

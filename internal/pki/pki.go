@@ -14,10 +14,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -260,6 +263,37 @@ func ReplacePrivate(path string, content []byte) error { return writePrivate(pat
 
 // CreatePrivate is like ReplacePrivate, but it never replaces a file: the error is then fs.ErrExist.
 func CreatePrivate(path string, content []byte) error { return writePrivate(path, content, os.Link) }
+
+// CheckUser refuses if the file belongs to another user than one that is written now. That user could not read the new one.
+// A file that is missing is fine. Two files are compared, because some network drives have one owner for all files.
+func CheckUser(path string) error {
+	there, err := os.Stat(path)
+	if err != nil {
+		return nil //nolint:nilerr // reading or writing it shows the reason
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".new-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	written, err := f.Stat()
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	if before, now := owner(there), owner(written); before != now {
+		return fmt.Errorf("%s belongs to the user %s, but this command runs as %s. Packstation could not read the new file. Run the command as %s", path, before, now, before)
+	}
+	return nil
+}
+
+// owner is the ID of a user, with the name if this computer knows it.
+func owner(info fs.FileInfo) string {
+	id := strconv.FormatUint(uint64(info.Sys().(*syscall.Stat_t).Uid), 10)
+	if u, err := user.LookupId(id); err == nil {
+		return id + " (" + u.Username + ")"
+	}
+	return id
+}
 
 func writePrivate(path string, content []byte, place func(from, to string) error) error {
 	dir := filepath.Dir(path)

@@ -283,6 +283,19 @@ func ReplaceCA(ctx context.Context, tx pgx.Tx, end time.Time, by audit.Source) (
 	return names, audit.Record(ctx, tx, audit.Event{Source: by, Action: "ca.replace", Result: audit.OK, Details: map[string]any{"components": len(names), "expires_at": end}})
 }
 
+// caLock is the advisory lock that lets one command at a time change the CA. The number has no meaning. The row in instance
+// would not do: a server that starts would wait for it.
+const caLock = 7225_8476
+
+// LockCA waits until no other command changes the CA. Read ca.pem after it: the key from before could be a stolen one that
+// the other command has just replaced.
+func LockCA(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", caLock); err != nil {
+		return fmt.Errorf("lock CA: %w", err)
+	}
+	return nil
+}
+
 // endTokens ends all join tokens, because they have the fingerprint of the certificate that the CA had until now. It returns
 // how many could still be used.
 func endTokens(ctx context.Context, tx pgx.Tx) (open int, err error) {
