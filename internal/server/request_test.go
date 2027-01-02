@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -18,7 +19,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,6 +31,7 @@ import (
 	"github.com/packstation/packstation/internal/access"
 	"github.com/packstation/packstation/internal/audit"
 	"github.com/packstation/packstation/internal/auth"
+	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/metrics"
 	"github.com/packstation/packstation/internal/policy"
@@ -563,16 +567,172 @@ func TestDatabaseDown(t *testing.T) {
 	if bad := call(t, h, "", "GET", "/api/v1/me", ""); bad.Header().Get("Retry-After") != "" {
 		t.Errorf("a refusal has Retry-After %q", bad.Header().Get("Retry-After"))
 	}
-	for code, want := range map[string]bool{"57P01": true, "57014": true, "53300": true, "23505": false, "42501": false} {
-		if got := databaseDown(fmt.Errorf("x: %w", &pgconn.PgError{Code: code})); got != want {
-			t.Errorf("%s: got %v", code, got)
+
+	a := &api{Options{Log: slog.New(slog.DiscardHandler)}}
+	fail := func(err error) answer {
+		w := httptest.NewRecorder()
+		a.fail(w, httptest.NewRequestWithContext(t.Context(), "GET", "/api/v1/me", nil), err)
+		res := answer{ResponseRecorder: w}
+		_ = json.Unmarshal(w.Body.Bytes(), &res.body)
+		return res
+	}
+	got := fail(fmt.Errorf("query: %w", pgconn.ErrConnClosed))
+	if expect(t, "closed conn", got, 503, "unavailable"); got.Header().Get("Retry-After") != "5" {
+		t.Errorf("closed conn Retry-After %q", got.Header().Get("Retry-After"))
+	}
+	for name, err := range map[string]error{
+		"bare eof":   io.ErrUnexpectedEOF,
+		"bare reset": &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset")},
+	} {
+		got := fail(err)
+		if expect(t, name, got, 500, "internal"); got.Header().Get("Retry-After") != "" {
+			t.Errorf("%s has Retry-After %q", name, got.Header().Get("Retry-After"))
 		}
 	}
-	if err := fmt.Errorf("read users: %w", context.DeadlineExceeded); !databaseDown(err) { // such as while it waits for a connection
-		t.Error("a call that takes too long is an internal error")
+	// A client that stops sending gets 400 bad_request, not 503.
+	_, err = decode(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/groups", iotest.ErrReader(io.ErrUnexpectedEOF)), new(map[string]any))
+	stopped := fail(err)
+	if expect(t, "client stopped", stopped, 400, "bad_request"); stopped.Header().Get("Retry-After") != "" {
+		t.Errorf("client stopped has Retry-After %q", stopped.Header().Get("Retry-After"))
 	}
-	if databaseDown(errors.New("x")) {
-		t.Error("every error counts")
+}
+
+type dbProxy struct {
+	addr      string
+	cutNext   atomic.Bool
+	cutCommit atomic.Bool
+}
+
+func startDBProxy(t *testing.T, network, target string) *dbProxy {
+	t.Helper()
+	ctx := t.Context()
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &dbProxy{addr: ln.Addr().String()}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Go(func() { p.forward(ctx, client, network, target) })
+		}
+	})
+	t.Cleanup(func() { _ = ln.Close(); wg.Wait() })
+	return p
+}
+
+func (p *dbProxy) forward(ctx context.Context, client net.Conn, network, target string) {
+	server, err := (&net.Dialer{}).DialContext(ctx, network, target)
+	if err != nil {
+		_ = client.Close()
+		return
+	}
+	closeBoth := func() { _ = client.Close(); _ = server.Close() }
+	defer closeBoth()
+	var dropCommit atomic.Bool
+	var pair sync.WaitGroup
+	pair.Go(func() {
+		for buf := make([]byte, 32*1024); ; {
+			n, err := client.Read(buf)
+			if n > 0 {
+				if p.cutNext.CompareAndSwap(true, false) {
+					closeBoth()
+					return
+				}
+				if bytes.Contains(buf[:n], []byte("commit\x00")) && p.cutCommit.CompareAndSwap(true, false) {
+					dropCommit.Store(true)
+				}
+				if _, werr := server.Write(buf[:n]); werr != nil {
+					closeBoth()
+					return
+				}
+			}
+			if err != nil {
+				closeBoth()
+				return
+			}
+		}
+	})
+	for buf := make([]byte, 32*1024); ; {
+		n, err := server.Read(buf)
+		if n > 0 {
+			if dropCommit.Load() && bytes.Contains(buf[:n], []byte("COMMIT\x00")) {
+				closeBoth()
+				break
+			}
+			if _, werr := client.Write(buf[:n]); werr != nil {
+				closeBoth()
+				break
+			}
+		}
+		if err != nil {
+			closeBoth()
+			break
+		}
+	}
+	pair.Wait()
+}
+
+func TestBrokenDatabaseConnection(t *testing.T) {
+	direct := dbtest.New(t)
+	if _, err := access.Init(t.Context(), direct, "admins", audit.Source{Actor: audit.Actor{Type: audit.Operator}, CorrelationID: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := direct.Config().ConnConfig
+	network, target := pgconn.NetworkAddress(cfg.Host, cfg.Port)
+	proxy := startDBProxy(t, network, target)
+	u := &url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(cfg.User, cfg.Password),
+		Host:     proxy.addr,
+		Path:     cfg.Database,
+		RawQuery: "sslmode=disable",
+	}
+	db, err := database.Open(t.Context(), u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close)
+	h := handlerThatWaits(db, 0)
+	expect(t, "me", call(t, h, admin, "GET", "/api/v1/me", ""), 200, "")
+
+	proxy.cutNext.Store(true)
+	broken := call(t, h, admin, "GET", "/api/v1/groups", "")
+	if expect(t, "broken query", broken, 503, "unavailable"); broken.Header().Get("Retry-After") != "5" {
+		t.Errorf("broken query Retry-After %q", broken.Header().Get("Retry-After"))
+	}
+	if proxy.cutNext.Load() {
+		t.Fatal("proxy did not cut the query")
+	}
+	expect(t, "after query", call(t, h, admin, "GET", "/api/v1/groups", ""), 200, "")
+
+	proxy.cutCommit.Store(true)
+	first := call(t, h, admin, "POST", "/api/v1/groups", `{"name":"id/cut"}`, "Idempotency-Key", "k")
+	if expect(t, "broken commit", first, 503, "unavailable"); first.Header().Get("Retry-After") != "5" {
+		t.Errorf("broken commit Retry-After %q", first.Header().Get("Retry-After"))
+	}
+	if proxy.cutCommit.Load() {
+		t.Fatal("proxy did not cut the commit")
+	}
+	again := call(t, h, admin, "POST", "/api/v1/groups", `{"name":"id/cut"}`, "Idempotency-Key", "k")
+	if expect(t, "repeated commit", again, 201, ""); again.body["name"] != "id/cut" {
+		t.Errorf("repeated commit: %s", again.Body)
+	}
+	if n := len(call(t, h, admin, "GET", "/api/v1/groups?q=id/cut", "").items()); n != 1 {
+		t.Errorf("groups created: %d, want 1", n)
+	}
+
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/v1/groups", iotest.ErrReader(io.ErrUnexpectedEOF))
+	r.Header.Set("Authorization", "Bearer "+admin)
+	a := answer{ResponseRecorder: httptest.NewRecorder()}
+	h.ServeHTTP(a.ResponseRecorder, r)
+	_ = json.Unmarshal(a.Body.Bytes(), &a.body)
+	if expect(t, "client stopped", a, 400, "bad_request"); a.Header().Get("Retry-After") != "" {
+		t.Errorf("client stopped has Retry-After %q", a.Header().Get("Retry-After"))
 	}
 }
 

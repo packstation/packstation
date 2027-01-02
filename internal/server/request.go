@@ -471,7 +471,7 @@ func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if !errors.As(err, &p) {
 		p = &problem{status: http.StatusInternalServerError, code: "internal", message: "Packstation could not process the request."}
 		gone := r.Context().Err() != nil // the caller hung up, at least on one side, and may still read
-		if gone || databaseDown(err) {
+		if gone || database.Unavailable(err) {
 			errors.As(unavailable(), &p)
 		}
 		if !gone {
@@ -497,16 +497,6 @@ func (a *api) fail(w http.ResponseWriter, r *http.Request, err error) {
 		Reason        string        `json:"reason,omitempty"`
 		CorrelationID string        `json:"correlation_id"`
 	}{p.code, p.message, p.fields, p.limit, p.rule, p.grant, p.reason, correlationID(r)})
-}
-
-// databaseDown also covers a call that ran into a time limit, for example because all connections are in use.
-func databaseDown(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var connect *pgconn.ConnectError
-	var pg *pgconn.PgError
-	return errors.As(err, &connect) || errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "57") || strings.HasPrefix(pg.Code, "53")) // ended by the server or by the time limit, or out of resources
 }
 
 func write(w http.ResponseWriter, status int, body any) { writeJSON(w, status, encoded(body)) }
