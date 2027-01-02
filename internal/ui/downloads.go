@@ -70,11 +70,8 @@ func (r release) Condition() condition {
 	return stateOf(strings.ToUpper(r.Status))
 }
 
-// ended is the last day on which a file was available.
+// ended is the last day of a release that has expired.
 func (u *ui) ended(r release) string {
-	if r.Revoked != nil {
-		return u.day(*r.Revoked)
-	}
 	return u.day(r.Ends.Add(-time.Nanosecond))
 }
 
