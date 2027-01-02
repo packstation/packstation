@@ -155,7 +155,7 @@ const go = async (link) => {
   unmark(); // the new entries have their own mark
   scrollTo(0, 0);
   startBack();
-  startSide();
+  startSide(); // see theme.js
   startPage();
   fresh();
   const heading = document.querySelector('main h1');

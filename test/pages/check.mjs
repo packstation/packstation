@@ -78,6 +78,7 @@ await navigation.barAndNavigationStayInView();
 await navigation.menusLeadToTheSamePages();
 await navigation.menusFollowTheLastClick();
 await navigation.menusLoadThePage();
+await navigation.menuKeepsItsPlace();
 await navigation.listsChangeInTheirPlace();
 await navigation.stateAppliesAtOnce();
 await navigation.otherAnswersLoadThePage();

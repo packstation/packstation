@@ -1,5 +1,5 @@
 // How people find their way: the Back links, the navigation at the side, the bar at the top and "Skip to content".
-import { click, clickAt, cmd, exists, follow, followText, forgetSignIn, keys, loads, middleOf, must, normalSize, open, openAgain, problem, resize, run, setSize, sleep, submit, tab, until } from './browser.mjs';
+import { back, click, clickAt, cmd, exists, follow, followText, forgetSignIn, keys, loads, middleOf, must, normalSize, open, openAgain, problem, resize, run, setSize, sleep, submit, tab, until } from './browser.mjs';
 import { markPage, openQuestion, questionIsGone, signIn } from './steps.mjs';
 
 const pathname = () => run(() => location.pathname);
@@ -354,13 +354,13 @@ export const backAfterAChangeInItsPlace = async () => {
 
 // --- The menus change the page in its place
 
-// shown is the whole page as a text, without what differs between two loads of it: times, and what the scripts add for screen readers.
+// shown is the whole page as a text, without what differs between two loads of it: times, the space on the disk, and what the scripts add for screen readers.
 const shown = () => run(() => {
   const copy = document.documentElement.cloneNode(true);
-  copy.querySelectorAll('script, body > [role=status]').forEach((e) => e.remove());
+  copy.querySelectorAll('script, .meter, body > [role=status]').forEach((e) => e.remove());
   copy.querySelectorAll('h1').forEach((e) => e.removeAttribute('tabindex'));
   copy.querySelectorAll('[class=""]').forEach((e) => e.removeAttribute('class'));
-  return copy.innerHTML.replace(/\d\d:\d\d(:\d\d)?|\d+ (seconds?|minutes?|min|s)\b/g, 'time').replace(/\s+/g, ' ');
+  return copy.innerHTML.replace(/\d\d:\d\d(:\d\d)?|\d+ (days?|hours?|minutes?|seconds?|d|h|min|s)\b/g, 'time').replace(/[\d.]+ [KMGT]?B of [\d.]+ [KMGT]?B/g, 'space').replace(/\s+/g, ' ');
 });
 // Every entry of the menus leads to the same page as a load of its address, from every other entry. Nothing of the pages before is left.
 export const menusLeadToTheSamePages = async () => {
@@ -389,6 +389,7 @@ export const menusLeadToTheSamePages = async () => {
   const enter = async (entry, from) => {
     if (!await exists(`:is(.nav, .side) a[href="${entry}"]`)) await enter('/access/users', from); // the menu at the side comes with the administration
     const want = loaded[entry];
+    await sleep(100); // Chrome ignores more than 200 changes of the address in ten seconds
     await click(`:is(.nav, .side) a[href="${entry}"]`);
     await until((path) => location.pathname === path && document.activeElement.matches('h1'), want.path)
       .catch(() => { lost = true; problem('an entry of a menu does not lead to the heading of its page', `${from} to ${entry}`); });
@@ -439,6 +440,63 @@ export const menusFollowTheLastClick = async () => {
     document.querySelector('.side a[href="/policy"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, [key]: true }));
     return left && window.requests === 0;
   })), 'a click with Ctrl in the navigation does not open a new tab');
+};
+// In a low window, the menu at the side scrolls. It keeps its place, also over a load, and is never drawn in another one. It only
+// moves as far as the current entry needs to be in view.
+export const menuKeepsItsPlace = async () => {
+  const { identifier } = await cmd('Page.addScriptToEvaluateOnNewDocument', { source: `{
+    window.tops = [];
+    const look = () => {
+      requestAnimationFrame(look);
+      new ResizeObserver((_, drawn) => { // comes after everything else in a frame, right before it is drawn
+        drawn.disconnect();
+        const top = document.querySelector('.side a[href="/policy"]')?.getBoundingClientRect().top;
+        if (top !== undefined && top !== window.tops.at(-1)) window.tops.push(top);
+      }).observe(document.documentElement);
+    };
+    requestAnimationFrame(look);
+  }` });
+  const entries = () => run(() => {
+    const [side, here] = ['.side', '.side [aria-current]'].map((e) => document.querySelector(e).getBoundingClientRect());
+    return { tops: window.tops, scrolled: document.querySelector('.side').scrollTop, inView: here.top >= side.top - 1 && here.bottom <= side.bottom + 1 };
+  });
+  for (const zoom of [1, 1.1]) {
+    await cmd('Emulation.setDeviceMetricsOverride', { width: Math.round(1280 / zoom), height: Math.round(500 / zoom), deviceScaleFactor: zoom, mobile: false });
+    await open('/access/users');
+    await run(() => { document.querySelector('.side').scrollTop = 60; window.tops = []; });
+    await sleep(200);
+    const before = (await entries()).tops;
+    const enter = (path) => async () => {
+      await click(`.side a[href="${path}"]`);
+      await until((path) => location.pathname === path && document.activeElement.matches('h1'), path);
+    };
+    for (const [what, step] of [
+      ['an entry in the middle', enter('/policy')],
+      ['an entry further up', enter('/access/users')],
+      ['a reload', openAgain],
+      ['the page of a user', () => follow('td a.row-link')],
+      ['the Back link', () => follow('a.back')],
+      ['an entry that loads the page', () => loads(() => run(() => {
+        document.querySelector('main').dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('.side a[href="/policy"]').click();
+      }))],
+      ['Back', () => back(() => location.pathname === '/access/users' && document.readyState === 'complete')],
+    ]) {
+      await step();
+      await sleep(150);
+      const now = await entries();
+      if (before.length !== 1 || now.tops.some((top) => Math.abs(top - before[0]) >= 1) || !now.tops.length || !now.inView) problem('the menu at the side does not keep its place', `${what}, zoom ${zoom}: ${before} ${JSON.stringify(now)}`);
+    }
+    for (const [path, moves] of [['/audit', (to) => to > 60], ['/statistics', null], ['/access/users', (to) => to < 80]]) { // by its address
+      const { scrolled } = await entries();
+      await open(path);
+      await sleep(150);
+      const now = await entries();
+      if (!now.inView || now.tops.length !== 1 || (moves ? !moves(now.scrolled) : now.scrolled !== scrolled)) problem('the current entry of the menu at the side is not in view, or the menu moves too far', `${path}, zoom ${zoom}: ${scrolled} ${JSON.stringify(now)}`);
+    }
+  }
+  await cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+  await normalSize();
 };
 // The browser loads the page if something would be lost, if the page of a file is left, or if the answer does not fit this page.
 export const menusLoadThePage = async () => {

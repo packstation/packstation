@@ -24,13 +24,6 @@ document.addEventListener('focusout', (e) => {
 });
 document.addEventListener('pointerdown', (e) => document.querySelectorAll(':is(.menu, .pick)[open]').forEach((menu) => { if (!menu.contains(e.target)) menu.open = false; }));
 
-// In a low window, the navigation of the administration scrolls. The current place is in view.
-const startSide = () => {
-  const side = document.querySelector('.side'), here = side?.querySelector('[aria-current]');
-  if (here) side.scrollTop = here.offsetTop + 2 * here.offsetHeight - side.clientHeight;
-};
-startSide();
-
 // The address can name a field. Firefox only scrolls there, and takes the focus away if it is set before the page has loaded.
 if (location.hash) addEventListener('load', () => document.querySelector(`input#${CSS.escape(location.hash.slice(1))}`)?.focus());
 
