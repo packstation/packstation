@@ -103,7 +103,7 @@ var lookups = map[string]string{
 	"user.list": "Users opened", "user.read_access": "User opened", "local_user.list": "Users opened", "local_user.read": "User opened",
 	"group.list": "Groups opened", "group.search_directory": "LDAP groups opened", "group.read": "Group opened", "group.list_members": "Group opened", "grant.list": "Roles opened", "role.list": "Roles opened", "role.read": "Role opened",
 	"service_account.list": "Service accounts opened", "service_account.read": "Service account opened", "token.list": "Service account opened",
-	"component.list": "Workers opened", "component.read": "Worker opened", "component.list_scans": "Worker opened", "form.read": "Form opened",
+	"statistics.read": "Statistics opened", "component.list": "Workers opened", "component.read": "Worker opened", "component.list_scans": "Worker opened", "form.read": "Form opened",
 	"policy.read": "Policy opened", "policy.preview": "Policy preview", "job.take": "Work for a worker",
 	"event.list": "Audit opened", "event.read": "Event opened", "instance.read": "Restore mode opened", "sign_in_source.list": "Sign-in opened",
 }

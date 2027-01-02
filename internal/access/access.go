@@ -42,6 +42,7 @@ const (
 	PolicyAutomaticRelease Permission = "policy:automatic-release"
 	ComponentsManage       Permission = "components:manage"
 	FormsManage            Permission = "forms:manage"
+	StatisticsRead         Permission = "statistics:read"
 )
 
 // Admin is the role that can give roles to others.
@@ -59,7 +60,7 @@ var roles = map[string][]Permission{
 	"security_officer": slices.Concat(releaser, []Permission{PolicyManage, FormsManage}),
 	Admin: {
 		SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn, SubmissionsRead, SubmissionsRelease, SubmissionsReject,
-		SubmissionsRetry, ReleasesRead, ReleasesRevoke, ReleasesConfirmAll, AuditRead, AccessManage, PolicyManage, PolicyAutomaticRelease, ComponentsManage, FormsManage,
+		SubmissionsRetry, ReleasesRead, ReleasesRevoke, ReleasesConfirmAll, AuditRead, AccessManage, PolicyManage, PolicyAutomaticRelease, ComponentsManage, FormsManage, StatisticsRead,
 	},
 }
 

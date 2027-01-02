@@ -28,6 +28,14 @@ type worker struct {
 
 func (w worker) Address() string { return workersPath + "/" + url.PathEscape(w.ID) }
 
+// Link is Address for those who may open the page. Only they get the ID.
+func (w worker) Link() string {
+	if w.ID == "" {
+		return ""
+	}
+	return w.Address()
+}
+
 // said is the last answer of a worker about one of its scanners.
 type said struct {
 	Scanner    string     `json:"scanner"`
@@ -165,10 +173,13 @@ func (u *ui) workerRow(w worker) workerRow {
 		if w.silent() || unready != nil {
 			what = "Certificate"
 		}
-		row.Notes = append(row.Notes, what+" ends on "+u.day(*w.CertificateEnd))
+		row.Notes = append(row.Notes, what+" expires on "+u.day(*w.CertificateEnd))
 	}
 	if w.TokenEnd != nil {
 		row.Notes = append(row.Notes, "Join token works until "+u.at(*w.TokenEnd))
+	}
+	if w.Failures > 0 {
+		row.Notes = append(row.Notes, plural(w.Failures, "failed scan")+" in 24 hours")
 	}
 	return row
 }
@@ -228,11 +239,7 @@ func (u *ui) drawWorkers(v *visit, status int, page workersPage) error {
 	page.Off = !u.Workers
 	page.listing = v.list(workersPath, "Name", "workers")
 	for _, w := range cut(&page.listing, workers, func(w worker) []string { return []string{w.Name} }) {
-		row := u.workerRow(w)
-		if w.Failures > 0 {
-			row.Notes = append(row.Notes, plural(w.Failures, "failed scan")+" in 24 hours")
-		}
-		page.Rows = append(page.Rows, row)
+		page.Rows = append(page.Rows, u.workerRow(w))
 	}
 	return v.show(status, "workers", "Workers", page)
 }

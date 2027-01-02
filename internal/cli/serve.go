@@ -161,6 +161,15 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 	submissions.DB, submissions.Store, submissions.Log = db, quarantine, log
 	releases.DB, releases.Queue, releases.Quarantine, releases.Store, releases.Log = db, jobs, quarantine, released, log
 	submissions.Cleaned, releases.Cleaned = values.Cleaned("quarantine"), values.Cleaned("release")
+	submissions.Received = func(bytes int64) { values.Transferred.Add(metrics.Labels("direction", "upload"), int(bytes)) }
+	releases.Downloaded = func(bytes int64) { values.Transferred.Add(metrics.Labels("direction", "download"), int(bytes)) }
+	downloads := &server.Downloads{}
+	values.Uploads, values.Downloads = submissions.Running, downloads.Running
+	values.Buckets = map[string]string{"quarantine": cfg.Storage.Quarantine.S3.Bucket, "release": cfg.Storage.Release.S3.Bucket}
+	if public := newPublicCertificate(cfg.UI.PublicURL); public != nil {
+		values.PublicHost, values.Certificates["public"] = public.host, public.End
+		background.Go(func() { public.watch(backgroundCtx, log) })
+	}
 	if disk, ok := quarantine.(*filesystem.Store); ok {
 		submissions.Free = disk.Free
 	} else if u.MaxTotalBytes == 0 {
@@ -189,7 +198,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		}
 	}
 	tokens := verifiers(providers, cfg.Auth.Proxy, log)
-	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Releases: releases, MaxScanTime: cfg.Jobs.MaxScanTime, Ready: ready, Proxies: proxies, HSTSMaxAge: cfg.TLS.HSTSMaxAge, Log: log}
+	options := server.Options{DB: db, CA: ca, Tokens: tokens, Submissions: submissions, Releases: releases, MaxScanTime: cfg.Jobs.MaxScanTime, Downloads: downloads, Values: values, Zone: zone, Ready: ready, Proxies: proxies, HSTSMaxAge: cfg.TLS.HSTSMaxAge, Log: log}
 	options.SignInSources = signInSources(cfg, ldap, refused)
 	if options.Browsers = browsers(cfg, providers, tokens, db, log); key != nil {
 		address, _ := url.Parse(cfg.UI.PublicURL) // it was checked

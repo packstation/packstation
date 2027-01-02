@@ -29,8 +29,10 @@ import (
 	"github.com/packstation/packstation/internal/auth/authtest"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/local"
+	"github.com/packstation/packstation/internal/metrics"
 	"github.com/packstation/packstation/internal/server"
 	"github.com/packstation/packstation/internal/session"
+	"github.com/packstation/packstation/internal/submission"
 	"github.com/packstation/packstation/internal/ui"
 )
 
@@ -56,6 +58,7 @@ func asAdmin(t *testing.T) (*pgxpool.Pool, func(method, path, from string, form 
 	}
 	s.Config.Handler = server.Handler(server.Options{
 		Local: users, DB: db, Tokens: tokens, Log: log, HSTSMaxAge: &hsts,
+		Submissions: &submission.Submissions{DB: db, Log: log, MaxTotalBytes: 1 << 30}, Values: &metrics.Central{DB: db, Log: log, Failed: &metrics.Counter{}}, Zone: time.UTC,
 		Browsers: &server.Browsers{PublicURL: s.URL, Providers: []server.Provider{{Browser: browser}}, Sessions: &session.Sessions{
 			Store: session.Database{Pool: db}, Idle: time.Hour, Max: time.Hour, Refreshers: map[string]session.Refresher{provider.URL: browser}, Log: log,
 		}},
@@ -325,5 +328,22 @@ func TestLocalUserWithTheServer(t *testing.T) {
 	}
 	if got := cookies(); !slices.Equal(got, []string{"__Host-packstation-known"}) {
 		t.Errorf("cookies after the sign-out: %v", got)
+	}
+}
+
+// The page reads what the API sends, and not only what the tests of the page make up.
+func TestStatisticsFromTheAPI(t *testing.T) {
+	db, do := asAdmin(t)
+	dbtest.AsOwner(t, db, `INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+		SELECT 'sub_1', id, '{}', 'f', '{central}', now(), 'REJECTED', now() FROM users`)
+	dbtest.AsOwner(t, db, "INSERT INTO objects (id, submission_id, storage_key, digest, bytes) VALUES ('obj_1', 'sub_1', 'a', repeat('a', 64), 5000000)")
+	status, _, page := do("GET", "/statistics?period=24h", "")
+	if status != http.StatusOK {
+		t.Fatalf("%d %s", status, page)
+	}
+	for _, want := range []string{"5 MB", "1.07 GB", "<dt>Rejected</dt><dd class=\"value\">1</dd>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("no %q in\n%s", want, page)
+		}
 	}
 }

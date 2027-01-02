@@ -54,6 +54,7 @@ func allPermissions() []permissions {
 		}},
 		{"Forms", []permission{{ID: "forms:manage", Text: "Change the " + parcelForm.Title + " and the " + approvalForm.Title}}},
 		{"Components", []permission{{ID: "components:manage", Text: "Manage workers", Why: "With a worker, somebody can read every file that waits for a scan, and report it as clean"}}},
+		{"Statistics", []permission{{ID: "statistics:read", Text: "See the statistics"}}},
 		{"Audit", []permission{{ID: "audit:read", Text: "Read the audit events"}}},
 		{"Access", []permission{{ID: "access:manage", Text: "Manage users, groups, service accounts and roles"}}},
 	}

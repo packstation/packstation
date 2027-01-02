@@ -216,7 +216,7 @@ func TestRandomGrants(t *testing.T) {
 	}
 	slices.Sort(all)
 	all = slices.Compact(all)
-	unlimited := []Permission{SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn, AuditRead, AccessManage, PolicyManage, PolicyAutomaticRelease, ComponentsManage, FormsManage}
+	unlimited := []Permission{SubmissionsCreate, SubmissionsReadOwn, SubmissionsCancelOwn, AuditRead, AccessManage, PolicyManage, PolicyAutomaticRelease, ComponentsManage, FormsManage, StatisticsRead}
 
 	for round := range 60 {
 		if _, err := db.Exec(t.Context(), "DELETE FROM grants"); err != nil {

@@ -75,7 +75,7 @@ func needs(t *testing.T, path string) []access.Permission {
 	p, ok := map[string]access.Permission{
 		"access": access.AccessManage, "sources": access.AccessManage, "restore": access.AccessManage, "policy": access.PolicyManage,
 		"compliance": access.FormsManage, "approval": access.FormsManage, "workers": access.ComponentsManage, "audit": access.AuditRead,
-		"queue": access.SubmissionsRead,
+		"queue": access.SubmissionsRead, "statistics": access.StatisticsRead,
 	}[first]
 	if !ok {
 		t.Fatalf("%s is new: add the permission that it needs", path)

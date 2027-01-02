@@ -56,6 +56,8 @@ tags:
     description: People who sign in with a password and a second factor in Packstation, not at the identity provider
   - name: Components
     description: Workers that scan files, with a certificate from Packstation
+  - name: Statistics
+    description: The state of Packstation, and what has happened lately
   - name: Events
     description: The audit trail
   - name: Restore
@@ -1585,6 +1587,34 @@ paths:
         "401": {$ref: "#/components/responses/Unauthenticated"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        default: {$ref: "#/components/responses/Failed"}
+
+  /api/v1/statistics:
+    get:
+      tags: [Statistics]
+      operationId: readStatistics
+      summary: Read the statistics
+      description: |
+        Contains the current state, and what has happened in a period. The numbers of the period come from the records and the audit trail, so they include the time before an update.
+
+        The response contains no names or IDs of users and files. Prometheus can read most of the current values too.
+      x-permission: statistics:read
+      parameters:
+        - name: period
+          in: query
+          description: The last 24 hours, or the last 7 or 30 days. The current hour or day is the last one.
+          schema: {type: string, enum: [24h, 7d, 30d], default: 7d}
+      responses:
+        "200":
+          description: The statistics
+          headers:
+            X-Correlation-Id: {$ref: "#/components/headers/CorrelationId"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Statistics"}
+        "400": {$ref: "#/components/responses/BadRequest"}
+        "401": {$ref: "#/components/responses/Unauthenticated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         default: {$ref: "#/components/responses/Failed"}
 
   /api/v1/components:
@@ -3559,6 +3589,127 @@ components:
         last_used_from: {type: [string, "null"], description: Address of the last request, examples: [192.0.2.10]}
 
     ComponentId: {type: string, pattern: "^cmp_[A-Za-z0-9]+$", examples: [cmp_7Tn2cX9bLq4D]}
+    Statistics:
+      type: object
+      required: [at, scans, decisions, transfers, workers, storage, certificates, period]
+      properties:
+        at: {type: string, format: date-time}
+        scans:
+          type: object
+          description: Scans that are running or waiting. A file has one for each scanner in the policy.
+          required: [running, waiting, waiting_since]
+          properties:
+            running: {type: integer, minimum: 0}
+            waiting: {type: integer, minimum: 0}
+            waiting_since: {$ref: "#/components/schemas/WaitingSince"}
+        decisions:
+          type: object
+          description: Files in the state `PENDING_RELEASE`
+          required: [waiting, waiting_since]
+          properties:
+            waiting: {type: integer, minimum: 0}
+            waiting_since: {$ref: "#/components/schemas/WaitingSince"}
+        transfers:
+          type: object
+          description: Uploads and downloads that are running
+          required: [uploads, downloads]
+          properties:
+            uploads: {type: integer, minimum: 0}
+            downloads: {type: integer, minimum: 0}
+        workers:
+          type: array
+          description: All workers, by name. The fields are the same as in `GET /api/v1/components`.
+          items:
+            type: object
+            required: [name, scanners, state, in_contact, join_token_expires_at, joined_at, last_used_at, certificate_expires_at, scanner_states, running_scans, failed_scans]
+            properties:
+              id:
+                $ref: "#/components/schemas/ComponentId"
+                description: Only with `components:manage`
+              name: {$ref: "#/components/schemas/ComponentName"}
+              scanners:
+                type: array
+                items: {$ref: "#/components/schemas/ScannerName"}
+              state: {type: string, enum: [waiting, joined, expired]}
+              in_contact: {type: boolean}
+              join_token_expires_at: {type: [string, "null"], format: date-time}
+              joined_at: {type: [string, "null"], format: date-time}
+              last_used_at: {type: [string, "null"], format: date-time}
+              certificate_expires_at: {type: [string, "null"], format: date-time}
+              scanner_states:
+                type: array
+                items: {$ref: "#/components/schemas/ScannerState"}
+              running_scans: {type: integer, minimum: 0}
+              failed_scans: {type: integer, minimum: 0, description: "Attempts with the outcome `failed` or `lost` that started in the last 24 hours. If the scan of a file fails three times, that is three attempts."}
+        storage:
+          type: object
+          required: [quarantine, release, database]
+          properties:
+            quarantine: {$ref: "#/components/schemas/StoreStatistics"}
+            release: {$ref: "#/components/schemas/StoreStatistics"}
+            database:
+              type: object
+              required: [bytes]
+              properties:
+                bytes: {type: integer, format: int64, minimum: 0}
+        certificates:
+          type: object
+          required: [public, ca]
+          properties:
+            public:
+              description: The certificate at `ui.publicUrl`, which Packstation reads once an hour. `null` if the address has no HTTPS.
+              oneOf:
+                - type: object
+                  required: [host, expires_at]
+                  properties:
+                    host: {type: string, examples: [packstation.example.org]}
+                    expires_at: {type: [string, "null"], format: date-time, description: "`null` if Packstation could not connect to the address"}
+                - type: "null"
+            ca:
+              description: The CA for workers. `null` if `internal.listen` is not set.
+              oneOf:
+                - type: object
+                  required: [expires_at]
+                  properties:
+                    expires_at: {type: [string, "null"], format: date-time}
+                - type: "null"
+        period:
+          type: object
+          required: [name, steps, results, released_by_policy, released_by_person, rejected, median_scan_seconds]
+          properties:
+            name: {type: string, enum: [24h, 7d, 30d]}
+            steps:
+              type: array
+              description: Each hour or day of the period, the oldest first. Days are those of `ui.timeZone`.
+              items:
+                type: object
+                required: [start, uploaded_bytes, downloaded_bytes, scans]
+                properties:
+                  start: {type: string, format: date-time}
+                  uploaded_bytes: {type: integer, format: int64, minimum: 0, description: "Of complete uploads, by their end"}
+                  downloaded_bytes: {type: integer, format: int64, minimum: 0, description: "Of complete downloads, by their end"}
+                  scans: {type: integer, minimum: 0, description: "Scans with a result, by their end"}
+            results:
+              type: object
+              description: Number of scans by their result
+              required: [CLEAN, MALICIOUS, SUSPICIOUS, UNKNOWN, UNSUPPORTED]
+              additionalProperties: {type: integer, minimum: 0}
+            released_by_policy: {type: integer, minimum: 0, description: Releases without a person}
+            released_by_person: {type: integer, minimum: 0}
+            rejected: {type: integer, minimum: 0, description: "Files that a person or the policy has rejected"}
+            median_scan_seconds: {type: [number, "null"], description: "`null` if there was no scan"}
+    WaitingSince: {type: [string, "null"], format: date-time, description: "Since when the oldest one has been waiting, `null` if there is none"}
+    StoreStatistics:
+      type: object
+      description: "`files` and `bytes` can be up to a minute old"
+      required: [kind, bucket, available, files, bytes, limit_bytes]
+      properties:
+        kind: {type: string, enum: [directory, s3]}
+        bucket: {type: [string, "null"], description: "`null` for a directory"}
+        available: {type: boolean, description: Whether Packstation can reach the store}
+        files: {type: integer, format: int64, minimum: 0}
+        bytes: {type: integer, format: int64, minimum: 0}
+        limit_bytes: {type: [integer, "null"], format: int64, description: "With more bytes than this, Packstation refuses uploads. `null` without a limit, and for released files."}
     ComponentKind: {type: string, enum: [worker]}
     ComponentName:
       type: string
@@ -3858,6 +4009,7 @@ components:
         - policy:automatic-release
         - forms:manage
         - components:manage
+        - statistics:read
 
     StateChange:
       type: object

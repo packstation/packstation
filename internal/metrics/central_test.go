@@ -32,7 +32,8 @@ func lines(t *testing.T, m *Central) string {
 	t.Helper()
 	var p Page
 	m.Write(t.Context(), &p)
-	return regexp.MustCompile(`(?m)^#.*\n`).ReplaceAllString(p.text.String(), "")
+	s := regexp.MustCompile(`(?m)^#.*\n`).ReplaceAllString(p.text.String(), "")
+	return regexp.MustCompile(`(?m)^(packstation_database_bytes) [\d.]+e\+0[789]$`).ReplaceAllString(s, "$1 MILLIONS") // the size of an empty one depends on PostgreSQL
 }
 
 var inSeconds = regexp.MustCompile(`(?m)^(packstation_\w+_seconds(?:\{.*\})?) (-?\d+)$`)
@@ -87,6 +88,15 @@ packstation_workers{state="ready"} 0
 packstation_audit_export_oldest_seconds 0
 packstation_self_release_grants 0
 packstation_automatic_release_grants 0
+packstation_stored_files{store="quarantine"} 0
+packstation_stored_files{store="release"} 0
+packstation_stored_bytes{store="quarantine"} 0
+packstation_stored_bytes{store="release"} 0
+packstation_database_bytes MILLIONS
+packstation_running_transfers{direction="download"} 0
+packstation_running_transfers{direction="upload"} 0
+packstation_transferred_bytes_total{direction="download"} 0
+packstation_transferred_bytes_total{direction="upload"} 0
 `
 	if got := lines(t, m); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
@@ -111,7 +121,7 @@ func TestValues(t *testing.T) {
 		"INSERT INTO policy_versions (version, document) VALUES (1, E'scanners: {clamav: {maxSignatureAge: 48h, maxResultAge: 72h, suspicious: deny, unknown: deny}}\\ndefault: review\\nexpireAfter: 24h')",
 		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
 			VALUES ('evl_secret', 'sub_secret2', false, 1, repeat('a', 64), '{}', '{}', '{central}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400)`,
-		"INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_secret', 'evl_secret', 'secret', now() + interval '1 day')",
+		"INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_secret', 'evl_secret', 'secret', now() + interval '1 day'), ('aut_secret2', 'evl_secret', 'secret', now() + interval '1 day')",
 		`INSERT INTO jobs (id, submission_id, uploader, kind, scanner, authorization_id, status, created_at, holder, taken_at, held_until) VALUES
 			('job_1', 'sub_secret1', 'usr_secret', 'scan', 'clamav', NULL, 'waiting', now() - interval '100 seconds', NULL, NULL, NULL),
 			('job_2', 'sub_secret2', 'usr_secret', 'scan', 'clamav', NULL, 'waiting', now() - interval '50 seconds', NULL, NULL, NULL),
@@ -135,6 +145,10 @@ func TestValues(t *testing.T) {
 		`UPDATE components SET said = jsonb_build_object('clamav', jsonb_build_object('works', true, 'signature_time', now() - interval '49 hours')) WHERE id = 'cmp_secret7'`,
 		`UPDATE components SET said = '{"clamav": {"works": true}}' WHERE id = 'cmp_secret8'`,
 		`UPDATE components SET said = '{"other": {"works": true}}' WHERE id = 'cmp_secret9'`,
+		`INSERT INTO objects (id, submission_id, digest, bytes, storage_key, removed_at) VALUES ('obj_1', 'sub_secret1', repeat('a', 64), 5000000000, 'k1', NULL),
+			('obj_2', 'sub_secret2', repeat('a', 64), 3, 'k2', NULL), ('obj_3', 'sub_secret3', repeat('a', 64), 100, 'k3', now())`,
+		`INSERT INTO releases (id, submission_id, authorization_id, storage_key, expires_at) SELECT 'rel_secret', 'sub_secret2', id, 'r1', expires_at FROM authorizations WHERE id = 'aut_secret'`,
+		`INSERT INTO releases (id, submission_id, authorization_id, storage_key, expires_at, status, removed_at) SELECT 'rel_secret2', 'sub_secret1', id, 'r2', expires_at, 'revoked', now() FROM authorizations WHERE id = 'aut_secret2'`, // its file is deleted
 		`INSERT INTO audit_events (id, time, actor_type, action, result, correlation_id) VALUES
 			('evt_1', now() - interval '1 hour', 'system', 'a', 'ok', 'c'), ('evt_2', now() - interval '40 seconds', 'system', 'a', 'ok', 'c'), ('evt_3', now(), 'system', 'a', 'ok', 'c')`,
 		`INSERT INTO audit_export SELECT seq FROM audit_events WHERE id <> 'evt_1'`,
@@ -144,14 +158,17 @@ func TestValues(t *testing.T) {
 	failed := &Counter{}
 	failed.Add(Labels("kind", "scan", "scanner", "clamav"), 2)
 	m := &Central{
-		DB: db, Stores: map[string]Check{"quarantine": fine}, Failed: failed, Providers: map[string]bool{"default": false, "partner": true}, Log: slog.New(slog.DiscardHandler),
-		Certificates: map[string]func() time.Time{"ca": func() time.Time { return time.Now().Add(-time.Hour) }, "tls": func() time.Time { return time.Now().Add(time.Hour) }},
+		DB: db, Stores: map[string]Check{"quarantine": fine, "release": fine}, Failed: failed, Providers: map[string]bool{"default": false, "partner": true}, Log: slog.New(slog.DiscardHandler),
+		Uploads: func() int { return 2 }, Downloads: func() int { return 4 },
+		Certificates: map[string]func() time.Time{"public": func() time.Time { return time.Time{} }, "ca": func() time.Time { return time.Now().Add(-time.Hour) }, "tls": func() time.Time { return time.Now().Add(time.Hour) }},
 	}
+	m.Transferred.Add(Labels("direction", "upload"), 7)
 	want := `packstation_certificate_remaining_seconds{certificate="ca"} -3600
 packstation_certificate_remaining_seconds{certificate="tls"} 3600
 packstation_certificate_remaining_seconds{certificate="worker"} 86400
 packstation_dependency_up{dependency="database"} 1
 packstation_dependency_up{dependency="quarantine"} 1
+packstation_dependency_up{dependency="release"} 1
 packstation_jobs{kind="release",status="waiting"} 1
 packstation_jobs{kind="release",status="running"} 0
 packstation_jobs{kind="scan",scanner="clamav",status="waiting"} 2
@@ -182,6 +199,15 @@ packstation_workers{state="ready"} 1
 packstation_audit_export_oldest_seconds 40
 packstation_self_release_grants 2
 packstation_automatic_release_grants 1
+packstation_stored_files{store="quarantine"} 2
+packstation_stored_files{store="release"} 1
+packstation_stored_bytes{store="quarantine"} 5.000000003e+09
+packstation_stored_bytes{store="release"} 3
+packstation_database_bytes MILLIONS
+packstation_running_transfers{direction="download"} 4
+packstation_running_transfers{direction="upload"} 2
+packstation_transferred_bytes_total{direction="download"} 0
+packstation_transferred_bytes_total{direction="upload"} 7
 packstation_identity_provider_up{provider="default"} 0
 packstation_identity_provider_up{provider="partner"} 1
 packstation_job_failed_attempts_total{kind="release"} 0
@@ -243,6 +269,10 @@ func TestDown(t *testing.T) {
 packstation_dependency_up{dependency="database"} 0
 packstation_dependency_up{dependency="quarantine"} 0
 packstation_dependency_up{dependency="release"} 1
+packstation_running_transfers{direction="download"} 0
+packstation_running_transfers{direction="upload"} 0
+packstation_transferred_bytes_total{direction="download"} 0
+packstation_transferred_bytes_total{direction="upload"} 0
 packstation_job_failed_attempts_total 1
 `
 	if got := lines(t, m); got != want {
@@ -250,5 +280,32 @@ packstation_job_failed_attempts_total 1
 	}
 	if s := log.String(); strings.Count(s, "level=WARN") != 2 || !strings.Contains(s, "no disk") || !strings.Contains(s, "dependency=database") {
 		t.Errorf("the log is\n%s", s)
+	}
+}
+
+// Counting the stored files can take long. The other values don't need it, and the result is kept for a minute.
+func TestStoredFiles(t *testing.T) {
+	db := dbtest.New(t)
+	var log bytes.Buffer
+	m := &Central{DB: db, Stores: map[string]Check{"quarantine": fine, "release": fine}, Failed: &Counter{}, Log: slog.New(slog.NewTextHandler(&log, nil))}
+	without := func(page string) string {
+		return regexp.MustCompile("(?m)^packstation_(stored|database_bytes).*\n").ReplaceAllString(page, "")
+	}
+	all := lines(t, m)
+	dbtest.AsOwner(t, db, "ALTER TABLE objects RENAME TO away") // only this question reads it
+	if got := lines(t, m); without(got) != without(all) || !strings.Contains(got, "packstation_stored_files") || log.Len() > 0 {
+		t.Errorf("within the minute:\n%s\n%s", got, &log)
+	}
+	m.countedAt = m.countedAt.Add(-countAgain)
+	got := lines(t, m)
+	if without(got) != without(all) || strings.Contains(got, "packstation_stored") || !strings.Contains(got, "packstation_database_bytes") {
+		t.Errorf("not counted:\n%s\nwant the others as in\n%s", got, all)
+	}
+	if c, err := m.Current(t.Context()); err != nil || c.NotCounted == nil || !c.Stores["release"].Available || !strings.Contains(log.String(), "cannot count the stored files") {
+		t.Errorf("%v, %v, %v, log: %s", err, c.NotCounted, c.Stores, &log)
+	}
+	dbtest.AsOwner(t, db, "ALTER TABLE away RENAME TO objects")
+	if got := lines(t, m); !strings.Contains(got, "packstation_stored_files") {
+		t.Errorf("counted again:\n%s", got)
 	}
 }

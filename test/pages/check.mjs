@@ -478,7 +478,7 @@ for (const from of ['', '?from=releaser']) for (const block of ['nearest', 'cent
   await run(`ask(false)`);
 }
 await send('ada', '/access/roles/new'); // mistakes
-await walk('ada', '/access/roles/new?from=releaser', '/access/roles/rol_night/edit', '/access/roles/rol_free', '/access/roles/rol_free?delete', '/', '/queue', '/queue/retry', '/queue/all', '/queue/scans', '/workers/cmp_1', '/workers/cmp_1?failed=1', '/workers/cmp_1?remove', '/workers/cmp_4', '/queue/scans?verdict=UNSUPPORTED&until=2020-01-01', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
+await walk('ada', '/access/roles/new?from=releaser', '/access/roles/rol_night/edit', '/access/roles/rol_free', '/access/roles/rol_free?delete', '/', '/queue', '/queue/retry', '/queue/all', '/queue/scans', '/workers/cmp_1', '/workers/cmp_1?failed=1', '/workers/cmp_1?remove', '/workers/cmp_4', '/statistics', '/statistics?period=24h', '/statistics?period=30d', '/queue/scans?verdict=UNSUPPORTED&until=2020-01-01', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
 // The Back link of a file leads to the list with its search, also when the page has loaded again after a button.
 const backTo = async (want, when) => {
   const link = await run(`(({ href, textContent }) => \`\${textContent} \${href.replace(location.origin, '')}\`)(document.querySelector('a.back'))`);
