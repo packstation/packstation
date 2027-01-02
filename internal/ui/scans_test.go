@@ -80,32 +80,32 @@ func TestShowScans(t *testing.T) {
 		},
 		"suspicious": {
 			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", suspicious))),
-			[]string{"Suspicious 28 Dec 2026, 10:06 Finding Heuristics.&lt;b&gt; Scanner", "Needs approval 28 Dec 2026, 10:06, policy-17 Requested"}, []string{"Nothing found", "did not scan all"},
+			[]string{"Suspicious 28 Dec 2026, 10:06 Scanner clamav Version 1.4.3, signatures 27861, 5 h old at the scan Good until 31 Dec 2026, 10:06 Finding Heuristics.&lt;b&gt; Needs approval", "Needs approval 28 Dec 2026, 10:06, policy-17 Requested"}, []string{"Nothing found", "did not scan all"},
 		},
 		"what a finding is about": {
 			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started),
 			grants(aScan("acme", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", `,"findings":[{"code":"Project list","type":"export-control"},{"code":"X","type":"malware"},{"code":"Y","type":"<i>"}]`))),
-			[]string{"Finding export-control: Project list, malware: X, &lt;i&gt;: Y Scanner"}, nil,
+			[]string{"Finding export-control: Project list, malware: X, &lt;i&gt;: Y Needs approval"}, nil,
 		},
 		"unsupported": {
 			"PENDING_RELEASE", decided("unsupported", "null", ""), grants(waits, scanned, received, started),
 			grants(aScan("acme", first, "finished", found("UNSUPPORTED", "2026-12-28T09:06:00Z", `,"coverage_gaps":["Windows installer"]`))),
-			[]string{"Unsupported format 28 Dec 2026, 10:06 Not scanned Windows installer Scanner"}, []string{"Nothing found", "Not fully scanned"},
+			[]string{"Unsupported format 28 Dec 2026, 10:06 Scanner acme Version 1.4.3, signatures 27861, 5 h old at the scan Good until 31 Dec 2026, 10:06 Not scanned Windows installer Needs approval"}, []string{"Nothing found", "Not fully scanned"},
 		},
 		"an earlier unsupported one still counts": {
 			"PENDING_RELEASE", decided("unsupported", "null", ""), grants(waits, scanned, received, started),
 			grants(aScan("acme", second, "finished", found("CLEAN", "2026-12-28T11:02:00Z", "")), aScan("acme", first, "finished", found("UNSUPPORTED", "2026-12-28T09:06:00Z", ""))),
-			[]string{"Unsupported format 28 Dec 2026, 10:06 acme Nothing found 28 Dec 2026, 12:02 acme, earlier Unsupported format 28 Dec 2026, 10:06, still used"}, nil,
+			[]string{"Unsupported format 28 Dec 2026, 10:06 Scanner acme", "Good until 31 Dec 2026, 10:06 acme Nothing found 28 Dec 2026, 12:02 acme, earlier Unsupported format 28 Dec 2026, 10:06, still used"}, nil,
 		},
 		"not fully scanned is worse than unsupported": {
 			"PENDING_RELEASE", decided("unknown", "null", ""), grants(waits, scanned, received, started),
 			grants(aScan("acme", second, "finished", found("UNSUPPORTED", "2026-12-28T11:02:00Z", "")), aScan("acme", first, "finished", found("UNKNOWN", "2026-12-28T09:06:00Z", ""))),
-			[]string{"Not fully scanned 28 Dec 2026, 10:06 acme Unsupported format 28 Dec 2026, 12:02 acme, earlier Not fully scanned"}, nil,
+			[]string{"Not fully scanned 28 Dec 2026, 10:06 Scanner acme", "Good until 31 Dec 2026, 10:06 acme Unsupported format 28 Dec 2026, 12:02 acme, earlier Not fully scanned"}, nil,
 		},
 		"many findings": {
 			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started),
 			grants(aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", `,"coverage_gaps":["g1","g2","g3","g4"],"findings":[{"code":"f1"},{"code":"f2"},{"code":"f3"},{"code":"f4"},{"code":"<f5>"}]`))),
-			[]string{"Not scanned g1, g2, g3, g4 Finding f1, f2, f3 2 more f4 &lt;f5&gt; Scanner"}, nil,
+			[]string{"Not scanned g1, g2, g3, g4 Finding f1, f2, f3 2 more f4 &lt;f5&gt; Needs approval"}, nil,
 		},
 		"many findings of two scanners": {
 			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started),
@@ -115,7 +115,7 @@ func TestShowScans(t *testing.T) {
 		"two scanners": {
 			"PENDING_RELEASE", decided("rule", "all <b>", ""), grants(waits, scanned, received, started),
 			grants(aScan("yara", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", "")), aScan("clamav", first, "finished", found("UNKNOWN", "2026-12-28T09:06:00Z", `,"coverage_gaps":["Content above 2 GB"]`))),
-			[]string{"Not fully scanned 28 Dec 2026, 10:06 clamav Not fully scanned Content above 2 GB yara Nothing found Scanner", "Rule all &lt;b&gt;"}, nil,
+			[]string{"Not fully scanned 28 Dec 2026, 10:06 Scanner clamav Version 1.4.3, signatures 27861, 5 h old at the scan Scanner yara Version 1.4.3, signatures 27861, 5 h old at the scan Good until 31 Dec 2026, 10:06 clamav Not fully scanned Content above 2 GB yara Nothing found Needs approval", "Rule all &lt;b&gt;"}, nil,
 		},
 		"verdict of a newer version": {
 			"PENDING_RELEASE", decided("other", "null", ""), grants(waits, scanned, received, started), grants(aScan("clamav", first, "finished", found("ODD", "2026-12-28T09:06:00Z", ""))),
@@ -124,21 +124,21 @@ func TestShowScans(t *testing.T) {
 		"malware": {
 			"REJECTED", decided("malicious", "null", ""), grants(step("EVALUATING", "REJECTED", "2026-12-28T09:06:00Z", "policy", "clamav found malware."), scanned, received, started),
 			grants(aScan("clamav", first, "finished", found("MALICIOUS", "2026-12-28T09:06:00Z", `,"findings":[{"code":"Win.Sample","type":"malware"},{"code":"A","type":"credential"}]`))),
-			[]string{"Malware found 28 Dec 2026, 10:06 Finding Win.Sample, credential: A", "Rejected by policy 28 Dec 2026, 10:06, policy-17"}, []string{"clamav found malware", "Good until", "Scan again"},
+			[]string{"Malware found 28 Dec 2026, 10:06 Scanner clamav Version 1.4.3, signatures 27861, 5 h old at the scan Finding Win.Sample, credential: A", "Rejected by policy 28 Dec 2026, 10:06, policy-17"}, []string{"clamav found malware", "Good until", "Scan again"},
 		},
 		"malware before the other scanner was done": {
 			"REJECTED", decided("malicious", "null", ""), grants(step("EVALUATING", "REJECTED", "2026-12-28T09:06:00Z", "policy", "clamav found malware."), scanned, received, started),
 			grants(aScan("yara", first, "cancelled", `"error":null,"evidence":null`), aScan("clamav", first, "finished", found("MALICIOUS", "2026-12-28T09:06:00Z", `,"findings":[{"code":"Win.Sample"}]`))),
-			[]string{"Malware found 28 Dec 2026, 10:06 clamav Malware found Win.Sample yara Interrupted", "Rejected by policy 28 Dec 2026, 10:06, policy-17"}, []string{"Failed", "incomplete", "Scan again"},
+			[]string{"Malware found 28 Dec 2026, 10:06 Scanner clamav Version 1.4.3, signatures 27861, 5 h old at the scan clamav Malware found Win.Sample yara Interrupted", "Rejected by policy 28 Dec 2026, 10:06, policy-17"}, []string{"Failed", "incomplete", "Scan again"},
 		},
 		"failed": {
 			"INSPECTION_FAILED", "", grants(failed, received, started), grants(noAnswer, aScan("yara", first, "finished", found("CLEAN", "2026-12-28T09:05:00Z", ""))),
-			[]string{"Scan incomplete 28 Dec 2026, 10:06 clamav Failed There was no answer in time, 3 attempts yara Nothing found", "Scan again"}, []string{"could not scan the file"},
+			[]string{"Scan incomplete 28 Dec 2026, 10:06 Scanner yara", "at the scan clamav Failed There was no answer in time, 3 attempts yara Nothing found", "Scan again"}, []string{"could not scan the file"},
 		},
 		"result that cannot be used": {
 			"INSPECTION_FAILED", decided("signatures_too_old", "null", ""), grants(step("EVALUATING", "INSPECTION_FAILED", "2026-12-28T09:06:00Z", "policy", "clamav scanned the file with signatures that are too old."), scanned, received, started),
 			grants(aScan("clamav", first, "finished", found("CLEAN", "2026-12-28T09:06:00Z", ""))),
-			[]string{"Scan incomplete 28 Dec 2026, 10:06 clamav scanned the file with signatures that are too old. clamav Nothing found", "Scan again"}, nil,
+			[]string{"Scan incomplete 28 Dec 2026, 10:06 clamav scanned the file with signatures that are too old. Scanner clamav Version 1.4.3, signatures 27861, 5 h old at the scan clamav Nothing found", "Scan again"}, nil,
 		},
 		"waiting for a new scan": {
 			"QUARANTINED", "", grants(again, failed, received, started), grants(aScan("clamav", second, "waiting", `"error":null,"evidence":null`), noAnswer),
@@ -157,7 +157,7 @@ func TestShowScans(t *testing.T) {
 		"an earlier result still counts": {
 			"PENDING_RELEASE", decided("suspicious", "null", ""), grants(waits, scanned, received, started),
 			grants(aScan("clamav", second, "finished", found("CLEAN", "2026-12-28T11:02:00Z", "")), aScan("clamav", first, "finished", found("SUSPICIOUS", "2026-12-28T09:06:00Z", suspicious)), aScan("old", first, "finished", found("UNKNOWN", "2026-12-28T09:06:00Z", ""))),
-			[]string{"Suspicious 28 Dec 2026, 10:06 clamav Nothing found 28 Dec 2026, 12:02 clamav, earlier Suspicious 28 Dec 2026, 10:06, Heuristics.&lt;b&gt;, still used old Not fully scanned Scanner"}, []string{"Earlier scans"},
+			[]string{"Suspicious 28 Dec 2026, 10:06 Scanner clamav", "Scanner old Version 1.4.3, signatures 27861, 5 h old at the scan Good until 31 Dec 2026, 10:06 clamav Nothing found 28 Dec 2026, 12:02 clamav, earlier Suspicious 28 Dec 2026, 10:06, Heuristics.&lt;b&gt;, still used old Not fully scanned Needs approval"}, []string{"Earlier scans"},
 		},
 		"an earlier result after the decision": {
 			"REJECTED", decided("suspicious", "null", ""), grants(step("PENDING_RELEASE", "REJECTED", "2026-12-28T10:00:00Z", "person", "No"), waits, scanned, received, started),
@@ -188,7 +188,7 @@ func TestResultThatDecided(t *testing.T) {
 		return strings.Replace(decided(code, "null", ""), `"reason":{`, `"reason":{"scanner":"`+scanner+`",`, 1)
 	}
 	rejected := step("EVALUATING", "REJECTED", at, "policy", "")
-	const rows = " 28 Dec 2026, 10:06 acme Unsupported format clamav Suspicious"
+	const rows = " 28 Dec 2026, 10:06 Scanner acme"
 	for name, c := range map[string]struct{ state, evaluation, last, want, setting string }{
 		"the less serious one":     {"REJECTED", by("acme", "unsupported"), rejected, "Unsupported format" + rows, "acme, unsupported format: Reject"},
 		"the more serious one":     {"REJECTED", by("clamav", "suspicious"), rejected, "Suspicious" + rows, "clamav, suspicious: Reject"},
@@ -203,7 +203,7 @@ func TestResultThatDecided(t *testing.T) {
 			itsScans: grants(aScan("acme", first, "finished", found("UNSUPPORTED", at, "")), aScan("clamav", first, "finished", found("SUSPICIOUS", at, ""))),
 		})
 		page := text(ask(h, "GET", "/files/sub_1"))
-		has(t, name, page, "0a08 "+c.want)
+		has(t, name, page, "0a08 "+c.want, "acme Unsupported format clamav Suspicious")
 		if c.setting != "" {
 			has(t, name, page, "Rejected by policy 28 Dec 2026, 10:06, policy-17 "+c.setting)
 		} else {
@@ -343,7 +343,7 @@ func TestDurationAndWorker(t *testing.T) {
 		scanBy(here, aScan("clamav", second, "finished", from("2026-12-28T11:01:48Z", "2026-12-28T11:02:00Z"))), scanBy(here, noAnswer),
 		scanBy(gone, aScan("clamav", first, "finished", from("2026-12-28T09:04:15Z", "2026-12-28T09:06:00Z"))), scanBy("null", aScan("yara", first, "finished", from(first, first))))}
 	h, _, _ := newUI(t, answers)
-	has(t, "releaser", text(ask(h, "GET", "/files/sub_1")), "at the scan 12 s on scan-&lt;1&gt; yara Version", "less than 1 s Earlier scans", "3 attempts, on scan-&lt;1&gt;", "28 Dec 2026, 10:06, 1 min 45 s on scan-0, removed")
+	has(t, "releaser", text(ask(h, "GET", "/files/sub_1")), "at the scan, 12 s on scan-&lt;1&gt; Scanner yara Version", "at the scan, less than 1 s clamav Nothing found", "3 attempts, on scan-&lt;1&gt;", "28 Dec 2026, 10:06, 1 min 45 s on scan-0, removed")
 	hasNot(t, "releaser", ask(h, "GET", "/files/sub_1").Body.String(), `href="/workers`)
 	for from, to := range map[string]string{`"name":"scan-<1>"`: `"id":"cmp_1","name":"scan-<1>"`, `"name":"scan-0"`: `"id":"cmp_0","name":"scan-0"`} { // for somebody who can manage workers
 		answers[itsScans] = strings.ReplaceAll(answers[itsScans], from, to)

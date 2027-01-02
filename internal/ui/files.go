@@ -625,9 +625,9 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 		case "EVALUATING":
 			if found := f.deciding(done); i == ended && found != nil {
 				r := stop{Head: *found, Time: u.at(c.At)}
-				u.showScans(&r, done, true, full, f.undecided())
-				if e := f.Evaluation; full && f.State == "PENDING_RELEASE" && e != nil && e.ValidUntil != nil && len(r.Folded) > 0 && r.Folded[0].Name == "Scanner" {
-					r.Folded[0].Rows = append(r.Folded[0].Rows, row{Name: "Good until", Text: u.at(*e.ValidUntil)})
+				scanners := u.showScans(&r, done, true, full, f.undecided())
+				if e := f.Evaluation; full && f.State == "PENDING_RELEASE" && e != nil && e.ValidUntil != nil {
+					r.Rows = slices.Insert(r.Rows, scanners, row{Name: "Good until", Text: u.at(*e.ValidUntil)})
 				}
 				stops = append(stops, r)
 			}
