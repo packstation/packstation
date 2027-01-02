@@ -36,7 +36,8 @@
 {{template "rows" .Where}}
 {{if .Another}}<div class="notice t-wait">{{template "icon" "person"}}<div><strong>{{if .NotToMe}}{{.NotToMe}}{{else if $.Page.NotMine}}{{template "says" $.Page.NotMine}}{{else}}Someone else has to confirm the release of your file{{end}}</strong></div></div>
 {{else if .Confirm}}<p>It could have been revoked since the backup</p>
-{{else if and .Paused (not .Revoke)}}<p>A releaser has to confirm it before it can be downloaded again</p>{{end}}
+{{else if and .Paused (not .Revoke)}}<p>A releaser has to confirm it before it can be downloaded again</p>
+{{else if .NotByMe}}<p>You released it yourself, so you can't download it through your group</p>{{end}}
 {{if or .Open .Confirm .Revoke}}<div class="row">{{if .Open}}<a class="btn btn-primary" href="{{.Address}}">{{template "icon" "download"}}Download</a>{{end}}{{if .Confirm}}<a data-asks class="btn btn-primary" id="confirm" href="{{$.Page.Address}}?confirm">Confirm Release</a>{{end}}{{if .Revoke}}<a data-asks class="btn btn-stop" id="revoke" href="{{$.Page.Address}}?revoke">Revoke</a>{{end}}</div>{{end}}{{end}}
 {{with .Next}}{{template "rows" .}}{{end}}
 {{if .Another}}{{template "another" .}}{{end}}

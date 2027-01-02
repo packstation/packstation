@@ -327,6 +327,33 @@ func TestDamagedDownload(t *testing.T) {
 	t.Error("a part was sent, and the connection goes on")
 }
 
+// Who released a file cannot always download it through a group of their own. The page says so, and only if that is the reason.
+func TestWhyReleaserCannotDownload(t *testing.T) {
+	const why, refused, byRob = "You released it yourself, so you can't download it through your group", `,"downloadable":false`, `,"released_by":{"id":"usr_9","name":"Rob"}`
+	inOps := strings.Replace(aRevoker, `"permissions"`, `"groups":[{"id":"grp_2","name":"ops"}],"permissions"`, 1)
+	for name, c := range map[string]struct {
+		me, release string
+		says        bool
+	}{
+		"their group":            {inOps, rel("active", forOps+"0"+refused+byRob), true},
+		"everyone":               {aRevoker, rel("active", strings.Replace(forOps, `"name":"ops"`, `"name":"local:everyone"`, 1)+"0"+refused+byRob), true},
+		"the policy allows it":   {inOps, rel("active", forOps+"0"+byRob), false},
+		"somebody else released": {inOps, rel("active", forOps+"0"+refused+`,"released_by":{"id":"usr_5","name":"Sam"}`), false},
+		"by policy":              {inOps, rel("active", forOps+"0"+refused), false},
+		"another group":          {aRevoker, rel("active", forOps+"0"+refused+byRob), false},
+		"another place":          {inOps, rel("active", forOps+"0"+refused+byRob+`,"destination":"lab"`), false},
+		"paused":                 {inOps, rel("paused", forOps+"0"+refused+byRob), false},
+		"expired":                {inOps, rel("expired", forOps+"0"+refused+byRob), false},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, oneFile: "200 " + sub("sub_1", "RELEASED", "a.bin", itsRelease), itsHistory: grants(isReleased, hasStarted, needsApproval, scanned, received, started), itsScans: grants(isClean), sameContent: noGrants, oneRelease: "200 " + c.release, itsReleases: grants(c.release)})
+		if c.says {
+			has(t, name, text(ask(h, "GET", "/files/sub_1")), why+" Revoke")
+		} else {
+			hasNot(t, name, text(ask(h, "GET", "/files/sub_1")), why)
+		}
+	}
+}
+
 func TestReleasedFile(t *testing.T) {
 	revoked := byUser(step("RELEASED", "REVOKED", "2026-12-28T11:30:00Z", "person", "Wrong version"), "usr_9", "Rob")
 	for name, c := range map[string]struct {

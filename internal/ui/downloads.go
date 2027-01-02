@@ -251,6 +251,7 @@ type released struct {
 	Wish    string     // of the uploader, if it does not end then
 	Where   []row      // empty unless it is active
 	Open    bool       // for a download now
+	NotByMe bool       // the person who asks released it to a group of theirs, and cannot download it through that one
 	Answers []answered // of the releaser
 	Revoke  bool       // it can be revoked
 
@@ -301,6 +302,8 @@ func (v *visit) released(f file) (*released, error) {
 	}
 	if r.Status == "active" {
 		out.Where = []row{{Name: place(r.Place), State: &condition{"tick", "ok", "Since " + v.at(r.Since)}}}
+		out.NotByMe = !r.Downloadable && r.Place == "central" && r.By != nil && r.By.ID == v.me.ID && r.Audience != nil &&
+			slices.ContainsFunc(r.Audience.Groups, func(g group) bool { return v.me.in(g.Name) })
 	}
 	out.Revoke = (r.Status == "active" || out.Paused) && v.me.can("releases:revoke") && v.me.covers("releases:revoke", f)
 	return out, nil
