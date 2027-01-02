@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"log/slog"
 	"net"
@@ -22,6 +23,7 @@ const (
 // connection.
 type publicCertificate struct {
 	address, host string
+	roots         *x509.CertPool // only in tests. Without it, those of the system.
 	end           atomic.Pointer[time.Time]
 }
 
@@ -75,20 +77,18 @@ func (c *publicCertificate) watchWith(ctx context.Context, log *slog.Logger, rea
 	}
 }
 
-// read only makes the TLS handshake. It sends no request and uses nothing but the date, so the certificate does not have to be a
-// trusted one.
+// read only makes the TLS handshake and sends no request. It needs nothing but the date, so the certificate does not have to be a
+// trusted one: if the check refuses it, the error has the certificate.
 func (c *publicCertificate) read(ctx context.Context) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, publicLimit)
 	defer cancel()
-	d := tls.Dialer{Config: &tls.Config{ServerName: c.host, InsecureSkipVerify: true}} //nolint:gosec // see above
+	d := tls.Dialer{Config: &tls.Config{ServerName: c.host, RootCAs: c.roots, MinVersion: tls.VersionTLS12}}
 	conn, err := d.DialContext(ctx, "tcp", c.address)
-	if err != nil {
+	if refused := (*tls.CertificateVerificationError)(nil); errors.As(err, &refused) {
+		return refused.UnverifiedCertificates[0].NotAfter, nil
+	} else if err != nil {
 		return time.Time{}, err
 	}
 	defer conn.Close() //nolint:errcheck // nothing was sent
-	state := conn.(*tls.Conn).ConnectionState()
-	if len(state.PeerCertificates) == 0 {
-		return time.Time{}, errors.New("the server has sent no certificate")
-	}
-	return state.PeerCertificates[0].NotAfter, nil
+	return conn.(*tls.Conn).ConnectionState().PeerCertificates[0].NotAfter, nil
 }

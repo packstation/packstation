@@ -3,8 +3,15 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +21,58 @@ import (
 	"testing/synctest"
 	"time"
 )
+
+// The date comes from every certificate, also from one that the check refuses.
+func TestPublicCertificateUntrusted(t *testing.T) {
+	future, past := time.Now().Add(time.Hour).Truncate(time.Second), time.Now().Add(-time.Hour).Truncate(time.Second)
+	for name, tt := range map[string]struct {
+		host    string
+		end     time.Time
+		trusted bool
+		refusal any // nil: the check accepts it
+	}{
+		"trusted":    {"127.0.0.1", future, true, nil},
+		"private CA": {"127.0.0.1", future, false, new(x509.UnknownAuthorityError)},
+		"expired":    {"127.0.0.1", past, true, new(x509.CertificateInvalidError)},
+		"other name": {"127.0.0.2", future, true, new(x509.HostnameError)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			template := &x509.Certificate{SerialNumber: big.NewInt(1), IPAddresses: []net.IP{net.ParseIP(tt.host)}, NotBefore: past.Add(-time.Hour), NotAfter: tt.end, IsCA: true, BasicConstraintsValid: true}
+			der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cert, err := x509.ParseCertificate(der)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := httptest.NewUnstartedServer(http.NotFoundHandler())
+			s.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
+			s.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+			s.StartTLS()
+			defer s.Close()
+			c := newPublicCertificate(s.URL)
+			if c.roots = x509.NewCertPool(); tt.trusted {
+				c.roots.AddCert(cert)
+			}
+
+			conn, err := tls.Dial("tcp", c.address, &tls.Config{ServerName: c.host, RootCAs: c.roots, MinVersion: tls.VersionTLS12}) //nolint:noctx // it ends with the test
+			if err == nil {
+				_ = conn.Close()
+			}
+			if tt.refusal == nil && err != nil || tt.refusal != nil && !errors.As(err, tt.refusal) {
+				t.Fatalf("the certificate is not the one for this test: %v", err)
+			}
+			if end, err := c.read(t.Context()); err != nil || !end.Equal(tt.end) {
+				t.Errorf("got %v, %v, want %v", end, err, tt.end)
+			}
+		})
+	}
+}
 
 // The certificate is one that nobody trusts, and the server gets no request.
 func TestPublicCertificate(t *testing.T) {
