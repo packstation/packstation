@@ -44,7 +44,7 @@ func TestAudit(t *testing.T) {
 	if q := f.got[len(f.got)-1].URL.Query(); q.Get("submission_id") != "s-1" {
 		t.Errorf("asked for %v", q)
 	}
-	has(t, "hash", ask(h, "GET", "/audit?event=e-2").Body.String(), `href="/audit?file=ab12">All events of this hash`, `id="sha">ab12</span>`, `data-copies="sha"`)
+	has(t, "hash", ask(h, "GET", "/audit?event=e-2").Body.String(), `href="/audit?file=ab12">All events of this hash`, `id="sha-e-2">ab12</span>`, `data-copies="sha-e-2"`)
 	hasNot(t, "already by hash", text(ask(h, "GET", "/audit?event=e-2&file=ab12")), "All events of this hash")
 	hasNot(t, "no hash", text(ask(h, "GET", "/audit?event=e-3")), "All events of this")
 }

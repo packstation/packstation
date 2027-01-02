@@ -72,6 +72,7 @@ await navigation.navigationMarksAClick();
 await navigation.listsChangeInTheirPlace();
 await navigation.stateAppliesAtOnce();
 await navigation.otherAnswersLoadThePage();
+await navigation.eventsOpenInTheirPlace();
 await navigation.backAfterAListInItsPlace();
 await uploads.copyButtons();
 await navigation.backFromAuditAndFromNowhere(eventsOfAFile);
