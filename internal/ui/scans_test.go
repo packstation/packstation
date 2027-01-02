@@ -188,19 +188,26 @@ func TestResultThatDecided(t *testing.T) {
 	}
 	rejected := step("EVALUATING", "REJECTED", at, "policy", "")
 	const rows = " 28 Dec 2026, 10:06 acme Unsupported format clamav Suspicious"
-	for name, c := range map[string]struct{ state, evaluation, last, want string }{
-		"the less serious one":     {"REJECTED", by("acme", "unsupported"), rejected, "Unsupported format" + rows},
-		"the more serious one":     {"REJECTED", by("clamav", "suspicious"), rejected, "Suspicious" + rows},
-		"a person decides":         {"PENDING_RELEASE", by("clamav", "suspicious"), waits, "Suspicious" + rows},
-		"a rule":                   {"REJECTED", decided("rule", "no-exe", ""), rejected, "Suspicious" + rows},
-		"a result that is too old": {"REJECTED", by("acme", "evidence_too_old"), rejected, "Suspicious" + rows},
-		"not evaluated":            {"REJECTED", "", rejected, "Suspicious" + rows},
+	for name, c := range map[string]struct{ state, evaluation, last, want, setting string }{
+		"the less serious one":     {"REJECTED", by("acme", "unsupported"), rejected, "Unsupported format" + rows, "acme, unsupported format: Reject"},
+		"the more serious one":     {"REJECTED", by("clamav", "suspicious"), rejected, "Suspicious" + rows, "clamav, suspicious: Reject"},
+		"not fully scanned":        {"REJECTED", by("acme", "unknown"), rejected, "Not fully scanned" + rows, "acme, not fully scanned: Reject"},
+		"a person decides":         {"PENDING_RELEASE", by("clamav", "suspicious"), waits, "Suspicious" + rows, ""},
+		"a rule":                   {"REJECTED", decided("rule", "no-exe", ""), rejected, "Suspicious" + rows, "Rule no-exe"},
+		"a result that is too old": {"REJECTED", by("acme", "evidence_too_old"), rejected, "Suspicious" + rows, ""},
+		"not evaluated":            {"REJECTED", "", rejected, "Suspicious" + rows, ""},
 	} {
 		h, _, _ := newUI(t, map[string]string{
 			"GET /api/v1/me": aReleaser, oneFile: "200 " + sub("sub_1", c.state, "a.bin", c.evaluation), itsHistory: grants(c.last, scanned, received, started), sameContent: noGrants,
 			itsScans: grants(aScan("acme", first, "finished", found("UNSUPPORTED", at, "")), aScan("clamav", first, "finished", found("SUSPICIOUS", at, ""))),
 		})
-		has(t, name, text(ask(h, "GET", "/files/sub_1")), "0a08 "+c.want)
+		page := text(ask(h, "GET", "/files/sub_1"))
+		has(t, name, page, "0a08 "+c.want)
+		if c.setting != "" {
+			has(t, name, page, "Rejected by policy 28 Dec 2026, 10:06, policy-17 "+c.setting)
+		} else {
+			hasNot(t, name, page, ": Reject")
+		}
 	}
 }
 

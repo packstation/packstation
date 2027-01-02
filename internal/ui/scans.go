@@ -49,6 +49,14 @@ type evaluation struct {
 	LongestEnd *int64     `json:"max_expires_after"`     // seconds, nil: the policy has no limit
 }
 
+// setting is the one of a scanner that rejected the file, in the words of the page Policy. It is empty if something else did.
+func (e *evaluation) setting() string {
+	if e.Reason.Scanner == "" || !slices.Contains([]string{"suspicious", "unknown", "unsupported"}, e.Reason.Code) {
+		return ""
+	}
+	return e.Reason.Scanner + ", " + lowerFirst(verdictOf(strings.ToUpper(e.Reason.Code)).Text) + ": " + outcomes["deny"]
+}
+
 // because says what decided. It is empty if the result of the scan did, which is shown above it.
 func (e *evaluation) because() string {
 	switch {
