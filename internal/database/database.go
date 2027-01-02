@@ -6,7 +6,9 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"strings"
 	"time"
 
@@ -86,6 +88,14 @@ func open(ctx context.Context, url string, accept func(context.Context, *pgx.Con
 		cfg.MaxConns = maxConns
 	}
 	limitConnect(cfg.ConnConfig)
+	dial := cfg.ConnConfig.DialFunc
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return markedConn{conn}, nil
+	}
 	if _, set := cfg.ConnConfig.RuntimeParams["statement_timeout"]; !set {
 		cfg.ConnConfig.RuntimeParams["statement_timeout"] = statementTimeout
 	}
@@ -257,4 +267,58 @@ func migrations() ([]string, error) {
 // Contains returns the pattern that finds text anywhere with LIKE or ILIKE.
 func Contains(text string) string {
 	return "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(text) + "%"
+}
+
+// connError marks a network error from a PostgreSQL connection so Unavailable can tell it apart from the same errors
+// coming from a client, storage or a scanner.
+type connError struct{ err error }
+
+func (e *connError) Error() string { return e.err.Error() }
+func (e *connError) Unwrap() error { return e.err }
+
+type markedConn struct{ net.Conn }
+
+func (c markedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	return n, markConnError(err)
+}
+
+func (c markedConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	return n, markConnError(err)
+}
+
+func markConnError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return err // pgconn uses timeouts to tell a canceled context from a dead connection, and crypto/tls checks net.Error directly
+	}
+	if errors.Is(err, io.EOF) {
+		// Wrap as io.ErrUnexpectedEOF so neither crypto/tls nor pgproto3 replaces it with a bare sentinel.
+		return &connError{io.ErrUnexpectedEOF}
+	}
+	return &connError{err}
+}
+
+// Unavailable reports whether err means the database could not be reached, ran out of resources or time, or lost its
+// connection. A canceled context is not treated as an unavailable database.
+//
+// If the server ends a TLS session with an orderly close_notify alert, crypto/tls returns a bare io.EOF without reading
+// again from the wrapped connection; Unavailable returns false for that error so it cannot be confused with an EOF from
+// a client, storage or a scanner.
+func Unavailable(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, pgconn.ErrConnClosed) || pgconn.Timeout(err) {
+		return true
+	}
+	var broken *connError
+	var connect *pgconn.ConnectError
+	var pg *pgconn.PgError
+	return errors.As(err, &broken) || errors.As(err, &connect) ||
+		errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "57") || strings.HasPrefix(pg.Code, "53") || strings.HasPrefix(pg.Code, "08"))
 }
