@@ -82,6 +82,8 @@ The metrics contain no names of users, files, groups or workers, no IDs and no a
 | `packstation_transferred_bytes_total` | `direction`: `upload`, `download` | Size of the complete uploads and downloads since the start |
 | `packstation_cleanup_age_seconds` | `store`: `quarantine`, `release` | Time since the last successful cleanup, or since the start. The cleanup runs every hour and deletes files whose time is over. |
 
+If Packstation serves HTTPS itself with a certificate from a private CA, reading `public` also logs `TLS handshake error` with `bad certificate` once an hour. This does not affect users. To avoid it, [trust the CA](reverse-proxy.md#trust-a-private-ca).
+
 If a reverse proxy terminates TLS, there is no `tls` certificate. `public` is then the certificate of the proxy.
 
 ## Worker
