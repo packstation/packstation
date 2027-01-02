@@ -32,7 +32,8 @@ const (
 	Lifetime    = 30 * 24 * time.Hour
 	RenewBefore = 10 * 24 * time.Hour
 
-	caYears = 10
+	// DefaultCALifetime is 10 years without the leap days.
+	DefaultCALifetime = 87600 * time.Hour
 	// skew is how far the clock of the other side can be behind.
 	skew = 5 * time.Minute
 	// maxRequest is far above a certificate request with an ML-DSA-65 key, which has about 5 KB.
@@ -48,20 +49,26 @@ type CA struct {
 	key         *mldsa.PrivateKey
 }
 
-// Create makes a new CA and writes it to path. It never replaces a file: the error is then fs.ErrExist.
+// Create makes a new CA with the default lifetime and writes it to path. It never replaces a file: the error is then
+// fs.ErrExist.
 func Create(path string, now time.Time) (*CA, error) {
-	return create(path, now, os.Link) // a rename would replace a file that is there
+	return CreateUntil(path, now, End(now, DefaultCALifetime))
 }
 
-// Replace is like Create, but it replaces the file.
-func Replace(path string, now time.Time) (*CA, error) { return create(path, now, os.Rename) }
+// CreateUntil is like Create, for a CA that ends at another time.
+func CreateUntil(path string, now, end time.Time) (*CA, error) {
+	return create(path, now, end, os.Link) // a rename would replace a file that is there
+}
 
-func create(path string, now time.Time, place func(from, to string) error) (*CA, error) {
+// Replace is like CreateUntil, but it replaces the file.
+func Replace(path string, now, end time.Time) (*CA, error) { return create(path, now, end, os.Rename) }
+
+func create(path string, now, end time.Time, place func(from, to string) error) (*CA, error) {
 	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, err
 	}
-	cert, err := selfSigned(nil, key, now)
+	cert, err := selfSigned(nil, key, now, end)
 	if err != nil {
 		return nil, err
 	}
@@ -70,10 +77,10 @@ func create(path string, now time.Time, place func(from, to string) error) (*CA,
 }
 
 // selfSigned makes the certificate of a CA. A new one has no name yet.
-func selfSigned(name []byte, key *mldsa.PrivateKey, now time.Time) (*x509.Certificate, error) {
+func selfSigned(name []byte, key *mldsa.PrivateKey, now, end time.Time) (*x509.Certificate, error) {
 	return sign(&x509.Certificate{
 		RawSubject: name, Subject: pkix.Name{CommonName: "Packstation internal CA"},
-		NotBefore: now.Add(-skew), NotAfter: End(now),
+		NotBefore: now.Add(-skew), NotAfter: end,
 		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
 	}, nil, key.Public(), key)
 }
@@ -89,7 +96,9 @@ func (ca *CA) write(path string, place func(from, to string) error) error {
 }
 
 // End returns when a CA that is created now ends. A certificate has no fractions of a second.
-func End(now time.Time) time.Time { return now.AddDate(caYears, 0, 0).Truncate(time.Second) }
+func End(now time.Time, lifetime time.Duration) time.Time {
+	return now.Add(lifetime).Truncate(time.Second)
+}
 
 // Load reads a CA that Create has written.
 func Load(path string) (*CA, error) {

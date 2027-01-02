@@ -26,6 +26,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/packstation/packstation/internal/network"
+	"github.com/packstation/packstation/internal/pki"
 	"github.com/packstation/packstation/internal/yamlline"
 )
 
@@ -83,6 +84,8 @@ type UI struct {
 // Internal is the port for workers.
 type Internal struct {
 	Listen string `yaml:"listen"` // (PACKSTATION_INTERNAL_LISTEN)
+	// CALifetime is for a CA that is created or renewed from now on (PACKSTATION_INTERNAL_CA_LIFETIME).
+	CALifetime time.Duration `yaml:"caLifetime"`
 }
 
 // TLS is the certificate of the public API. Without it, the API is plain HTTP.
@@ -278,10 +281,11 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			OIDC:    OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: defaultScopes()},
 			Session: Session{Idle: time.Hour, Max: 12 * time.Hour},
 		},
-		Jobs:    Jobs{MaxScanTime: 45 * time.Minute, Attempts: 3, KeepAttempts: 30 * 24 * time.Hour},
-		Uploads: Uploads{MaxBytes: maxFile, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, Timeout: time.Hour, KeepFinished: 7 * 24 * time.Hour, KeepWaiting: 30 * 24 * time.Hour},
-		UI:      UI{TimeZone: "UTC"},
-		Worker:  Worker{Parallel: 1},
+		Jobs:     Jobs{MaxScanTime: 45 * time.Minute, Attempts: 3, KeepAttempts: 30 * 24 * time.Hour},
+		Uploads:  Uploads{MaxBytes: maxFile, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, Timeout: time.Hour, KeepFinished: 7 * 24 * time.Hour, KeepWaiting: 30 * 24 * time.Hour},
+		UI:       UI{TimeZone: "UTC"},
+		Worker:   Worker{Parallel: 1},
+		Internal: Internal{CALifetime: pki.DefaultCALifetime},
 	}
 	if path != "" {
 		data, err := os.ReadFile(path) // #nosec G304 -- the operator names the file
@@ -414,6 +418,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 	}
 	for name, field := range map[string]*time.Duration{
 		"PACKSTATION_TLS_HSTS_MAX_AGE":      cfg.TLS.HSTSMaxAge,
+		"PACKSTATION_INTERNAL_CA_LIFETIME":  &cfg.Internal.CALifetime,
 		"PACKSTATION_JOBS_KEEP_ATTEMPTS":    &cfg.Jobs.KeepAttempts,
 		"PACKSTATION_JOBS_MAX_SCAN_TIME":    &cfg.Jobs.MaxScanTime,
 		"PACKSTATION_SESSION_IDLE":          &cfg.Auth.Session.Idle,
@@ -535,6 +540,9 @@ func (c Config) Socket() string {
 }
 
 func (c Config) validate() error {
+	if c.Internal.CALifetime < pki.MinLifetime {
+		return fmt.Errorf("internal: caLifetime must be at least %dh", int(pki.MinLifetime.Hours()))
+	}
 	if strings.HasPrefix(c.Listen, "unix:") {
 		if !filepath.IsAbs(c.Socket()) {
 			return fmt.Errorf("listen: %q is not like unix:///run/packstation/http.sock", c.Listen)

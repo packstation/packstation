@@ -70,12 +70,13 @@ Workers connect to Central Packstation on a separate port. Users don't need acce
 | Setting | Variable | Default | Description |
 |---|---|---|---|
 | `internal.listen` | `PACKSTATION_INTERNAL_LISTEN` | | Address of the port, for example `:9443` |
+| `internal.caLifetime` | `PACKSTATION_INTERNAL_CA_LIFETIME` | `87600h` | Lifetime of a new or renewed CA, at least `1440h` (60 days). To change the CA that you have, [renew it](ca.md#renew-the-ca). |
 | `keysDir` | `PACKSTATION_KEYS_DIR` | | Directory for the CA (`ca.pem`) and the key for [local users](local-users.md) (`local.key`). `packstation init` creates both, and keeps files that are already there. To start `packstation serve` before `packstation init`, create them with `packstation ca create`. |
 
-Set both or neither. Without them, you cannot register [workers](workers.md). If `ca.pem` is missing or unusable, Packstation does not start.
+Set `internal.listen` and `keysDir`, or neither. Without them, you cannot register [workers](workers.md). If `ca.pem` is missing or unusable, Packstation does not start.
 
 - `ca.pem` contains the private key. Include it in your backup, and keep it readable only for the user that runs Packstation (mode `0600`). Packstation refuses the file otherwise.
-- The CA is valid for 10 years, and the certificate of a worker for 30 days. Workers renew their certificates automatically.
+- By default, the CA is valid for 10 years. The certificate of a worker is valid for 30 days. Workers renew their certificates automatically.
 - You can [renew the CA](ca.md#renew-the-ca), or [let your company sign it](ca.md#let-your-company-sign-the-ca). Workers don't have to join again.
 - You can [replace the CA](after-a-compromise.md#replace-the-ca) at any time, for example if `ca.pem` was stolen or lost. Every worker then has to join again.
 - You can't import a CA that was created somewhere else. Packstation always creates the key itself. The certificate for browsers can be from any CA, see [TLS](#tls). If your identity provider, LDAP server or S3 server has a certificate from a private CA, see [Trust a private CA](reverse-proxy.md#trust-a-private-ca).

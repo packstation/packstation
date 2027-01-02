@@ -109,8 +109,8 @@ func certificatesIn(content []byte) (all []*x509.Certificate, err error) {
 }
 
 // Renewed returns the CA with a new certificate that Packstation signs. Key and name stay, so it is no help after a theft.
-func (ca *CA) Renewed(now time.Time) (*CA, error) {
-	cert, err := selfSigned(ca.Certificate.RawSubject, ca.key, now)
+func (ca *CA) Renewed(now, end time.Time) (*CA, error) {
+	cert, err := selfSigned(ca.Certificate.RawSubject, ca.key, now, end)
 	if err != nil {
 		return nil, err
 	}

@@ -141,18 +141,19 @@ func TestSignedCA(t *testing.T) {
 func TestRenewedCA(t *testing.T) {
 	ca := newCA(t)
 	later := start.AddDate(9, 0, 0)
+	end := later.AddDate(1, 0, 0)
 	cert := ca.client(t, worker, later)
-	next, err := ca.signedBy(t, func(*x509.Certificate) {}).Renewed(later)
+	next, err := ca.signedBy(t, func(*x509.Certificate) {}).Renewed(later, end)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !Same(ca.Certificate, next.Certificate) || next.Signed() || !next.Certificate.NotAfter.Equal(End(later)) || next.Check(later) != nil {
+	if !Same(ca.Certificate, next.Certificate) || next.Signed() || !next.Certificate.NotAfter.Equal(end) || next.Check(later) != nil {
 		t.Errorf("renewed: %v until %v", next.Certificate.Subject, next.Certificate.NotAfter)
 	}
 	named := ca.signedBy(t, func(c *x509.Certificate) {
 		c.RawSubject, c.Subject = nil, pkix.Name{CommonName: "from another release"}
 	})
-	if again, err := named.Renewed(later); err != nil || !Same(named.Certificate, again.Certificate) {
+	if again, err := named.Renewed(later, end); err != nil || !Same(named.Certificate, again.Certificate) {
 		t.Errorf("the name has changed: %v", err)
 	}
 	address := port(t, next.ServerTLS(at(later), silent), at(later))

@@ -1347,20 +1347,20 @@ func TestCreateCA(t *testing.T) {
 func TestInitKeys(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ca.pem")
-	if _, err := initKeys(dir, true); err == nil || !strings.Contains(err.Error(), "restore it from your backup") {
+	if _, err := initKeys(dir, pki.DefaultCALifetime, true); err == nil || !strings.Contains(err.Error(), "restore it from your backup") {
 		t.Errorf("components without a CA: %v", err)
 	}
 	if err := os.WriteFile(path, []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := initKeys(dir, true); err == nil || !strings.Contains(err.Error(), "keysDir: "+path) {
+	if _, err := initKeys(dir, pki.DefaultCALifetime, true); err == nil || !strings.Contains(err.Error(), "keysDir: "+path) {
 		t.Errorf("a broken CA: %v", err)
 	}
 	after, _ := os.ReadFile(path) //nolint:gosec // a file of this test
 	if string(after) != "broken" {
 		t.Error("init replaced a file")
 	}
-	if _, err := initKeys(path, false); err == nil || !strings.Contains(err.Error(), "keysDir") {
+	if _, err := initKeys(path, pki.DefaultCALifetime, false); err == nil || !strings.Contains(err.Error(), "keysDir") {
 		t.Errorf("a file as the directory: %v", err)
 	}
 }

@@ -276,7 +276,7 @@ func createKeys(ctx context.Context, tx pgx.Tx, cfg config.Config) (said string,
 	if err != nil {
 		return "", err
 	}
-	if said, err = initKeys(cfg.KeysDir, registered); err != nil || cfg.Auth.Local.KeyFile != "" {
+	if said, err = initKeys(cfg.KeysDir, cfg.Internal.CALifetime, registered); err != nil || cfg.Auth.Local.KeyFile != "" {
 		return said + "\n", err
 	}
 	names, err := local.NeedKey(ctx, tx)
@@ -306,12 +306,13 @@ func initLocalKey(path string, names []string) (string, error) {
 }
 
 // initKeys creates the CA for workers and Substations, and says what it did. It keeps a CA that is there.
-func initKeys(dir string, registered bool) (string, error) {
+func initKeys(dir string, lifetime time.Duration, registered bool) (string, error) {
 	path := filepath.Join(dir, pki.File)
 	if _, err := os.Stat(path); registered && errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("%s is missing, but workers are registered: restore it from your backup, or run packstation ca replace, and every worker has to join again", path)
 	}
-	switch _, err := pki.Create(path, time.Now()); {
+	now := time.Now()
+	switch _, err := pki.CreateUntil(path, now, pki.End(now, lifetime)); {
 	case err == nil:
 		return "created the internal CA: " + path, nil
 	case !errors.Is(err, fs.ErrExist):

@@ -26,7 +26,9 @@ A restart interrupts uploads and downloads that take longer than 30 seconds.
 
 ## Renew the CA
 
-The CA is valid for 10 years. Packstation logs a warning once a day when less than 90 days are left. You can also set up an [alert](monitoring.md#alerts).
+By default, the CA is valid for 10 years. You can change this with [`internal.caLifetime`](configuration.md#internal-port), which Packstation uses when it creates or renews the CA.
+
+Packstation logs a warning once a day when less than 90 days are left. You can also set up an [alert](monitoring.md#alerts).
 
 1. **Update all workers of 0.1.** They ignore the new certificate of the CA, and stop when the one that they joined with ends.
 2. **Renew the CA** with `packstation ca renew`. The command prints the new end.

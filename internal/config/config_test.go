@@ -115,6 +115,13 @@ func TestLoad(t *testing.T) {
 			env:  map[string]string{"PACKSTATION_METRICS_LISTEN": "10.0.0.2:9090"},
 			want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker, Metrics: Metrics{Listen: "10.0.0.2:9090"}},
 		},
+		{
+			name: "internal port",
+			file: "internal: {listen: \":9443\", caLifetime: 8760h}\n",
+			env:  map[string]string{"PACKSTATION_INTERNAL_CA_LIFETIME": "1440h"},
+			want: Config{Listen: "127.0.0.1:8080", Log: Log{Format: "text"}, Auth: Auth{OIDC: OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: scopes}, Session: sessions}, Jobs: jobs, Uploads: uploads, UI: UI{TimeZone: "UTC"}, Worker: worker, Internal: Internal{Listen: ":9443", CALifetime: 60 * 24 * time.Hour}},
+		},
+		{name: "a CA that ends too soon", file: "internal: {caLifetime: 1439h59m59s}\n", wantErr: "caLifetime must be at least 1440h"},
 		{name: "metrics without a port", file: "metrics: {listen: localhost}\n", wantErr: "metrics.listen"},
 		{name: "a time without a unit", env: map[string]string{"PACKSTATION_JOBS_MAX_SCAN_TIME": "60"}, wantErr: "PACKSTATION_JOBS_MAX_SCAN_TIME"},
 		{name: "scanner without a name", env: map[string]string{"PACKSTATION_WORKER_SCANNERS": "http://acme:8000"}, wantErr: "PACKSTATION_WORKER_SCANNERS"},
@@ -147,6 +154,9 @@ func TestLoad(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tt.want.Internal.CALifetime == 0 {
+				tt.want.Internal.CALifetime = 87600 * time.Hour
 			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got %+v, want %+v", got, tt.want)

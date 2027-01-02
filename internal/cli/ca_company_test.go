@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -204,7 +205,7 @@ func TestCAOfACompany(t *testing.T) {
 	}
 
 	// After the end of the CA, no worker has a certificate that still works. That holds for both commands.
-	old, err := pki.Replace(path, now.AddDate(-10, 0, -1))
+	old, err := pki.Replace(path, now.AddDate(-1, 0, 0), now.Add(-time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,5 +290,113 @@ func TestCAThatCannotBeStored(t *testing.T) {
 	var events int
 	if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM audit_events WHERE action = 'ca.renew'").Scan(&events); err != nil || events != 0 {
 		t.Errorf("%d events, %v", events, err)
+	}
+}
+
+// The setting is for each command that makes a certificate, and for nothing else.
+func TestLifetimeOfTheCA(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	t.Setenv("PACKSTATION_DATABASE_URL", server)
+	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
+	if _, err := run(t, "migrate"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, pki.File)
+	t.Setenv("PACKSTATION_KEYS_DIR", dir)
+	lasts := func(what string, days int, args ...string) {
+		t.Helper()
+		out, err := run(t, args...)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		ca, err := pki.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if off := time.Until(ca.Certificate.NotAfter) - time.Duration(days)*24*time.Hour; off > 0 || off < -time.Minute {
+			t.Errorf("%s: the CA ends at %v, want %d days: %s", what, ca.Certificate.NotAfter, days, out)
+		}
+	}
+	lasts("the default", 3650, "ca", "create")
+	t.Setenv("PACKSTATION_INTERNAL_CA_LIFETIME", "8760h")
+	lasts("a CA that is there", 3650, "ca", "create")
+	lasts("renewed", 365, "ca", "renew")
+	t.Setenv("PACKSTATION_INTERNAL_CA_LIFETIME", "1440h")
+	lasts("replaced", 60, "ca", "replace")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PACKSTATION_INTERNAL_CA_LIFETIME", "2400h")
+	lasts("created by init", 100, "init", "--admin-user", "ada")
+	t.Setenv("PACKSTATION_INTERNAL_CA_LIFETIME", "1h")
+	if _, err := run(t, "ca", "renew"); err == nil || !strings.Contains(err.Error(), "at least 1440h") {
+		t.Errorf("one hour: %v", err)
+	}
+}
+
+// The metrics and the page Statistics have the end of the certificate that Central Packstation uses, whoever signed it.
+func TestMetricsOfARenewedCA(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	dir := t.TempDir()
+	path, file := filepath.Join(dir, pki.File), filepath.Join(dir, "signed.crt")
+	listen, metrics := freeAddress(t), freeAddress(t)
+	for name, value := range map[string]string{
+		"DATABASE_URL": server, "DATABASE_MIGRATION_URL": owner, "QUARANTINE_PATH": t.TempDir(), "RELEASE_PATH": t.TempDir(), "KEYS_DIR": dir,
+		"OIDC_ISSUER": "https://127.0.0.1:1", "OIDC_API_AUDIENCES": "packstation", "LISTEN": listen, "INTERNAL_LISTEN": freeAddress(t), "METRICS_LISTEN": metrics,
+	} {
+		t.Setenv("PACKSTATION_"+name, value)
+	}
+	for _, args := range [][]string{{"migrate"}, {"ca", "create"}} {
+		if _, err := run(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := func() (seconds float64) {
+		t.Helper()
+		_, rest, _ := strings.Cut(read(t, "http://"+metrics+"/metrics"), "\npackstation_certificate_remaining_seconds{certificate=\"ca\"} ")
+		value, _, _ := strings.Cut(rest, "\n")
+		seconds, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seconds
+	}
+	for _, step := range []struct {
+		name   string
+		days   float64
+		change func(now time.Time) []string
+	}{
+		{"signed by a company", 80, func(now time.Time) []string {
+			request, err := run(t, "ca", "request")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, company(t, request, now.Add(-time.Hour), now.Add(80*24*time.Hour)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return []string{"ca", "import", file}
+		}},
+		{"renewed", 3650, func(time.Time) []string { return []string{"ca", "renew", "--discard-signed"} }},
+	} {
+		if _, err := run(t, step.change(time.Now())...); err != nil {
+			t.Fatal(err)
+		}
+		t.Run(step.name, func(t *testing.T) { // the server stops at the end
+			logs := startServer(t, listen)
+			if off := left() - step.days*86400; off > 0 || off < -60 {
+				t.Errorf("the metric is %.0f seconds off", off)
+			}
+			ca, err := pki.Load(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for end := time.Now().Add(20 * time.Second); step.days < 90 && !strings.Contains(logs.String(), "ends soon") && time.Now().Before(end); {
+				time.Sleep(10 * time.Millisecond) // it is logged beside the start
+			}
+			if soon := strings.Contains(logs.String(), "the internal CA ends soon"); soon != (step.days < 90) || !strings.Contains(logs.String(), "ca_expires="+ca.Certificate.NotAfter.UTC().Format("2006-01-02T15:04:05")) {
+				t.Errorf("the log is\n%s", logs)
+			}
+		})
 	}
 }
