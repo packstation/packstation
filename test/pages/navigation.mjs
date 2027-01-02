@@ -234,6 +234,14 @@ export const listsChangeInTheirPlace = async () => {
   await isNow({ path: '/queue', search: 'file=pla', stays: true, focus: 'file', says: /^\d+ files?|^No file/ }, 'a search');
   must(await run(() => document.getElementById('file').value) === 'plate', 'a search loses what was typed after it');
 
+  // A check box applies at once, and only its own tab has it.
+  const tick = () => run(() => { const box = document.getElementById('releasable'); box.focus(); box.click(); });
+  await openShipments();
+  await tick();
+  await isNow({ path: '/queue', search: 'releasable=true', stays: true, focus: 'releasable', requests: 1 }, 'only files that somebody can release');
+  await tick();
+  await isNow({ search: '', stays: true, focus: 'releasable', requests: 2 }, 'all files again');
+
   await openShipments();
   await run(() => { window.openTab('/queue/retry'); window.openTab('/queue/all'); window.openTab('/queue/all'); });
   await isNow({ path: '/queue/all', tab: '/queue/all', stays: true, requests: 2 }, 'three quick clicks on tabs');

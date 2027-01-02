@@ -102,6 +102,7 @@ type queuePage struct {
 	By            string // the ID, if a user was chosen for the search
 	Suggests      bool   // this person can search users now
 	Decides       bool   // this person can release files
+	OnlyMine      bool   // the list only has the files that they can release
 	Searching     bool
 	Filters       int    // in use, without the filename
 	Limited       string // what this person cannot do with every file: release or see
@@ -135,6 +136,9 @@ func (v *visit) restarted(id string) *restarted {
 }
 
 const retryPath = "/queue/retry"
+
+// onlyMine is the name of the check box that leaves out what this person cannot release.
+const onlyMine = "releasable"
 
 var queueFields = []string{"file", "by", "state"}
 
@@ -287,6 +291,13 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 		if !t.paused && !t.scans { // they have no search for files
 			page.Tabs[i].Path = with(t.Path, kept, "state", "") // only one tab can search for a state
 		}
+	}
+
+	if page.Tab.Waiting() && page.Decides && in.Get(onlyMine) == "true" { // the other tabs don't have it
+		page.OnlyMine, page.Limited = true, "release"
+		q.Set("releasable", "true")
+		q.Del("include_own")
+		kept.Set(onlyMine, "true")
 	}
 
 	if page.Tab.Path == retryPath {

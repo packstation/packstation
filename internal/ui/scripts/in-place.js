@@ -167,13 +167,14 @@ document.addEventListener('click', (e) => {
   e.preventDefault();
   visit(link.href, link);
 });
-// A state applies at once. With the arrow keys, somebody passes others on the way to it.
+// A state or a check box applies at once. With the arrow keys, somebody passes other states on the way to one.
 let keys;
 for (const type of ['keydown', 'pointerdown']) document.addEventListener(type, () => { keys = type === 'keydown'; }, true);
 document.addEventListener('change', ({ target }) => {
-  if (!target.matches('[data-in-place] select')) return;
+  if (!target.matches('[data-in-place] :is(select, [type=checkbox])')) return;
   halt(); // the answer for an older choice is of no use
-  settles = setTimeout(() => { if (target.isConnected) { steps = keys; target.form.requestSubmit(); steps = false; } }, keys ? 400 : 0);
+  const passes = keys && target.matches('select');
+  settles = setTimeout(() => { if (target.isConnected) { steps = passes; target.form.requestSubmit(); steps = false; } }, passes ? 400 : 0);
 });
 addEventListener('pagehide', halt);
 
