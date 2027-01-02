@@ -107,7 +107,7 @@ The gate is the command `packstation gate`. To run it from the source code:
 | Workers | [worker](../internal/worker), [link](../internal/link), [gate](../internal/gate), [component](../internal/component) (registered workers), [pki](../internal/pki) (CA and TLS) |
 | Scanners | [scanner](../internal/scanner) (results and errors), [httpscanner](../internal/httpscanner) (sends files to a scanner) |
 | Records | [database](../internal/database), [storage](../internal/storage), [audit](../internal/audit), [restore](../internal/restore) (after a backup) |
-| Helpers | [id](../internal/id), [network](../internal/network), [metrics](../internal/metrics), [trust](../internal/trust) (what to do about an unknown CA) |
+| Helpers | [id](../internal/id), [network](../internal/network), [metrics](../internal/metrics), [trust](../internal/trust) (what to do about an unknown CA), [yamlline](../internal/yamlline) (names the line of a mistake) |
 
 ## Rules
 

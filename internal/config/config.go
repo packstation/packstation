@@ -26,6 +26,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/packstation/packstation/internal/network"
+	"github.com/packstation/packstation/internal/yamlline"
 )
 
 // Config is the configuration file. Environment variables override single fields.
@@ -288,7 +289,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 		dec := yaml.NewDecoder(bytes.NewReader(data))
 		dec.KnownFields(true) // a misspelled setting is an error, not a silent default
 		if err := dec.Decode(&cfg); err != nil && !errors.Is(err, io.EOF) {
-			return Config{}, fmt.Errorf("%s: %w", path, err)
+			return Config{}, fmt.Errorf("%s: %w", path, yamlline.Correct(data, err))
 		}
 		if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 			return Config{}, fmt.Errorf("%s: there is more than one YAML document, put all settings into one and remove the other lines with ---", path)

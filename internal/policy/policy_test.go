@@ -137,6 +137,7 @@ func TestParse(t *testing.T) {
 		rule("to: {destinations: [central]}, action: review"):                         "rules[0].to: Name the audience",
 		rule("to: {destinations: [central]}, action: release"):                        "rules[0].to: Name the audience",
 		head + "rules:\n  - {name: \"a\\0\", action: deny}\n":                         "line 5: a character is not allowed",
+		head + "rules:\n  - name: a\n   action: deny\n":                               "line 6: did not find expected",
 		head + "rules: [{action: deny}]\n":                                            "rules[0].name",
 		head + "rules: [{name: a, action: deny}, {name: a, action: deny}]\n":          "rules[1].name",
 	} {
