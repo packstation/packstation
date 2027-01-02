@@ -409,7 +409,7 @@ func (v *visit) changeDraft(of *formOf) error {
 		}
 		return v.drawDraft(http.StatusConflict, d, f)
 	}
-	if do == "changes" { // see app.js
+	if do == "changes" { // see drafts.js
 		d.compare(f)
 		return v.write(http.StatusOK, "compliance-edit", "follows", d)
 	}

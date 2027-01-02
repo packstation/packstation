@@ -28,6 +28,15 @@ import (
 //go:embed assets
 var assetFiles embed.FS
 
+//go:embed scripts
+var scriptFiles embed.FS
+
+// scripts are the parts of app.js in their order. Browsers get them as one file: with several files they can show a page before its script has run, and it flickers.
+var scripts = []string{
+	"basics.js", "back.js", "forms.js", "drafts.js", "in-place.js", "search.js", "live.js", "sign-in.js", "release.js",
+	"access.js", "start.js",
+}
+
 //go:embed templates
 var templateFiles embed.FS
 
@@ -78,11 +87,15 @@ func Handler(api http.Handler, o Options) http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	u.assets = "/assets/" + fingerprint(files) + "/"
+	script := joinScripts(scriptFiles)
+	u.assets = "/assets/" + fingerprint(files, script) + "/"
 	u.templates = u.parse()
 
 	mux := http.NewServeMux()
 	mux.Handle("GET "+u.assets, forever(http.StripPrefix(u.assets, http.FileServerFS(files))))
+	mux.Handle("GET "+u.assets+"app.js", forever(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "app.js", time.Time{}, bytes.NewReader(script))
+	})))
 	mux.HandleFunc("GET /{$}", u.page(u.home))
 	for _, t := range queueTabs() {
 		mux.HandleFunc("GET "+t.Path, u.page(u.showQueue))
@@ -189,8 +202,22 @@ func Handler(api http.Handler, o Options) http.Handler {
 	return mux
 }
 
-func fingerprint(files fs.FS) string {
+// joinScripts returns app.js. The name of each part is in it, for whoever reads it in the browser.
+func joinScripts(files fs.FS) []byte {
+	var all bytes.Buffer
+	for _, name := range scripts {
+		data, err := fs.ReadFile(files, "scripts/"+name)
+		if err != nil {
+			panic(err) // the files are part of the binary
+		}
+		fmt.Fprintf(&all, "// %s\n%s\n", name, data)
+	}
+	return all.Bytes()
+}
+
+func fingerprint(files fs.FS, script []byte) string {
 	sum := sha256.New()
+	sum.Write(script)
 	err := fs.WalkDir(files, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
