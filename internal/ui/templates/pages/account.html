@@ -40,6 +40,6 @@
 <td data-label="Last used">{{with .LastUsed}}<span class="value">{{at .}}</span>{{else}}<span class="muted">Never</span>{{end}}</td>
 <td class="end">{{if .Active}}<a data-asks class="btn away" href="{{$.Page.Address}}?revoke={{.ID}}" aria-label="Revoke token {{visible .Name}}" title="Revoke token {{visible .Name}}">{{template "icon" "bin"}}</a>{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="muted">None yet</p>{{end}}</section>
-<section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts"><div><dt>Responsible</dt><dd>{{.ResponsibleNames}}</dd></div>
+<section class="panel" aria-labelledby="about"><h2 id="about">About</h2><dl class="facts"><div><dt>Responsible</dt><dd>{{.ResponsibleNames}}{{with .Inactive}}<small>Can't sign in: {{.}}</small>{{end}}</dd></div>
 <div><dt>Roles</dt>{{range .Uses}}<dd><a class="name" href="{{.Link}}">{{.Text}}</a></dd>{{else}}<dd class="muted">None</dd>{{end}}</div></dl></section></div>{{end}}{{end}}{{end}}
 {{define "never-seen"}}{{if not .Seen}}<span class="state t-wait never">{{template "icon" "warn"}}Never seen in a sign-in</span>{{end}}{{end}}

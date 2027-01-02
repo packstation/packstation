@@ -225,6 +225,18 @@ func TestAccountOfSomebodyWhoLeft(t *testing.T) {
 		} else {
 			has(t, name, page, c.want)
 		}
+		// Who is responsible also has the mark when no token is left.
+		h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listAccounts: grants(account), listGrants: noGrants})
+		for where, page := range map[string]string{"page": page, "list": html.UnescapeString(text(ask(h, "GET", "/access/accounts")))} {
+			switch {
+			case name == "two":
+				has(t, name+", "+where, page, "Ada and Bo[U+202E] Can't sign in: Ada and Bo[U+202E]")
+			case strings.Contains(c.users, "inactive"):
+				has(t, name+", "+where, page, " Can't sign in: Ada")
+			default:
+				hasNot(t, name+", "+where, page, "Can't sign in")
+			}
+		}
 	}
 }
 
