@@ -351,14 +351,16 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
-// waiting returns how many queries for the bytes in quarantine wait for the lock.
-func waiting(t *testing.T, m *Submissions) (n int) {
-	t.Helper()
-	if err := m.DB.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM objects o JOIN%'").Scan(&n); err != nil {
-		t.Fatal(err)
+// counted is how often the bytes in quarantine were counted. It is the tracer of a connection.
+type counted struct{ atomic.Int64 }
+
+func (c *counted) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(q.SQL, "FROM objects o JOIN") {
+		c.Add(1)
 	}
-	return n
+	return ctx
 }
+func (*counted) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func (m *Submissions) running() int {
 	m.space.mu.Lock()
@@ -370,6 +372,15 @@ func (m *Submissions) running() int {
 func TestManyUploadsBegin(t *testing.T) {
 	m, user, _ := receiving(t)
 	m.MaxUserBytes, m.MaxRunning = 5, 21
+	var queries counted
+	config := m.DB.Config()
+	config.ConnConfig.Tracer = &queries
+	db, err := pgxpool.NewWithConfig(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m.DB = db
 	unlock := lockObjects(t, m)
 	var all sync.WaitGroup
 	var full atomic.Int64
@@ -417,11 +428,11 @@ func TestManyUploadsBegin(t *testing.T) {
 	if took := time.Since(began); took > time.Second {
 		t.Errorf("the answers that need no query took %s", took)
 	}
-	if n := waiting(t, m); n != 1 {
-		t.Errorf("%d queries, want 1", n)
-	}
 	unlock()
 	all.Wait()
+	if n := queries.Load(); n != 1 {
+		t.Errorf("%d queries, want 1", n)
+	}
 	if full.Load() != 5 || m.running() != 15 {
 		t.Errorf("%d of 10 were refused, want 5; %d run, want 15", full.Load(), m.running())
 	}
