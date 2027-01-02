@@ -1711,7 +1711,15 @@ func TestReportCA(t *testing.T) {
 			('cmp_2', 'worker', 'w-1', '{clamav}', now(), now(), now() + interval '1 day', jsonb_build_object('ca', $1::text))`, fmt.Sprintf("%x", pki.Key(ca.Certificate))); err != nil {
 		t.Fatal(err)
 	}
+	request, err := ca.Request()
+	if err != nil {
+		t.Fatal(err)
+	}
 	end := ca.Certificate.NotAfter
+	signed, err := ca.With(company(t, string(request), now.Add(-time.Hour), end), now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	const soon, locked, ended = "level=WARN msg=\"the internal CA ends soon", "level=ERROR msg=\"these workers cannot connect", "level=ERROR msg=\"the internal CA has expired"
 	for name, test := range map[string]struct {
 		ca    *pki.CA
@@ -1721,9 +1729,10 @@ func TestReportCA(t *testing.T) {
 	}{
 		"good":                        {ca, now, true, nil},
 		"91 days left":                {ca, end.AddDate(0, 0, -91), true, nil},
-		"89 days left":                {ca, end.AddDate(0, 0, -89), true, []string{soon + ".* days_left=89"}},
+		"89 days left":                {ca, end.AddDate(0, 0, -89), true, []string{soon + ".*run packstation ca renew, .* days_left=89"}},
+		"89 days left, signed":        {signed, end.AddDate(0, 0, -89), true, []string{soon + ".*run packstation ca request, .*run packstation ca import, .* days_left=89"}},
 		"89 days left, an hour later": {ca, end.AddDate(0, 0, -89), false, nil},
-		"at the end":                  {ca, end, false, []string{ended}},
+		"at the end":                  {ca, end, false, []string{ended + ".*run packstation ca renew, .*new join token"}},
 		"not valid yet":               {ca, now.Add(-time.Hour), false, []string{"level=ERROR msg=\"the certificate of the internal CA does not work.* error=.*not yet valid"}},
 		"another CA":                  {other, now, false, []string{locked + ".* workers=\"\\[w-1 w-2\\]\""}},
 	} {

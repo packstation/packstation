@@ -61,24 +61,31 @@ func create(path string, now time.Time, place func(from, to string) error) (*CA,
 	if err != nil {
 		return nil, err
 	}
-	cert, err := sign(&x509.Certificate{
-		Subject:   pkix.Name{CommonName: "Packstation internal CA"},
+	cert, err := selfSigned(nil, key, now)
+	if err != nil {
+		return nil, err
+	}
+	ca := &CA{Certificate: cert, key: key}
+	return ca, ca.write(path, place)
+}
+
+// selfSigned makes the certificate of a CA. A new one has no name yet.
+func selfSigned(name []byte, key *mldsa.PrivateKey, now time.Time) (*x509.Certificate, error) {
+	return sign(&x509.Certificate{
+		RawSubject: name, Subject: pkix.Name{CommonName: "Packstation internal CA"},
 		NotBefore: now.Add(-skew), NotAfter: End(now),
 		KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
 	}, nil, key.Public(), key)
+}
+
+func (ca *CA) write(path string, place func(from, to string) error) error {
+	private, err := x509.MarshalPKCS8PrivateKey(ca.key)
 	if err != nil {
-		return nil, err
-	}
-	private, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return nil, err
+		return err
 	}
 	// Both are in one file, so a key never meets the certificate of another CA.
-	content := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})...)
-	if err := writePrivate(path, content, place); err != nil {
-		return nil, err
-	}
-	return &CA{Certificate: cert, key: key}, nil
+	content := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.Certificate.Raw}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})...)
+	return writePrivate(path, content, place)
 }
 
 // End returns when a CA that is created now ends. A certificate has no fractions of a second.

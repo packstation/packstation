@@ -276,11 +276,44 @@ func ReplaceCA(ctx context.Context, tx pgx.Tx, end time.Time, by audit.Source) (
 	if err != nil {
 		return nil, fmt.Errorf("replace CA: %w", err)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE join_tokens SET replaced_at = clock_timestamp() WHERE used_at IS NULL AND replaced_at IS NULL"); err != nil {
-		return nil, fmt.Errorf("replace CA: %w", err)
+	if _, err := endTokens(ctx, tx); err != nil {
+		return nil, err
 	}
 	slices.Sort(names)
 	return names, audit.Record(ctx, tx, audit.Event{Source: by, Action: "ca.replace", Result: audit.OK, Details: map[string]any{"components": len(names), "expires_at": end}})
+}
+
+// endTokens ends all join tokens, because they have the fingerprint of the certificate that the CA had until now. It returns
+// how many could still be used.
+func endTokens(ctx context.Context, tx pgx.Tx) (open int, err error) {
+	if err := tx.QueryRow(ctx, `
+		WITH ended AS (UPDATE join_tokens SET replaced_at = clock_timestamp() WHERE used_at IS NULL AND replaced_at IS NULL RETURNING expires_at)
+		SELECT count(*) FROM ended WHERE expires_at > clock_timestamp()`).Scan(&open); err != nil {
+		return 0, fmt.Errorf("end join tokens: %w", err)
+	}
+	return open, nil
+}
+
+// RenewCA records a new certificate for the CA with the same key. The certificates of the components stay valid, but the open
+// join tokens end. It returns how many. action is ca.import or ca.renew.
+func RenewCA(ctx context.Context, tx pgx.Tx, action string, end time.Time, by audit.Source) (tokens int, err error) {
+	if tokens, err = endTokens(ctx, tx); err != nil {
+		return 0, err
+	}
+	return tokens, audit.Record(ctx, tx, audit.Event{Source: by, Action: action, Result: audit.OK, Details: map[string]any{"join_tokens": tokens, "expires_at": end}})
+}
+
+// Names returns the names of all registered components.
+func Names(ctx context.Context, db Reader) ([]string, error) {
+	rows, err := db.Query(ctx, "SELECT name FROM components WHERE removed_at IS NULL ORDER BY name")
+	if err != nil {
+		return nil, fmt.Errorf("names of the components: %w", err)
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("names of the components: %w", err)
+	}
+	return names, nil
 }
 
 // OfAnotherCA returns the names of the components whose certificate is still valid, but from a CA with another key. They

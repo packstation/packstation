@@ -347,37 +347,7 @@ func newCACommand() *cobra.Command {
 		}
 		fmt.Fprint(cmd.OutOrStdout(), keys)
 		return nil
-	}), hostCommand(&cobra.Command{
-		Use:   "replace",
-		Short: "replace the CA for workers with a new one",
-		Long:  "Create a new CA for workers, for example because its key was stolen or lost.\nAll certificates and join tokens stop working: restart packstation serve, and let every worker join again.\nRun it as the user that runs Packstation, who has to be able to read the file.",
-		Args:  cobra.NoArgs,
-	}, func(ctx context.Context, cmd *cobra.Command, cfg config.Config, db *pgxpool.Pool, by audit.Source, _ []string) error {
-		if cfg.KeysDir == "" {
-			return errors.New("keysDir is not set")
-		}
-		path := filepath.Join(cfg.KeysDir, pki.File)
-		var names []string
-		// If the transaction fails after the file was written, nothing is recorded and the command can run again.
-		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) (err error) {
-			now := time.Now()
-			if names, err = component.ReplaceCA(ctx, tx, pki.End(now), by); err != nil {
-				return err
-			}
-			if _, err = pki.Replace(path, now); err != nil {
-				return fmt.Errorf("keysDir: %w", err)
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(cmd.OutOrStdout(), "created a new internal CA: %s\nRestart packstation serve now. Until then, it uses the old CA.\n", path)
-		if len(names) > 0 {
-			fmt.Fprintf(cmd.OutOrStdout(), "Then create a new join token for each worker: %s\n", strings.Join(names, ", "))
-		}
-		return nil
-	}))
+	}), newCARequestCommand(), newCAImportCommand(), newCARenewCommand(), newCAReplaceCommand())
 	return cmd
 }
 

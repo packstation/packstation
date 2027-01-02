@@ -63,6 +63,9 @@ To see the version that Central Packstation runs, open **Administration**: it is
 
 Always update Central Packstation first. A worker from the previous release keeps working, but update it soon: it can miss things that a newer worker reports.
 
+> [!WARNING]
+> Update workers of 0.1 before you [renew the CA or let your company sign it](ca.md). They ignore the new certificate of the CA, and stop when the one that they joined with ends.
+
 ## Update on Kubernetes
 
 1. Back up the database and the volumes.

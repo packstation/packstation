@@ -349,12 +349,16 @@ const caEndsSoon = 90 * 24 * time.Hour
 
 func reportCA(ctx context.Context, db component.Reader, ca *pki.CA, now time.Time, daily bool, log *slog.Logger) {
 	end := ca.Certificate.NotAfter
+	renew := "run packstation ca renew, and restart Packstation"
+	if ca.Signed() {
+		renew = "run packstation ca request, have it signed, run packstation ca import, and restart Packstation"
+	}
 	if err := ca.Check(now); !now.Before(end) {
-		log.Error("the internal CA has expired, so no worker can connect", "expired", end)
+		log.Error("the internal CA has expired, so no worker can connect: "+renew+". Every worker then needs a new join token", "expired", end)
 	} else if err != nil {
-		log.Error("the certificate of the internal CA does not work, so no worker can join, and others can stop", "error", err)
+		log.Error("the certificate of the internal CA does not work, so no worker can join, and others can stop: import a certificate that works, or restore ca.pem from your backup", "error", err)
 	} else if left := end.Sub(now); daily && left < caEndsSoon {
-		log.Warn("the internal CA ends soon. After that, no worker can connect", "expires", end, "days_left", int(left.Hours()/24))
+		log.Warn("the internal CA ends soon. Before that, "+renew, "expires", end, "days_left", int(left.Hours()/24))
 	}
 	switch names, err := component.OfAnotherCA(ctx, db, ca.Certificate); {
 	case err != nil && ctx.Err() == nil:
