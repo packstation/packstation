@@ -21,7 +21,9 @@ chrome.on('exit', (code) => { console.error(`Chrome has stopped (${code})`); pro
 chrome.on('error', (e) => { console.error(`Chrome does not start: ${e.message}`); process.exit(1); });
 
 const answers = new Map();
-let session, loaded = () => {}, last = 0, rest = '';
+let session, arrived = false, loaded = () => {}, asked = () => {}, last = 0, rest = '';
+const TELLING = /^Page\.(?!frameResized)|^Network\.(requestWillBeSent|responseReceived|loadingFailed)$/;
+let events = []; // the last ones of Chrome that say how a page loads
 const problems = new Map(); // what: where
 const problem = (what, where) => problems.set(what, [...problems.get(what) ?? [], where]);
 let here = '', restoring = false, lost = []; // lost: why Chrome had no page in its memory for Back
@@ -30,9 +32,12 @@ chrome.stdio[4].setEncoding('utf8').on('data', (text) => {
   const parts = (rest + text).split('\0');
   rest = parts.pop();
   for (const { id, method, params, result, error } of parts.map((p) => JSON.parse(p))) {
+    if (TELLING.test(method)) events = [...events.slice(-7), [method, params.request?.url ?? params.response?.url].filter(Boolean).join(' ')];
     if (id) answers.get(id)(error ? Promise.reject(new Error(error.message)) : result);
+    else if (method === 'Page.javascriptDialogOpening') asked(params.type);
     else if (method === 'Page.backForwardCacheNotUsed') lost = params.notRestoredExplanations.map((e) => e.reason);
-    else if (method === 'Page.loadEventFired') loaded();
+    else if (method === 'Page.frameNavigated') arrived ||= !params.frame.parentId;
+    else if (method === 'Page.loadEventFired') { if (arrived) loaded(); } // not the late one of the page before
     else if (method === 'Runtime.exceptionThrown') problem(`script: ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`, here);
     else if (method === 'Network.responseReceived' && ((params.response.status >= 500 && !(restoring && params.response.status === 503)) || (params.response.status === 404 && !here.startsWith('/no-such-')))) problem(`status ${params.response.status}`, params.response.url);
   }
@@ -46,15 +51,26 @@ const run = async (expression) => {
   if (e) throw new Error(`${here}: ${e.exception?.description ?? e.text}`);
   return result.value;
 };
+const shown = () => Promise.race([ // what the browser shows now. A page that hangs does not answer.
+  run('`${location.href} "${document.title}", ${document.readyState}`').catch((e) => e.message),
+  new Promise((resolve) => { setTimeout(resolve, 2000, 'a page that does not answer'); }),
+]);
 const loads = async (start) => { // runs start and waits for the page that it opens
-  let timer;
+  let timer, started = false;
+  arrived = false;
   const done = new Promise((resolve, reject) => {
     loaded = resolve;
-    timer = setTimeout(() => reject(new Error(`no new page after ${here}`)), 15000);
+    asked = (type) => reject(new Error(`${here}: the browser asks a question (${type}) before it opens the next page`));
+    timer = setTimeout(async () => {
+      const before = events; // shown adds its own
+      reject(new Error(`${here}: no page has loaded in 15 s. ${started ? 'The browser has accepted the step' : 'The browser has not answered the step'}, and shows ${await shown()}. Its last events:\n  ${before.join('\n  ')}`));
+    }, 15000);
   });
-  await start();
-  await done;
-  clearTimeout(timer);
+  try {
+    await Promise.all([start().then(() => { started = true; }), done]);
+  } finally {
+    clearTimeout(timer);
+  }
 };
 const open = (path) => {
   here = path;

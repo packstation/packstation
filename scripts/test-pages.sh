@@ -27,7 +27,7 @@ url=https://localhost:$port
 get() { curl -fs --cacert dist/dev/tls.crt "$@"; }
 tries=0
 # On a busy computer, each podman command of dev.sh can take ten seconds. If a container does not start, dev.sh ends itself.
-until get -o /dev/null "$url/readyz"; do
+until [ -s dist/dev/tls.crt ] && get -o /dev/null "$url/readyz"; do # dev.sh makes the certificate at its first start
   kill -0 "$server" 2>/dev/null && [ $((tries += 1)) -le 600 ] || { cat "$dir/server.log" >&2; echo "Packstation does not start" >&2; exit 1; }
   sleep 0.5
 done
