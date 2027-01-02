@@ -292,7 +292,7 @@ func (v *visit) released(f file) (*released, error) {
 		switch {
 		case f.ToSelf == nil || *f.ToSelf:
 		case r.Audience.has(v.me):
-			out.NotToMe = "Another releaser has to confirm a release to you"
+			out.NotToMe = notToMe
 		case !r.Confirmable && v.me.covers("submissions:release", f): // for example another account of theirs
 			out.NotToMe = "The account of a recipient belongs to you, so another releaser has to confirm it"
 		}

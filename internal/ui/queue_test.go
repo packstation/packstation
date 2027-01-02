@@ -271,7 +271,7 @@ func TestQueueWithoutNumbers(t *testing.T) {
 	defer func(d time.Duration) { numbersWait = d }(numbersWait)
 	numbersWait = 10 * time.Millisecond
 	one := map[string]string{
-		"GET /api/v1/me": strings.Replace(aReleaser, `"submissions:reject"`, `"submissions:reject","releases:confirm-all"`, 1),
+		"GET /api/v1/me": strings.Replace(aReleaser, `"submissions:reject"`, `"submissions:reject","releases:read","releases:confirm-all"`, 1),
 		toRelease:        listOf(sub("sub_1", "PENDING_RELEASE", "a.bin", "")), retries: listOf(sub("sub_2", "RELEASE_FAILED", "b.bin", "")), allFiles: listOf(sub("sub_3", "RELEASED", "c.bin", "")),
 		listPaused: grants(rel("paused", `,"released_by":null`)), "GET /api/v1/restore": `200 {"restored_at":"2026-12-27T10:00:00Z"}`,
 	}
@@ -297,7 +297,7 @@ func TestQueueWithoutNumbers(t *testing.T) {
 			}
 		}
 		// Who confirms them all should know how many, also if that takes longer.
-		const question, exact = "/queue/paused?confirm=2026-12-27T10:00:00Z", "GET /api/v1/submissions/counts?max=1&releasable=true&state=RECEIVING"
+		const question, exact = "/queue/paused?confirm=2026-12-27T10:00:00Z", allOfThem
 		one[exact] = `200 {"counts":{"RECEIVING":0},"more":[],"paused_releases":12}`
 		has(t, what, text(ask(h, "GET", question)), "Confirm 12 releases?")
 		delete(one, exact)
@@ -308,9 +308,9 @@ func TestQueueWithoutNumbers(t *testing.T) {
 		`{"counts":{"PENDING_RELEASE":1000,"INSPECTION_FAILED":2,"RELEASE_FAILED":1},"more":["PENDING_RELEASE"]}`:          "Waiting for release 1000&#43; Needs a retry 3 All files",
 		`{"counts":{"PENDING_RELEASE":1000,"INSPECTION_FAILED":2,"RELEASE_FAILED":1000},"more":["RELEASE_FAILED"]}`:        "Waiting for release 1000 Needs a retry 1000&#43; All files",
 		`{"counts":{"PENDING_RELEASE":5,"INSPECTION_FAILED":1000,"RELEASE_FAILED":0},"more":["INSPECTION_FAILED"]}`:        "Waiting for release 5 Needs a retry 1000&#43; All files",
-		`{"counts":{"PENDING_RELEASE":0,"INSPECTION_FAILED":700,"RELEASE_FAILED":700},"more":[],"paused_releases":123456}`: "Waiting for release 0 Needs a retry 1000&#43; Paused 123456 All files",
+		`{"counts":{"PENDING_RELEASE":0,"INSPECTION_FAILED":700,"RELEASE_FAILED":700},"more":[],"paused_releases":123450}`: "Waiting for release 0 Needs a retry 1000&#43; Paused 123456 All files",
 	} {
-		one[counts] = "200 " + answer
+		one[counts], one[allOfThem] = "200 "+answer, `200 {"counts":{},"paused_releases":123456}`
 		h, _, _ := newUI(t, one)
 		has(t, "numbers", text(ask(h, "GET", "/queue")), want)
 	}

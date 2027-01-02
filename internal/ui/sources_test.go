@@ -88,7 +88,7 @@ func TestSourceInLabelsAndLists(t *testing.T) {
 	has(t, "uploader", ask(h, "GET", "/files/sub_1?release").Body.String(), `data-full="Jane (Partner)" data-uploader>`, `<div>Jane <span class="tag">Partner</span><small>Uploader</small>`)
 
 	answers["GET /api/v1/me"], answers[counts] = aRevoker, `200 {"counts":{},"paused_releases":1}`
-	answers[listPaused] = grants(rel("paused", `,"released_by":`+jane))
+	answers[listPaused] = grants(rel("paused", `,"confirmable":true,"released_by":`+jane))
 	has(t, "paused", text(ask(h, "GET", "/queue/paused")), "Ada Berlin Jane Partner 28 Dec 2026")
 
 	answers["GET /api/v1/me"] = anAdmin

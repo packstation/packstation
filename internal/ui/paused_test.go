@@ -8,14 +8,15 @@ import (
 )
 
 const (
-	listPaused = "GET /api/v1/releases?limit=50&releasable=true&status=paused"
+	listPaused = "GET /api/v1/releases?limit=50&status=paused"
+	allOfThem  = "GET /api/v1/submissions/counts?max=1&state=RECEIVING"
 	confirmIt  = "POST /api/v1/releases/rel_1/confirm"
 )
 
 func TestPausedReleases(t *testing.T) {
 	answers := map[string]string{
-		"GET /api/v1/me": aRevoker, counts: `200 {"counts":{"PENDING_RELEASE":3},"paused_releases":2}`, toRelease: noGrants,
-		listPaused: `200 {"items":[` + rel("paused", forOps+`2,"released_by":{"id":"usr_9","name":"Rob"}`) + "," + rel("paused", `,"released_by":null`) + `],"next_cursor":"n+1"}`,
+		"GET /api/v1/me": aRevoker, counts: `200 {"counts":{"PENDING_RELEASE":3},"paused_releases":1}`, allOfThem: `200 {"counts":{},"paused_releases":2}`, toRelease: noGrants,
+		listPaused: `200 {"items":[` + rel("paused", forOps+`2,"confirmable":true,"released_by":{"id":"usr_9","name":"Rob"}`) + "," + rel("paused", `,"confirmable":true,"released_by":null`) + `],"next_cursor":"n+1"}`,
 	}
 	h, _, _ := newUI(t, answers)
 	has(t, "another tab", ask(h, "GET", "/queue").Body.String(), `<a href="/queue/paused">Paused <span class="value">2</span></a>`)
@@ -23,13 +24,37 @@ func TestPausedReleases(t *testing.T) {
 	w := ask(h, "GET", "/queue/paused")
 	has(t, "paused", text(w), "They could have been revoked since the backup", "a.bin 48.2 MB Ada You 28 Dec 2026, 12:00 Ada (uploader) and Operations 29 Dec 2026, 12:00 CET", "Policy 28 Dec 2026, 12:00")
 	has(t, "paused", w.Body.String(), `<a href="/queue/paused" aria-current="page">Paused <span class="value">2</span></a>`, `href="/files/sub_1"`, `href="/queue/paused?cursor=n%2B1">Older files`)
-	hasNot(t, "paused", w.Body.String(), `role="search"`)
+	hasNot(t, "paused", w.Body.String(), `role="search"`, "not-you")
 
-	answers[counts], answers[listPaused] = `200 {"counts":{},"paused_releases":0}`, noGrants
+	answers[counts], answers[allOfThem], answers[listPaused] = `200 {"counts":{},"paused_releases":0}`, `200 {"counts":{},"paused_releases":0}`, noGrants
 	hasNot(t, "without paused releases", ask(h, "GET", "/queue").Body.String(), "/queue/paused")
 	page := text(ask(h, "GET", "/queue/paused"))
 	has(t, "after the last one", page, "Nothing is paused")
 	hasNot(t, "after the last one", page, "They could have been revoked")
+}
+
+// Confirm All also counts what only somebody else can confirm, so the list has these releases and says why they stay.
+func TestPausedByOthers(t *testing.T) {
+	const other = "Another releaser has to confirm it"
+	list := func(rest string) string { return listOf(rel("paused", `,"released_by":null,"confirmable":`+rest)) }
+	toMe := "false" + strings.Replace(forOps+"1", `"users":[]`, `"users":[{"id":"usr_9","name":"Rob"}]`, 1)
+	mine := strings.Replace(aRevoker, `"id":"usr_9"`, `"id":"usr_1"`, 1)
+	for name, c := range map[string]struct{ me, list, want string }{
+		"confirmable":       {aRevoker, list("true"), ""},
+		"own upload":        {mine, list("false"), notMine},
+		"own, with a right": {strings.Replace(mine, `"submissions:release"`, `"submissions:release","submissions:release-own"`, 1), list("true"), ""},
+		"to this person":    {aRevoker, list(toMe), notToMe},
+		"another account":   {aRevoker, list("false"), other},
+	} {
+		h, _, _ := newUI(t, map[string]string{"GET /api/v1/me": c.me, listPaused: c.list, allOfThem: `200 {"counts":{},"paused_releases":1}`})
+		page := ask(h, "GET", "/queue/paused").Body.String()
+		has(t, name, page, "a.bin")
+		if c.want == "" {
+			hasNot(t, name, page, "not-you")
+		} else {
+			has(t, name, page, `<small class="not-you">`+c.want+"</small>")
+		}
+	}
 }
 
 func TestConfirmAll(t *testing.T) {
@@ -37,7 +62,7 @@ func TestConfirmAll(t *testing.T) {
 	admin := strings.Replace(aRevoker, `"submissions:release"`, `"submissions:release","releases:confirm-all"`, 1)
 	some := `200 {"items":[` + rel("paused", `,"released_by":null`) + `]}`
 	answers := map[string]string{
-		"GET /api/v1/me": aRevoker, counts: `200 {"counts":{},"paused_releases":4}`, listPaused: some, last: `200 {"restoring":false,"restored_at":"` + restoredAt + `"}`,
+		"GET /api/v1/me": aRevoker, counts: `200 {"counts":{},"paused_releases":4}`, allOfThem: `200 {"counts":{},"paused_releases":4}`, listPaused: some, last: `200 {"restoring":false,"restored_at":"` + restoredAt + `"}`,
 		confirm: `200 {"confirmed":4,"missing":0,"own":0}`,
 	}
 	h, f, _ := newUI(t, answers)
@@ -69,7 +94,7 @@ func TestConfirmAll(t *testing.T) {
 	w = ask(h, "GET", question)
 	has(t, "question", text(w), "Confirm 4 releases? They could have been revoked since the backup Reason Confirm All Confirming Back")
 	has(t, "question", w.Body.String(), `name="restored_at" value="`+restoredAt+`"`, `data-close autofocus`)
-	answers[counts] = `200 {"counts":{},"paused_releases":1}`
+	answers[allOfThem] = `200 {"counts":{},"paused_releases":1}`
 	has(t, "one", text(ask(h, "GET", question)), "Confirm 1 release?")
 
 	for name, c := range map[string]struct {
