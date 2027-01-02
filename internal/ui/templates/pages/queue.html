@@ -20,7 +20,7 @@
 {{if .Releases}}{{template "zone"}}<table class="table rows"><caption class="vh">Paused releases, newest first</caption>
 <thead><tr><th scope="col" class="w-file">File</th><th scope="col">Uploaded by</th><th scope="col">Released by</th><th scope="col">For</th><th scope="col">Until</th></tr></thead><tbody>
 {{range .Releases}}<tr><td><a class="row-link" href="{{.File}}"><span class="fn"><bdi>{{visible .Name}}</bdi></span></a><small class="value">{{.Size}}</small></td>
-<td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{template "login" .Uploader}}{{end}}</span></td>
+<td data-label="Uploaded by"><span>{{if eq .Uploader.ID $.Me.ID}}You{{else}}{{visible .Uploader.Name}}{{template "mark" .Uploader}}{{template "login" .Uploader}}{{end}}{{with .Why}}<small class="not-you">{{.}}</small>{{end}}</span></td>
 <td data-label="Released by"><span>{{with .By}}{{if eq .ID $.Me.ID}}You{{else}}{{visible .Name}}{{template "mark" .}}{{template "login" .}}{{end}}{{else}}Policy{{end}}<small class="value">{{at .At}}</small></span></td>
 <td data-label="For"><span>{{.For}}</span></td><td data-label="Until"><span>{{until .Ends}}</span></td></tr>
 {{end}}</tbody></table>

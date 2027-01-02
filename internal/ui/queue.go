@@ -199,7 +199,7 @@ func (u *ui) drawQueue(v *visit, status int, page queuePage) error {
 	numbers := *v
 	numbers.r = v.r.WithContext(ctx)
 	known := numbers.call(http.MethodGet, "/api/v1/submissions/counts?"+count.Encode(), nil, &found) == nil
-	if known && found.Paused > 0 && page.Decides && !v.me.onlyReleases() { // some are of files that this person only sees
+	if known && page.Decides && (found.Paused > 0 || v.r.URL.Path == pausedPath) { // the first answer has other files than the list
 		found.Paused, known = numbers.pausedReleases()
 	}
 	stop()

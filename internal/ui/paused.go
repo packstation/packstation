@@ -17,6 +17,7 @@ type pausedRelease struct {
 	By         *person   `json:"released_by"` // nil: policy
 	At         time.Time `json:"released_at"`
 	For        string    `json:"-"`
+	Why        string    `json:"-"` // this person cannot confirm it
 }
 
 func (p pausedRelease) File() string { return "/files/" + url.PathEscape(p.Submission) }
@@ -56,12 +57,45 @@ func (c confirmed) Left() []string {
 	return why
 }
 
-// pausedReleases counts the paused releases that this person can confirm. RECEIVING has nothing to do with it.
+const (
+	notToMe = "Another releaser has to confirm a release to you"
+	notMine = "Someone else has to confirm the release of your file"
+)
+
+// whyPaused says why this person cannot confirm this release. The page of the file knows more about it.
+func (m *me) whyPaused(r pausedRelease) string {
+	mine := r.Uploader.ID == m.ID
+	switch {
+	case r.Confirmable:
+		return ""
+	case mine && !m.has("submissions:release-own"):
+		return notMine
+	case r.Audience.has(m):
+		return notToMe
+	case mine:
+		return notMine
+	}
+	return "Another releaser has to confirm it"
+}
+
+// ofPaused selects the paused releases that Confirm All takes, and also those that only somebody else can confirm. The API has no
+// name for these, so somebody who also sees releases of other files gets only those that they can confirm.
+func (m *me) ofPaused() url.Values {
+	if m.has("releases:read") && m.from("releases:read").within(m.from("submissions:release")) {
+		return url.Values{}
+	}
+	return url.Values{"releasable": {"true"}}
+}
+
+// pausedReleases counts what the list has. RECEIVING has nothing to do with it.
 func (v *visit) pausedReleases() (n int, ok bool) {
 	var found struct {
 		Paused int `json:"paused_releases"`
 	}
-	err := v.call(http.MethodGet, "/api/v1/submissions/counts?max=1&releasable=true&state=RECEIVING", nil, &found)
+	q := v.me.ofPaused()
+	q.Set("max", "1")
+	q.Set("state", "RECEIVING")
+	err := v.call(http.MethodGet, "/api/v1/submissions/counts?"+q.Encode(), nil, &found)
 	return found.Paused, err == nil
 }
 
@@ -84,7 +118,9 @@ func (u *ui) showPaused(v *visit, status int, page queuePage) error {
 			page.Tab.Count = strconv.Itoa(n)
 		}
 	}
-	q := url.Values{"status": {"paused"}, "releasable": {"true"}, "limit": {"50"}}
+	q := v.me.ofPaused()
+	q.Set("status", "paused")
+	q.Set("limit", "50")
 	if cursor := v.r.URL.Query().Get("cursor"); cursor != "" {
 		q.Set("cursor", cursor)
 		page.Newest = pausedPath
@@ -98,6 +134,7 @@ func (u *ui) showPaused(v *visit, status int, page queuePage) error {
 	}
 	for i, r := range found.Items {
 		found.Items[i].For = r.Audience.names(file{Uploader: r.Uploader}, r.Uploader.ID == v.me.ID)
+		found.Items[i].Why = v.me.whyPaused(r)
 	}
 	page.Releases = found.Items
 	if found.Next != nil {
