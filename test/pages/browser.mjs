@@ -57,8 +57,15 @@ chrome.stdio[4].setEncoding('utf8').on('data', (text) => {
   for (const m of messages) receive(JSON.parse(m));
 });
 
-export const cmd = (method, params = {}) => new Promise((resolve) => {
-  answers.set(++lastID, resolve);
+// If Chrome hangs, it does not answer at all. Every wait of the test ends before this time limit.
+const TIME_LIMIT = 30; // seconds
+
+export const cmd = (method, params = {}) => new Promise((resolve, reject) => {
+  const timer = setTimeout(() => {
+    const what = [method, params.expression?.slice(0, 200)].filter(Boolean).join(': ');
+    reject(new Error(`${here || 'before the first page'}: Chrome has not answered in ${TIME_LIMIT} s: ${what}`));
+  }, TIME_LIMIT * 1000);
+  answers.set(++lastID, (answer) => { clearTimeout(timer); resolve(answer); });
   chrome.stdio[3].write(`${JSON.stringify({ id: lastID, method, params, sessionId: session })}\0`);
 });
 
