@@ -317,6 +317,14 @@ func TestAuditEventsCannotBeChanged(t *testing.T) {
 	}
 }
 
+func TestFileModifiedAtCannotBeUpdatedByServer(t *testing.T) {
+	db := dbtest.New(t)
+	_, err := db.Exec(t.Context(), "UPDATE submissions SET file_modified_at = now()")
+	if pg := (*pgconn.PgError)(nil); !errors.As(err, &pg) || pg.Code != "42501" {
+		t.Errorf("UPDATE submissions SET file_modified_at: got %v, want a refusal", err)
+	}
+}
+
 // The address accepts connections and never answers, like the one of a database that hangs.
 func TestConnectHasALimit(t *testing.T) {
 	silent, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")

@@ -133,11 +133,15 @@ func (u *ui) createFile(v *visit) error {
 		return again(http.StatusUnprocessableEntity)
 	}
 
-	var created file
-	err = v.call(http.MethodPost, "/api/v1/submissions", map[string]any{
+	body := map[string]any{
 		"filename": f.Name, "requested_audience": map[string]any{"uploader": self, "users": users, "groups": groups},
 		"requested_expires_at": end, "compliance": f.Asked.request(),
-	}, &created)
+	}
+	if at := in.Get("file_modified_at"); at != "" {
+		body["file_modified_at"] = at
+	}
+	var created file
+	err = v.call(http.MethodPost, "/api/v1/submissions", body, &created)
 	if err == nil {
 		return v.goTo(created.Address() + "/upload")
 	}

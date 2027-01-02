@@ -17,6 +17,7 @@ type file struct {
 	State      string      `json:"state"`
 	Reason     string      `json:"state_reason"`
 	Name       string      `json:"filename"`
+	FileDate   *time.Time  `json:"file_modified_at"`
 	Uploader   user        `json:"uploader"`
 	Groups     []group     `json:"uploader_groups"`
 	Places     []string    `json:"requested_destinations"`
@@ -593,6 +594,9 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			}
 			for _, a := range f.Compliance.Answers {
 				s.Answers = append(s.Answers, answered{a.Label, say(a.Value)})
+			}
+			if f.FileDate != nil {
+				s.Rows = append(s.Rows, row{Name: "File date", Value: u.at(*f.FileDate), Small: "From the uploader's computer"})
 			}
 		case "QUARANTINED":
 			if c.From != nil && *c.From == "RECEIVING" {

@@ -4144,6 +4144,10 @@ components:
       additionalProperties: false
       properties:
         filename: {type: string, minLength: 1, maxLength: 255, description: "Visible characters without `/` and `\\`, not `.` or `..`", examples: [dataset.zip]}
+        file_modified_at:
+          type: [string, "null"]
+          format: date-time
+          description: "When the file was last changed on the uploader's computer, in RFC 3339 (years 0001 to 9999 in UTC). `null` or omitted: not known. Stored as given in UTC, never verified by Packstation, never changes, and never used by the policy."
         requested_audience:
           $ref: "#/components/schemas/AudienceRequest"
           description: Who should be able to download the file. The releaser can change it. Without it, a person always has to release the file.
@@ -4168,6 +4172,7 @@ components:
         - state
         - state_reason
         - filename
+        - file_modified_at
         - uploader
         - uploader_groups
         - object
@@ -4188,6 +4193,7 @@ components:
           type: [string, "null"]
           description: Why the submission is in this state, for people. For example the reason of a rejection, or what failed. It never names the policy rule. In `PENDING_RELEASE`, `RELEASING` and `RELEASED`, it is `null` without `submissions:read`.
         filename: {type: string}
+        file_modified_at: {type: [string, "null"], format: date-time, description: "When the file was last changed on the uploader's computer, as given by the uploader; `null` if not known. Never verified by Packstation."}
         uploader:
           type: object
           required: [id, name, source, username]
@@ -4749,6 +4755,7 @@ components:
         - downloadable
         - confirmable
         - filename
+        - file_modified_at
         - digest
         - bytes
         - scan_warning
@@ -4764,6 +4771,7 @@ components:
         downloadable: {type: boolean, description: "Whether you can download it from this instance now: it is active, this instance is its destination, and you are in its audience. If you released it yourself, you might not be able to download it through a group in the audience, see `releaser_in_group_can_download` of a submission."}
         confirmable: {type: boolean, description: "Whether it is `paused` and you can confirm it with `confirmRelease`: not if it names you as a user and the policy doesn't allow that, see `release_to_self`"}
         filename: {type: string}
+        file_modified_at: {type: [string, "null"], format: date-time, description: "When the file was last changed on the uploader's computer, as given by the uploader; `null` if not known. Never verified by Packstation."}
         digest: {$ref: "#/components/schemas/Digest"}
         bytes: {type: integer, format: int64, minimum: 0}
         scan_warning:
@@ -5229,6 +5237,7 @@ components:
         state: RECEIVING
         state_reason: null
         filename: dataset.zip
+        file_modified_at: null
         uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example, username: alex.example, source: "https://sso.example.org"}
         uploader_groups: [{id: grp_7Fh2rT9cLm4J, name: staff, display_name: null, kind: directory}]
         object: null
@@ -5258,6 +5267,7 @@ components:
         state: PENDING_RELEASE
         state_reason: null
         filename: dataset.zip
+        file_modified_at: "2026-01-01T10:30:00Z"
         uploader: {id: usr_6Mv3nT8hYs5K, name: Alex Example, username: alex.example, source: "https://sso.example.org", email: alex@example.org}
         uploader_groups: [{id: grp_7Fh2rT9cLm4J, name: staff, display_name: null, kind: directory}]
         object:

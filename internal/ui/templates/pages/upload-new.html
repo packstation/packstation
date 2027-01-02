@@ -14,7 +14,7 @@
 {{with .Asked}}{{if .Questions}}<fieldset class="part" id="compliance" tabindex="-1"{{if .Error}} aria-describedby="compliance-error"{{end}}><legend>Parcel Form</legend><div class="part-body">{{with .Error}}<span class="error" id="compliance-error">{{template "icon" "alert"}}{{.}}</span>{{end}}<p class="help">Cannot be changed later</p>
 {{range .Questions}}{{template "question" .}}<input type="hidden" name="print.{{.ID}}" value="{{.Print}}">
 {{end}}</div></fieldset>{{end}}
-<input type="hidden" name="form_version" value="{{.Version}}">{{end}}<input type="hidden" name="filename" autocomplete="off"><input type="hidden" name="size" autocomplete="off">
+<input type="hidden" name="form_version" value="{{.Version}}">{{end}}<input type="hidden" name="filename" autocomplete="off"><input type="hidden" name="size" autocomplete="off"><input type="hidden" name="file_modified_at" autocomplete="off">
 <div class="row part-end"><button class="btn btn-primary" type="submit" hidden>Upload</button><a class="btn" href="/files">Back</a></div>
 </form>{{end}}</div>
 <script src="{{asset "upload.js"}}" defer></script>{{end}}{{end}}

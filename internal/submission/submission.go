@@ -94,6 +94,7 @@ type Submission struct {
 	State          workflow.State      `json:"state"`
 	StateReason    *string             `json:"state_reason"`
 	Filename       string              `json:"filename"`
+	FileDate       *time.Time          `json:"file_modified_at"`
 	Uploader       Contact             `json:"uploader"`
 	UploaderGroups []access.Group      `json:"uploader_groups"`
 	Object         *Object             `json:"object"`
@@ -228,6 +229,7 @@ type Upload struct {
 // New is a submission to create.
 type New struct {
 	Filename     string
+	FileDate     *time.Time
 	Audience     *workflow.Audience // nil: none was requested
 	Destinations []string
 	ExpiresAt    *time.Time     // until when the uploader needs the release; nil: they did not say
@@ -263,7 +265,7 @@ func (m *Submissions) Create(ctx context.Context, tx pgx.Tx, user access.User, n
 		return Submission{}, err
 	}
 	id, err := workflow.Create(ctx, tx, workflow.Submission{
-		Source: by, UploaderGroups: user.Groups, GroupsUnknown: user.GroupsUnknown(), Filename: n.Filename, Audience: n.Audience, Destinations: n.Destinations, ExpiresAt: n.ExpiresAt, Declared: declared,
+		Source: by, UploaderGroups: user.Groups, GroupsUnknown: user.GroupsUnknown(), Filename: n.Filename, FileDate: n.FileDate, Audience: n.Audience, Destinations: n.Destinations, ExpiresAt: n.ExpiresAt, Declared: declared,
 	})
 	if err != nil {
 		return Submission{}, err
@@ -509,7 +511,7 @@ func (m *Submissions) read(ctx context.Context, db querier, user access.User, ar
 		refused = "EXISTS (SELECT FROM refused_contents WHERE digest = o.digest)"
 	}
 	rows, err := db.Query(ctx, `
-		SELECT s.id, s.state, s.state_reason, s.filename, s.uploader_groups, s.requested_audience, s.requested_destinations, s.requested_expires_at, s.created_at, s.state_changed_at, `+waitsUntil+`,
+		SELECT s.id, s.state, s.state_reason, s.filename, s.file_modified_at, s.uploader_groups, s.requested_audience, s.requested_destinations, s.requested_expires_at, s.created_at, s.state_changed_at, `+waitsUntil+`,
 			`+access.PersonColumns("u")+`, u.email, `+user.Where(args, access.SubmissionsRead)+`, o.id, coalesce(o.digest, ''), coalesce(o.bytes, 0), o.removed_at, r.id,
 			(SELECT e.audience FROM authorizations a JOIN evaluations e ON e.id = a.evaluation_id WHERE a.id = r.authorization_id AND s.uploader = @me),
 			CASE WHEN s.state = 'EXPIRED' AND o.removed_at IS NULL AND s.state_changed_at > clock_timestamp() - make_interval(secs => @keep) THEN s.state_changed_at + make_interval(secs => @keep) END,
@@ -570,7 +572,7 @@ func (m *Submissions) scan(row pgx.CollectableRow, user access.User) (Submission
 	var file access.File
 	var authorization *string
 	var z Authorization
-	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.groups, &s.audience, &s.Destinations, &s.ExpiresAt, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
+	err := row.Scan(&s.ID, &s.State, &s.StateReason, &s.Filename, &s.FileDate, &s.groups, &s.audience, &s.Destinations, &s.ExpiresAt, &s.CreatedAt, &s.StateChangedAt, &s.CancelledAfter,
 		&person[0], &person[1], &person[2], &person[3], &email, &full, &object, &digest, &bytes, &deleted, &s.ReleaseID, &s.released, &s.ReleaseAgain,
 		&evaluation, &outcome, &code, &v.Reason.Scanner, &rule, &version, &v.audience, &v.Destinations, &at, &v.ValidUntil, &v.ExpireAfter, &longest, &v.Evidence, &file.ResponsibleGroups, &file.ResponsibleUsers, &file.ResponsibleSources, &file.SourceAway, &file.Unconfirmed, &file.Origins,
 		&authorization, &z.audience, &z.Destination, &z.ExpiresAt, &refused)

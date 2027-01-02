@@ -37,7 +37,7 @@ func TestUploadForm(t *testing.T) {
 	has(t, "list", ask(h, "GET", "/files").Body.String(), `href="/files/new">Upload a file`)
 	w := ask(h, "GET", "/files/new")
 	has(t, "form", text(w), "Uploads need JavaScript", "Choose a file Up to 2 GB", "For Me")
-	has(t, "form", w.Body.String(), myself, ` data-offers`, `placeholder="Search for a person or group"`, `data-in="audience"`, `type="submit" hidden>Upload<`, "/upload.js")
+	has(t, "form", w.Body.String(), myself, ` data-offers`, `placeholder="Search for a person or group"`, `data-in="audience"`, `type="submit" hidden>Upload<`, `name="file_modified_at" autocomplete="off"`, "/upload.js")
 	hasNot(t, "form", w.Body.String(), `aria-invalid`, "Not uploaded</strong><ul>", "Parcel Form")
 
 	h, _, _ = newUI(t, map[string]string{"GET /api/v1/me": strings.Replace(aSubmitter, `"submissions:create",`, "", 1), myFiles: noGrants})
@@ -48,7 +48,7 @@ func TestUploadForm(t *testing.T) {
 }
 
 func TestUploadNewVersion(t *testing.T) {
-	const toGroup = `,"requested_audience":{"uploader":false,"users":[],"groups":[{"id":"grp_1","name":"research","display_name":"Research"}]}`
+	const toGroup = `,"file_modified_at":"2026-12-20T13:30:00Z","requested_audience":{"uploader":false,"users":[],"groups":[{"id":"grp_1","name":"research","display_name":"Research"}]}`
 	const button = `href="/files/new?from=sub_1">Upload a new version`
 	rejected := sub("sub_1", "REJECTED", "data.zip", toGroup)
 	for name, c := range map[string]struct {
@@ -72,8 +72,8 @@ func TestUploadNewVersion(t *testing.T) {
 	answers := map[string]string{"GET /api/v1/me": aSubmitter, oneFile: "200 " + rejected, theForm: nothing1}
 	h, _, _ := newUI(t, answers)
 	w := ask(h, "GET", "/files/new?from=sub_1")
-	has(t, "form", w.Body.String(), `name="for_chosen"`, `data-title="Research"`, `name="filename" autocomplete="off">`)
-	hasNot(t, "form", w.Body.String(), "data.zip", myself)
+	has(t, "form", w.Body.String(), `name="for_chosen"`, `data-title="Research"`, `name="filename" autocomplete="off">`, `name="file_modified_at" autocomplete="off">`)
+	hasNot(t, "form", w.Body.String(), "data.zip", "2026-12-20", myself)
 	answers[oneFile] = "200 " + sub("sub_1", "REJECTED", "data.zip", `,"requested_audience":null`)
 	w = ask(h, "GET", "/files/new?from=sub_1")
 	has(t, "no audience", w.Body.String(), myself)
@@ -105,6 +105,7 @@ func TestCreateFile(t *testing.T) {
 		"group is gone":       {file + "&for_chosen=" + research, `422 {"code":"invalid","fields":[{"field":"requested_audience.groups[0]","message":"There is no such group."}]}`, 422, "There is no such group."},
 		"too many open files": {file + "&for_chosen=" + meChosen, `409 {"code":"limit_reached","limit":{"name":"open_submissions","max":20,"used":20}}`, 409, "Not uploaded, 20 of your 20 places are taken"},
 		"last day":            {file + "&until=2026-12-31&for_chosen=" + meChosen, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]},"requested_expires_at":"2027-01-01T00:00:00+01:00"}`},
+		"file date":           {file + "&file_modified_at=2026-12-20T13:30:00Z&for_chosen=" + meChosen, "201 " + toUpload(""), 303, `{"compliance":{"answers":{},"form_version":"form-1"},"file_modified_at":"2026-12-20T13:30:00Z","filename":"data.zip","requested_audience":{"groups":[],"uploader":true,"users":[]},"requested_expires_at":null}`},
 		"last day is over":    {file + "&until=2026-12-27&for_chosen=" + meChosen, "", 422, "Not uploaded This day has passed"},
 		"no day":              {file + "&until=soon&for_chosen=" + meChosen, "", 422, "Not uploaded Enter a day such as 2026-12-31"},
 		"above the limit":     {file + "&until=2027-12-31&for_chosen=" + meChosen, `422 {"code":"invalid","fields":[{"field":"requested_expires_at","message":"The policy allows at most 30 days."}]}`, 422, "Not uploaded The policy allows at most 30 days. Choose an earlier day"},

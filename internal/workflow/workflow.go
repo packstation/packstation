@@ -149,6 +149,7 @@ type Submission struct {
 	UploaderGroups []string     // all groups of the uploader now
 	GroupsUnknown  bool         // the token did not name those of the identity provider
 	Filename       string
+	FileDate       *time.Time
 	Audience       *Audience // nil if none was requested
 	Destinations   []string
 	ExpiresAt      *time.Time              // until when the uploader needs the release; nil: they did not say
@@ -166,12 +167,12 @@ func Create(ctx context.Context, tx pgx.Tx, s Submission) (string, error) {
 		form, values, declared = d.Form.Number, d.Values, d.Form.Show(d.Values)
 	}
 	err := tx.QueryRow(ctx, `
-		INSERT INTO submissions (id, uploader, uploader_groups, uploader_groups_unknown, filename, requested_audience, requested_destinations,
+		INSERT INTO submissions (id, uploader, uploader_groups, uploader_groups_unknown, filename, file_modified_at, requested_audience, requested_destinations,
 			state, created_at, state_changed_at, responsible_groups, responsible_users, form_version, answers, requested_expires_at)
-		SELECT $1, $2, coalesce($3::text[], '{}'), $8, $4, $5, $6, $7, t, t, coalesce(a.responsible_groups, '{}'), coalesce(a.responsible_users, '{}'), $9, $10, $11
+		SELECT $1, $2, coalesce($3::text[], '{}'), $8, $4, $12, $5, $6, $7, t, t, coalesce(a.responsible_groups, '{}'), coalesce(a.responsible_users, '{}'), $9, $10, $11
 		FROM clock_timestamp() t LEFT JOIN service_accounts a ON a.user_id = $2
 		RETURNING created_at, requested_expires_at`,
-		sub, s.Source.Actor.ID, s.UploaderGroups, s.Filename, s.Audience, s.Destinations, Receiving, s.GroupsUnknown, form, values, s.ExpiresAt).Scan(&at, &end)
+		sub, s.Source.Actor.ID, s.UploaderGroups, s.Filename, s.Audience, s.Destinations, Receiving, s.GroupsUnknown, form, values, s.ExpiresAt, s.FileDate).Scan(&at, &end)
 	if err != nil {
 		return "", fmt.Errorf("create submission: %w", err)
 	}
