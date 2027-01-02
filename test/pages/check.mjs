@@ -969,10 +969,11 @@ for (const path of ['/policy', '/compliance', '/approval']) {
     await run(`{
       const label = [...document.querySelectorAll('[name^="label."]')].at(-1), choices = document.getElementsByName(label.name.replace('label', 'choices'))[0];
       label.value = 'Checked to the end'; choices.value = 'Yes';
+      document.activeElement.blur();
       if (${path === '/approval'}) choices.dispatchEvent(new Event('change', { bubbles: true }));
     }`);
     // A new required question stops automation. The list says so after a change, and otherwise Save comes back with it once.
-    if (path === '/approval') await until(`document.querySelector('[data-changes]').textContent.includes('checked_to_the_end')`);
+    if (path === '/approval') await until(`document.querySelector('[data-changes]').textContent.includes('checked_to_the_end') && document.querySelector('[data-preview]').textContent.includes('Checked to the end')`);
     else {
       await stay('save');
       if (!await run(`document.activeElement.matches('[data-changes] .notice') && document.activeElement.textContent.includes('Not saved yet')`)) problem('Save does not say first what automation has to follow', here);

@@ -28,6 +28,9 @@
 
 {{define "edit"}}<li>{{.Text}}{{with .ID}} <span class="value">{{visible .}}</span>{{end}}</li>{{end}}
 
+{{/* The answer to the script: what follows the fields. */ -}}
+{{define "follows"}}{{template "changes" .}}{{template "preview" .Preview}}{{end}}
+
 {{define "changes"}}{{with .Breaking}}<div class="notice t-wait"{{if $.Unseen}} role="alert" tabindex="-1" autofocus{{end}}>{{template "icon" "warn"}}<div><strong>{{if $.Unseen}}Not saved yet, scripts{{else}}Scripts{{end}} that use this form have to change too</strong><ul>{{range .}}{{template "edit" .}}{{end}}</ul></div></div>
 {{range .}}<input type="hidden" form="draft" name="seen" value="{{.Print}}">{{end}}{{end}}
 {{with .Other}}<ul>{{range .}}{{template "edit" .}}{{end}}</ul>{{end}}{{if not .Differs}}<p class="muted">None yet</p>{{end}}{{end}}

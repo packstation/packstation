@@ -670,7 +670,7 @@ func (v *visit) write(status int, page, name string, data any) error {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin") // without one, browsers would send no Origin with a form
 	h.Set("Cache-Control", "no-store")
-	if name == "options" || name == "changes" { // After a no-store answer to a script, Chrome does not keep the page for Back. The script asks for no copy instead.
+	if name == "options" || name == "changes" || name == "follows" { // After a no-store answer to a script, Chrome does not keep the page for Back. The script asks for no copy instead.
 		h.Set("Cache-Control", "private, no-cache")
 	}
 	_ = http.NewResponseController(v.w).SetWriteDeadline(time.Now().Add(writeTimeout)) // fails only in tests without a connection
