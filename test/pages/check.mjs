@@ -435,6 +435,14 @@ for (const path of ['/queue', '/access/new']) {
   await tab();
   if (!await run(`!!document.activeElement.closest('main')`)) problem('"Skip to content" does not lead to the content', path);
 }
+// The search field is hidden while somebody is chosen. A mistake about them leads to the button that removes them, and then to the field.
+await send('ada', '/access/new?user=usr_robert&role=submitter', { user_chosen: '{"id":"usr_nobody","title":"Nobody"}' });
+for (const [name, target] of [['what is chosen', 'user-remove'], ['the empty field', 'user']]) {
+  await run(`document.querySelector('.notice li a')?.click()`);
+  await until(`document.activeElement.id === '${target}' && document.activeElement.checkVisibility()`).catch(() => problem(`the link of a mistake does not lead to ${name}`, here));
+  await run(`document.querySelector('.picked button')?.click()`);
+  await run(`document.activeElement.blur()`);
+}
 await open('/access/new');
 const right = await run(`(() => { const box = document.querySelector('[name=role][value=releaser]').getBoundingClientRect(); return { x: document.getElementById('role').getBoundingClientRect().right - 20, y: box.top + box.height / 2 }; })()`);
 for (const type of ['mousePressed', 'mouseReleased']) await cmd('Input.dispatchMouseEvent', { type, ...right, button: 'left', clickCount: 1 });
