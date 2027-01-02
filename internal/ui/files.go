@@ -665,6 +665,9 @@ func (u *ui) stops(f file, changes []change, scans []scan, who *me) []stop {
 			}
 			if c.By == "policy" && f.Evaluation != nil {
 				policy(&s)
+				if full && c.To == "REJECTED" && s.Text == "" {
+					s.Text = f.Evaluation.setting()
+				}
 			}
 		case "CANCELLED":
 			if c.By == "person" {
