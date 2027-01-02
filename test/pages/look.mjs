@@ -26,7 +26,7 @@ const cutOff = () => {
   return found;
 };
 
-// A long name can break anywhere, but a state or a heading never inside a word.
+// A state or the heading of a column never breaks inside a word. The title of a page can, because it can be a long name.
 const brokenWords = () => [...document.querySelectorAll('.state, th')].flatMap((e) => {
   const words = [], texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), range = document.createRange();
   for (let text; (text = texts.nextNode());) {
