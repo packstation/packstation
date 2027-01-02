@@ -50,10 +50,12 @@ export const scansAndCopiesAgain = async () => {
   await isInState('Releasing');
 };
 
+// Why rob cannot release a file, or should not: sub_more2 can be released, in spite of its name.
 export const filesSayWhyNot = async () => {
-  for (const [id, why] of Object.entries({ sub_more0: 'with your email address', sub_more1: 'email address is missing', sub_more2: '', sub_more3: 'permission Release own uploads' })) {
+  for (const [id, why] of Object.entries({ sub_more0: 'with your email address', sub_more1: 'email address is missing', sub_more2: 'Misleading name', sub_more3: 'permission Release own uploads' })) {
     await open(`/files/${id}`);
-    must(await run((why) => document.querySelector('main').textContent.includes(why), why), `does not say: ${why}`); // why rob cannot release it
+    must(await run((why) => document.querySelector('main').textContent.includes(why), why), `does not say: ${why}`);
+    must(await exists('main a[href*="?release"]') === (id === 'sub_more2'), 'offers to release a file to somebody who cannot, or not to somebody who can');
     await run(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; }));
     await look(`rob: everything unfolded in ${id}`);
   }
