@@ -478,7 +478,7 @@ for (const from of ['', '?from=releaser']) for (const block of ['nearest', 'cent
   await run(`ask(false)`);
 }
 await send('ada', '/access/roles/new'); // mistakes
-await walk('ada', '/access/roles/new?from=releaser', '/access/roles/rol_night/edit', '/access/roles/rol_free', '/access/roles/rol_free?delete', '/', '/queue', '/queue/retry', '/queue/all', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
+await walk('ada', '/access/roles/new?from=releaser', '/access/roles/rol_night/edit', '/access/roles/rol_free', '/access/roles/rol_free?delete', '/', '/queue', '/queue/retry', '/queue/all', '/queue/scans', '/queue/scans?verdict=UNSUPPORTED&until=2020-01-01', '/queue?by=fin', '/queue?file=nothing', '/access', '/access/groups', '/access/users', '/access/accounts', '/audit', '/policy', '/policy/edit', '/compliance', '/approval', '/workers', '/access/users?q=nobody', '/no-such-page');
 // The Back link of a file leads to the list with its search, also when the page has loaded again after a button.
 const backTo = async (want, when) => {
   const link = await run(`(({ href, textContent }) => \`\${textContent} \${href.replace(location.origin, '')}\`)(document.querySelector('a.back'))`);
@@ -495,6 +495,17 @@ const itsEvents = await run(`'/audit?submission=' + location.pathname.split('/')
 await open(itsEvents);
 await loads(() => run(`document.querySelector('.only a.btn').click()`));
 await backTo('Shipments /queue/all?by=fin', 'after a look at its events');
+// Every scan in the list has its place on the page of the file, and the link leads there.
+await open('/queue/scans');
+const lostScans = await run(`(async () => {
+  const lost = [], links = [...document.querySelectorAll('.row-link')];
+  for (const a of links) {
+    const page = new DOMParser().parseFromString(await (await fetch(a.href, { headers: { Accept: 'text/html' } })).text(), 'text/html'), here = page.querySelectorAll('.path [aria-current=true]');
+    if (here.length !== 1 || here[0].id !== a.hash.slice(1) || here[0].closest('details:not([open])')) lost.push(a.pathname + a.hash);
+  }
+  return links.length ? lost : ['no scans in the list'];
+})()`);
+for (const scan of lostScans) problem('the link from the list of scans does not lead to the scan', scan);
 for (const [path, name] of [['/access/groups?q=fin', 'Groups'], ['/access/users?q=ro', 'Users']]) {
   await open(path);
   await loads(() => run(`document.querySelector('td a.name, td a').click()`));
@@ -524,7 +535,7 @@ const samePlace = async (path, link, before, question) => {
   const now = await run(`({ top: ${last(link)}?.getBoundingClientRect().top, at: location.pathname + location.search, y: scrollY })`);
   if (now.at !== from || !(Math.abs(now.top - top) < 2)) problem('the Back link does not lead to the same place in the list', `${path}, ${link}: ${top} ${JSON.stringify(now)}`);
 };
-for (const [path, link, before, question] of [['/audit', '.event a[href^="/files/"]', '.table tr[id]:has(a.fn) .row-link'], ['/audit', 'a.fn'], ['/queue/all', '.row-link'], ['/access/users', 'td a.row-link', '', '#edit'], ['/access/groups', 'td a.row-link', '', '#rename']]) await samePlace(path, link, before, question);
+for (const [path, link, before, question] of [['/audit', '.event a[href^="/files/"]', '.table tr[id]:has(a.fn) .row-link'], ['/audit', 'a.fn'], ['/queue/all', '.row-link'], ['/queue/scans', '.row-link'], ['/access/users', 'td a.row-link', '', '#edit'], ['/access/groups', 'td a.row-link', '', '#rename']]) await samePlace(path, link, before, question);
 await cmd('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 // The bar stays, and what a link leads to is not under it. In a low window, the current place in the navigation is in view.
 await resize(1280, 700);
@@ -726,7 +737,7 @@ await run(`document.querySelector('.menu').open = true`);
 await look('ada: menu', 'header'); // it covers a part of the page
 
 await signIn('rob');
-await walk('rob', '/', '/queue/retry', '/access');
+await walk('rob', '/', '/queue/retry', '/queue/scans', '/access');
 await open('/queue');
 for (const [name, by] of Object.entries({ 'calibration-tables.csv': 'You Someone else has to release it', 'badge-photos.zip': 'Someone else has to release it, same email address as yours', 'driver-package': 'Someone else has to release it, an email address is missing', 'audit-evidence.zip': 'Someone with the permission Release own uploads has to release it' })) {
   const cell = await run(`[...document.querySelectorAll('main tbody tr')].find((r) => r.textContent.includes('${name}'))?.querySelector('[data-label="Uploaded by"]').innerText.replace(/\\s+/g, ' ')`);

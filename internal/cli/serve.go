@@ -151,7 +151,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 		Certificates: map[string]func() time.Time{}, Failed: &metrics.Counter{}, Providers: providersUp, Log: log,
 	}
 	scans := queue.Config{
-		Hold: 5 * time.Minute, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: 30 * time.Second,
+		Hold: 5 * time.Minute, MaxScanTime: cfg.Jobs.MaxScanTime, Attempts: cfg.Jobs.Attempts, Pause: 30 * time.Second, KeepAttempts: cfg.Jobs.KeepAttempts,
 		Failed: func(kind, scanner string) { values.Failed.Add(metrics.Labels("kind", kind, "scanner", scanner), 1) },
 	}
 	jobs := queue.New(db, scans)

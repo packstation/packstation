@@ -245,6 +245,11 @@ func (a *internal) finishJob(w http.ResponseWriter, r *http.Request, p peer) err
 	return nil
 }
 
+// verdicts are all results that a scan can have, and verdictNames is for messages.
+var verdicts = []string{"CLEAN", "MALICIOUS", "SUSPICIOUS", "UNKNOWN", "UNSUPPORTED"}
+
+const verdictNames = "CLEAN, MALICIOUS, SUSPICIOUS, UNKNOWN or UNSUPPORTED"
+
 // wrongIn checks what a worker sends. It can come from a scanner that a file has taken over.
 func wrongIn(r inspection.Report) (wrong []field) {
 	no := func(is bool, name, message string) {
@@ -252,7 +257,7 @@ func wrongIn(r inspection.Report) (wrong []field) {
 			wrong = append(wrong, field{name, message})
 		}
 	}
-	no(!slices.Contains([]string{"CLEAN", "MALICIOUS", "SUSPICIOUS", "UNKNOWN", "UNSUPPORTED"}, r.Verdict), "verdict", "Must be CLEAN, MALICIOUS, SUSPICIOUS, UNKNOWN or UNSUPPORTED.")
+	no(!slices.Contains(verdicts, r.Verdict), "verdict", "Must be "+verdictNames+".")
 	no(len(r.Findings) > maxFindings, "findings", fmt.Sprintf("There can be at most %d.", maxFindings))
 	no(slices.ContainsFunc(r.Findings, func(f inspection.Finding) bool {
 		return f.Code == "" || !readable(f.Code, maxFindingCode) || !readable(f.Summary, maxSummary)

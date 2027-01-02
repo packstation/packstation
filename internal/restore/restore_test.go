@@ -17,6 +17,7 @@ import (
 	"github.com/packstation/packstation/internal/database"
 	"github.com/packstation/packstation/internal/database/dbtest"
 	"github.com/packstation/packstation/internal/policy"
+	"github.com/packstation/packstation/internal/queue"
 )
 
 var operator = audit.Source{Actor: audit.Actor{Type: audit.Operator, Name: "kim"}, CorrelationID: "c"}
@@ -216,6 +217,33 @@ func TestUnfinishedReleases(t *testing.T) {
 	}
 	if got := value(t, db, "SELECT string_agg(details->>'unfinished_releases', ' ' ORDER BY seq) FROM audit_events WHERE action = 'instance.restore'"); got != "2 0" {
 		t.Errorf("in the events of the restore: %s", got)
+	}
+}
+
+// A scan that ran at the time of the backup gets no answer any more.
+func TestRunningScan(t *testing.T) {
+	db := dbtest.New(t)
+	for _, sql := range []string{
+		"INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 'ada', 'Ada')",
+		"INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'w1', '{clamav}', now())",
+		"INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, state, created_at, state_changed_at) VALUES ('sub_1', 'usr_1', '{}', 'f', '{main}', 'INSPECTING', now(), now())",
+		"INSERT INTO jobs (id, submission_id, uploader, kind, scanner, status, attempts, holder, taken_at, held_until) VALUES ('job_1', 'sub_1', 'usr_1', 'scan', 'clamav', 'running', 1, 'cmp_1', now() - interval '1 day', now() - interval '1 day')",
+		"INSERT INTO scan_attempts (job_id, attempt, worker, started_at) VALUES ('job_1', 1, 'cmp_1', now() - interval '1 day')",
+	} {
+		if _, err := db.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin(t, db)
+	const attempt = "SELECT concat_ws(' ', attempt, coalesce(outcome, 'running')) FROM scan_attempts"
+	if got := value(t, db, attempt); got != "1 running" {
+		t.Errorf("in restore mode: %s", got)
+	}
+	if n, err := queue.New(db, queue.Config{Attempts: 3}).Expire(t.Context()); err != nil || n != 1 {
+		t.Errorf("%d expired, %v", n, err)
+	}
+	if got := value(t, db, attempt); got != "1 lost" {
+		t.Errorf("after it: %s", got)
 	}
 }
 

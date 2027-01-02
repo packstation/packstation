@@ -10,6 +10,7 @@ You can also open **Shipments** with a [custom role](roles.md#custom-roles) that
 | Needs a retry | `INSPECTION_FAILED` and `RELEASE_FAILED` | Newest upload first |
 | Paused | Releases that wait for a [confirmation after a restore](#confirm-releases-after-a-restore) | Newest release first |
 | All files | Every [state](my-parcels.md#states) | Newest upload first |
+| Scans | The [scan results](#scan-results-of-all-files) of all files | Newest scan first |
 
 Before you release a file, check its [scan result](my-parcels.md#scan-results), the uploader and the requested audience.
 
@@ -238,3 +239,28 @@ With very many open files, counting takes a few seconds. Add `max=1000` to stop 
 With the `admin` role, or a [custom role](roles.md#custom-roles) with the permission `components:manage`, the response also contains `scanners_not_ready`: the scanners that the policy requires and that no worker has [ready](workers.md#states). New uploads wait until one does.
 
 Both requests leave out your own uploads if you don't have `submissions:release-own`. Add `include_own=true` to include them. `own_upload_reason` contains the reason why a file is treated as your own upload.
+
+## Scan results of all files
+
+Open **Shipments > Scans** to see which files were scanned and what the scanners found. The list starts with the last 30 days. Select a scan to open its file with that scan marked.
+
+- **Search:** choose a result, a scanner or a period. If the policy only has one scanner, there is no field for it. A scanner that was removed from the policy isn't in the field, but its scans are still in the list.
+- **Your own uploads** are missing if your role doesn't include them. You can find them in [My Parcels](my-parcels.md).
+- **Failed scans** have no result and are not in the list. You can find those files under **Needs a retry**.
+- **The list takes too long:** choose a shorter period.
+
+### List scan results with the API
+
+`GET /api/v1/scans` returns every finished scan of the files that you can read with `submissions:read`, newest first. This example lists the files in which a scanner found malware:
+
+```bash
+curl -s -H "Authorization: Bearer $token" \
+  'https://packstation.example.org/api/v1/scans?verdict=MALICIOUS&since=2026-01-01T00:00:00Z' | jq
+```
+
+- **Period:** without `since`, the list contains the last 30 days. `since` and `until` in the response show the period.
+- **Filters:** `verdict` is one of the [scan results](my-parcels.md#scan-results), `scanner` the name of a scanner. `scanners` in the response contains the names from the [policy](policy.md).
+- **Your own uploads** are missing if your role doesn't include them. Use [`GET /api/v1/submissions/{id}/inspections`](my-parcels.md#with-the-api) for those.
+- **Failed scans** have no result and are not in the list.
+
+A long period can be slow if your role is limited to the uploads of some users or groups. If the request returns `503` after 10 seconds, choose a shorter period.

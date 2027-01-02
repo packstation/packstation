@@ -85,4 +85,6 @@ An admin can change the time with [`uploads.keepWaiting`](configuration.md#uploa
     curl -s -H "Authorization: Bearer $token" https://packstation.example.org/api/v1/submissions/$id/inspections | jq
     ```
 
+    `history` contains the attempts of each scan with their errors. Packstation deletes them [after 30 days](configuration.md#jobs), but keeps the results.
+
 - **Withdraw a file:** `POST /api/v1/submissions/{id}/cancel`. It works in the states `RECEIVING`, `QUARANTINED`, `INSPECTING`, `INSPECTION_FAILED` and `PENDING_RELEASE`.

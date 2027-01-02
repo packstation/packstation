@@ -78,6 +78,10 @@ func launch(o options) (url string, stop func(), err error) {
 		if _, err := access.Init(ctx, tx, o.adminGroup, by); err != nil {
 			return err
 		}
+		// The stand-in for a worker. It is removed, so it is in no list.
+		if _, err := tx.Exec(ctx, "INSERT INTO components (id, kind, name, scanners, created_at, removed_at) VALUES ('cmp_acceptance', 'worker', 'stand-in', '{clamav}', now(), now())"); err != nil {
+			return err
+		}
 		return policy.Init(ctx, tx, by)
 	})
 	if err != nil {

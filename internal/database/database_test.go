@@ -125,6 +125,45 @@ func TestMigrate(t *testing.T) {
 	wantError(t, err, "too old")
 }
 
+// A scan that runs during the update to version 3 gets its record, and no other job does.
+func TestMigrateRunningScan(t *testing.T) {
+	server, owner := dbtest.Empty(t)
+	all, err := database.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := connect(t, owner)
+	for _, sql := range []string{
+		"CREATE TABLE schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())", all[0], all[1],
+		"INSERT INTO schema_migrations (version) VALUES (1), (2)",
+		"INSERT INTO users (id, issuer, subject) VALUES ('usr_1', 'https://idp', 'ada')",
+		"INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'scan-1', '{clamav}', now())",
+		`INSERT INTO submissions (id, uploader, uploader_groups, filename, requested_destinations, created_at, state, state_changed_at)
+			SELECT 'sub_' || n, 'usr_1', '{}', 'f', '{central}', now(), 'INSPECTING', now() FROM generate_series(1, 4) n`,
+		"INSERT INTO policy_versions (version, document) VALUES (1, '')",
+		`INSERT INTO evaluations (id, submission_id, for_release, policy_version, digest, uploader_groups, group_members, destinations, outcome, reason_code, evaluated_at, expire_after)
+			VALUES ('evl_1', 'sub_4', false, 1, repeat('a', 64), '{}', '{}', '{central}', 'ALLOW_AUTOMATIC', 'rule', now(), 86400)`,
+		"INSERT INTO authorizations (id, evaluation_id, policy_rule, expires_at) VALUES ('aut_1', 'evl_1', 'r', now() + interval '1 day')",
+		`INSERT INTO jobs (id, submission_id, uploader, kind, scanner, authorization_id, status, attempts, holder, taken_at, held_until) VALUES
+			('running', 'sub_1', 'usr_1', 'scan', 'clamav', NULL, 'running', 2, 'cmp_1', '2026-12-31 10:00Z', now()),
+			('waiting', 'sub_2', 'usr_1', 'scan', 'clamav', NULL, 'waiting', 1, 'cmp_1', now(), NULL),
+			('finished', 'sub_3', 'usr_1', 'scan', 'clamav', NULL, 'finished', 1, 'cmp_1', now(), now()),
+			('release', 'sub_4', 'usr_1', 'release', NULL, 'aut_1', 'running', 1, 'main-1', now(), now())`,
+	} {
+		if _, err := conn.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if from, to, err := database.Migrate(t.Context(), owner, server); err != nil || from != 2 || to != len(all) {
+		t.Fatalf("from %d to %d, %v", from, to, err)
+	}
+	var got string
+	err = conn.QueryRow(t.Context(), `SELECT string_agg(concat_ws(' ', job_id, attempt, worker, started_at = '2026-12-31 10:00Z', ended_at IS NULL), ', ') FROM scan_attempts`).Scan(&got)
+	if want := "running 2 cmp_1 t t"; err != nil || got != want {
+		t.Errorf("recorded %q, %v, want %q", got, err, want)
+	}
+}
+
 // Nothing may work with a version of PostgreSQL that is too old, and a migration must not begin.
 func TestOldPostgreSQL(t *testing.T) {
 	server, owner := dbtest.Empty(t)
@@ -226,6 +265,7 @@ func TestRightsOfTheServer(t *testing.T) {
 		"submissions":            "SELECT INSERT UPDATE(before_restore,state,state_changed_at,state_reason)",
 		"objects":                "SELECT INSERT UPDATE(removed_at)",
 		"jobs":                   "SELECT INSERT UPDATE(attempts,error,held_until,holder,later,returned,run_after,status,stops,taken_at)",
+		"scan_attempts":          "SELECT INSERT UPDATE(ended_at,error,outcome) DELETE",
 		"evidence":               "SELECT INSERT",
 		"evaluations":            "SELECT INSERT",
 		"evaluation_evidence":    "SELECT INSERT",

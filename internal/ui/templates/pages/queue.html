@@ -1,6 +1,4 @@
-{{define "content"}}{{with .Page}}<div class="page-head"><h1>Shipments</h1>{{with .From}}<p class="muted">Uploads from {{.}}</p>{{end}}</div>
-<nav class="tabs" aria-label="Files by state">{{range .Tabs}}<a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}{{with .Count}} <span class="value">{{.}}</span>{{end}}</a>{{end}}</nav>
-{{with .NoWorker}}{{template "no-worker" .}}{{end}}
+{{define "content"}}{{with .Page}}{{template "shipments" .}}
 {{if .Tab.Paused}}{{with .Problem}}<div class="notice t-stop gap-under" role="alert">{{template "icon" "alert"}}<div><strong>{{.}}</strong></div></div>{{end}}
 {{with .Confirmed}}<div class="notice {{if .Left}}t-wait{{else}}t-ok{{end}} gap-under" role="status">{{template "icon" (or (and .Left "warn") "tick")}}<div><strong>{{.Confirmed}} confirmed</strong>{{range .Left}}<p>{{.}}</p>{{end}}</div></div>
 {{else}}{{if .Releases}}<div class="why"><p>They could have been revoked since the backup</p>{{with .All}}<a data-asks class="btn" id="all" href="/queue/paused?confirm={{.At}}">Confirm All</a>{{end}}</div>

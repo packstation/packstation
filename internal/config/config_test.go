@@ -18,7 +18,7 @@ var (
 	sessions = Session{Idle: time.Hour, Max: 12 * time.Hour}
 )
 
-var jobs = Jobs{MaxScanTime: 45 * time.Minute, Attempts: 3}
+var jobs = Jobs{MaxScanTime: 45 * time.Minute, Attempts: 3, KeepAttempts: 720 * time.Hour}
 var uploads = Uploads{MaxBytes: 2_000_000_000, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, Timeout: time.Hour, KeepFinished: 168 * time.Hour, KeepWaiting: 720 * time.Hour}
 
 var worker = Worker{Parallel: 1}
@@ -73,12 +73,12 @@ func TestLoad(t *testing.T) {
 		{
 			name: "sign-in, proxies and jobs",
 			file: "auth:\n  oidc:\n    issuer: https://sso\n    apiAudiences: [a]\n    groupsClaim: roles\n    clientId: ui\n  session: {idle: 10m, max: 9h}\nui: {publicUrl: \"https://p\"}\ntrustedProxies: [10.0.0.1]\njobs: {maxScanTime: 2h, attempts: 4}\nuploads: {maxOpen: 7, maxUserBytes: 1, maxTotalBytes: 8000, timeout: 2h, keepFinished: 1h, keepMalware: 2h, keepWaiting: 48h}\n",
-			env:  map[string]string{"PACKSTATION_OIDC_API_AUDIENCES": "b, c,", "PACKSTATION_TRUSTED_PROXIES": "", "PACKSTATION_OIDC_ALLOW_HTTP": "true", "PACKSTATION_OIDC_CLIENT_SECRET": "s", "PACKSTATION_OIDC_SCOPES": "openid,groups", "PACKSTATION_SESSION_MAX": "8h", "PACKSTATION_UI_TIME_ZONE": "Europe/Berlin", "PACKSTATION_JOBS_ATTEMPTS": "5", "PACKSTATION_UPLOADS_MAX_BYTES": "5000", "PACKSTATION_UPLOADS_MAX_RUNNING": "8", "PACKSTATION_UPLOADS_MAX_RUNNING_PER_USER": "2", "PACKSTATION_UPLOADS_MAX_USER_BYTES": "6000", "PACKSTATION_UPLOADS_MAX_TOTAL_BYTES": "7000", "PACKSTATION_UPLOADS_MIN_FREE_BYTES": "0", "PACKSTATION_UPLOADS_TIMEOUT": "3h", "PACKSTATION_UPLOADS_KEEP_FINISHED": "30m", "PACKSTATION_UPLOADS_KEEP_MALWARE": "90m", "PACKSTATION_UPLOADS_KEEP_WAITING": "0"},
+			env:  map[string]string{"PACKSTATION_OIDC_API_AUDIENCES": "b, c,", "PACKSTATION_TRUSTED_PROXIES": "", "PACKSTATION_OIDC_ALLOW_HTTP": "true", "PACKSTATION_OIDC_CLIENT_SECRET": "s", "PACKSTATION_OIDC_SCOPES": "openid,groups", "PACKSTATION_SESSION_MAX": "8h", "PACKSTATION_UI_TIME_ZONE": "Europe/Berlin", "PACKSTATION_JOBS_ATTEMPTS": "5", "PACKSTATION_JOBS_KEEP_ATTEMPTS": "48h", "PACKSTATION_UPLOADS_MAX_BYTES": "5000", "PACKSTATION_UPLOADS_MAX_RUNNING": "8", "PACKSTATION_UPLOADS_MAX_RUNNING_PER_USER": "2", "PACKSTATION_UPLOADS_MAX_USER_BYTES": "6000", "PACKSTATION_UPLOADS_MAX_TOTAL_BYTES": "7000", "PACKSTATION_UPLOADS_MIN_FREE_BYTES": "0", "PACKSTATION_UPLOADS_TIMEOUT": "3h", "PACKSTATION_UPLOADS_KEEP_FINISHED": "30m", "PACKSTATION_UPLOADS_KEEP_MALWARE": "90m", "PACKSTATION_UPLOADS_KEEP_WAITING": "0"},
 			want: Config{
 				Listen: "127.0.0.1:8080", Log: Log{Format: "text"},
 				Auth:    Auth{OIDC: OIDC{Issuer: "https://sso", APIAudiences: []string{"b", "c"}, UserIDClaim: "sub", GroupsClaim: "roles", AllowHTTP: true, ClientID: "ui", ClientSecret: "s", Scopes: []string{"openid", "groups"}}, Session: Session{Idle: 10 * time.Minute, Max: 8 * time.Hour}},
 				UI:      UI{PublicURL: "https://p", TimeZone: "Europe/Berlin"},
-				Jobs:    Jobs{MaxScanTime: 2 * time.Hour, Attempts: 5},
+				Jobs:    Jobs{MaxScanTime: 2 * time.Hour, Attempts: 5, KeepAttempts: 48 * time.Hour},
 				Worker:  worker,
 				Uploads: Uploads{MaxBytes: 5000, MaxOpen: 7, MaxRunning: 8, MaxRunningPerUser: 2, MaxUserBytes: 6000, MaxTotalBytes: 7000, Timeout: 3 * time.Hour, KeepFinished: 30 * time.Minute, KeepMalware: 90 * time.Minute},
 			},
@@ -597,6 +597,7 @@ func TestCheckServe(t *testing.T) {
 		"no time to upload":    func(c *Config) { c.Uploads.Timeout = 5*time.Minute - 1 },
 		"uploads for too long": func(c *Config) { c.Uploads.Timeout = 12*time.Hour + 1 },
 		"no attempts":          func(c *Config) { c.Jobs.Attempts = 0 },
+		"attempts kept a day":  func(c *Config) { c.Jobs.KeepAttempts = 24*time.Hour - 1 },
 		"IPv4 and IPv6 mixed":  func(c *Config) { c.TrustedProxies = []string{"::ffff:0.0.0.0/90"} },
 		"certificate, no key":  func(c *Config) { c.TLS.CertFile = "/c" },
 		"key, no certificate":  func(c *Config) { c.TLS.KeyFile = "/k" },

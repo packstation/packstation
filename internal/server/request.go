@@ -658,6 +658,11 @@ func (a *api) once(w http.ResponseWriter, r *http.Request, c caller, body []byte
 // page. position returns what the next page starts after. A page can have many megabytes, so only one item at a time is
 // turned into JSON.
 func writePage[T, P any](w http.ResponseWriter, items []T, limit int, position func(last T) P) {
+	writePageOf(w, struct{}{}, items, limit, position)
+}
+
+// writePageOf is writePage with the fields of about, a struct, before the items.
+func writePageOf[T, P any](w http.ResponseWriter, about any, items []T, limit int, position func(last T) P) {
 	var next *string
 	if len(items) > limit {
 		items = items[:limit]
@@ -665,7 +670,11 @@ func writePage[T, P any](w http.ResponseWriter, items []T, limit int, position f
 		next = &cursor
 	}
 	begin(w, http.StatusOK)
-	_, _ = io.WriteString(w, `{"items":[`)
+	start := strings.TrimSuffix(string(encoded(about)), "}")
+	if start != "{" {
+		start += ","
+	}
+	_, _ = io.WriteString(w, start+`"items":[`)
 	for i, item := range items {
 		if i > 0 {
 			_, _ = io.WriteString(w, ",")

@@ -26,7 +26,9 @@ const (
 
 const (
 	expireInterval = 15 * time.Second
-	maxReturns     = 10 // for each job. Something that always stops in the middle must not go on forever.
+	forgetInterval = time.Hour
+	maxForget      = 10_000 // attempts that are deleted in one step
+	maxReturns     = 10     // for each job. Something that always stops in the middle must not go on forever.
 
 	// A scanner that stops ends the scans of all files that it has. So the first time, nobody knows which file was the reason,
 	// and each of them is scanned alone the next time. Only then it counts.
@@ -50,6 +52,8 @@ type Config struct {
 	MaxScanTime time.Duration // for one attempt, however often it is extended
 	Attempts    int
 	Pause       time.Duration // after the first failed attempt; four times as long after each further one, up to an hour
+	// KeepAttempts is how long the record of a scan attempt stays after its end.
+	KeepAttempts time.Duration
 	// Failed is called for each attempt that has failed, for the metrics. The scanner is empty for a release. It can be nil.
 	Failed func(kind, scanner string)
 }
@@ -278,10 +282,15 @@ func (q *Queue) take(ctx context.Context, kind string, scanners []string, holder
 			return err
 		}
 		err = tx.QueryRow(ctx, `
-			UPDATE jobs SET status = 'running', attempts = attempts + 1, holder = $2, taken_at = t,
-				held_until = t + CASE kind WHEN 'scan' THEN least($3::interval, $4) ELSE $3 END
-			FROM clock_timestamp() t WHERE id = $1
-			RETURNING attempts, coalesce(scanner, ''), held_until`, j.Job, holder, q.cfg.Hold, q.cfg.MaxScanTime).
+			WITH taken AS (
+				UPDATE jobs SET status = 'running', attempts = attempts + 1, holder = $2, taken_at = t,
+					held_until = t + CASE kind WHEN 'scan' THEN least($3::interval, $4) ELSE $3 END
+				FROM clock_timestamp() t WHERE id = $1
+				RETURNING id, kind, attempts, holder, taken_at, scanner, held_until
+			), attempt AS (
+				INSERT INTO scan_attempts (job_id, attempt, worker, started_at) SELECT id, attempts, holder, taken_at FROM taken WHERE kind = 'scan'
+			)
+			SELECT attempts, coalesce(scanner, ''), held_until FROM taken`, j.Job, holder, q.cfg.Hold, q.cfg.MaxScanTime).
 			Scan(&j.Attempt, &j.Scanner, &j.Until)
 		if err != nil {
 			return err
@@ -302,6 +311,13 @@ func (q *Queue) take(ctx context.Context, kind string, scanners []string, holder
 
 // held is the condition for everything a holder does. $1 to $3 are the hold.
 const held = "id = $1 AND holder = $2 AND attempts = $3 AND status = 'running' AND held_until > clock_timestamp()"
+
+// endAttempt is for a WITH query, after one named done that changes the job. It ends the attempt of a scan, unless it has
+// ended before.
+const endAttempt = `, attempt AS (
+	UPDATE scan_attempts a SET ended_at = clock_timestamp(), outcome = %s, error = %s FROM done
+	WHERE a.job_id = done.id AND a.attempt = done.attempts AND a.ended_at IS NULL
+)`
 
 // Extend keeps a job for another while and returns until when. A scan cannot be extended beyond its longest time.
 func (q *Queue) Extend(ctx context.Context, h Hold) (until time.Time, err error) {
@@ -366,7 +382,8 @@ func Finish(ctx context.Context, tx pgx.Tx, h Hold, by audit.Source) (last bool,
 		return false, fmt.Errorf("finish job: %w", err)
 	}
 	var kind string
-	err = tx.QueryRow(ctx, "UPDATE jobs SET status = 'finished', error = NULL WHERE "+held+" RETURNING kind", h.Job, h.Holder, h.Attempt).Scan(&kind)
+	err = tx.QueryRow(ctx, "WITH done AS (UPDATE jobs SET status = 'finished', error = NULL WHERE "+held+" RETURNING id, attempts, kind)"+
+		fmt.Sprintf(endAttempt, "'finished'", "NULL")+" SELECT kind FROM done", h.Job, h.Holder, h.Attempt).Scan(&kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotHeld
 	}
@@ -393,7 +410,7 @@ func (q *Queue) Fail(ctx context.Context, h Hold, message string, by audit.Sourc
 		if _, err := lock(ctx, tx, h.Job); err != nil {
 			return err
 		}
-		final, err = q.fail(ctx, tx, held, []any{h.Job, h.Holder, h.Attempt}, q.cfg.Attempts, message, "", by.CorrelationID)
+		final, err = q.fail(ctx, tx, held, []any{h.Job, h.Holder, h.Attempt}, q.cfg.Attempts, "failed", message, "", by.CorrelationID)
 		return err
 	})
 	if errors.Is(err, ErrNotHeld) {
@@ -412,7 +429,7 @@ func (q *Queue) GiveUp(ctx context.Context, h Hold, message string, by audit.Sou
 		if _, err := lock(ctx, tx, h.Job); err != nil {
 			return err
 		}
-		_, err := q.fail(ctx, tx, held, []any{h.Job, h.Holder, h.Attempt}, 1, message, message, by.CorrelationID)
+		_, err := q.fail(ctx, tx, held, []any{h.Job, h.Holder, h.Attempt}, 1, "failed", message, message, by.CorrelationID)
 		return err
 	})
 	if err != nil && !errors.Is(err, ErrNotHeld) {
@@ -455,11 +472,14 @@ func (q *Queue) Return(ctx context.Context, h Hold, by audit.Source) error {
 			return err
 		}
 		args := []any{h.Job, h.Holder, h.Attempt}
-		done, err := tx.Exec(ctx, "UPDATE jobs SET status = 'waiting', returned = returned + 1, run_after = clock_timestamp() + random() * returned * interval '1 minute' WHERE "+held+" AND returned < $4", append(args, maxReturns)...)
+		done, err := tx.Exec(ctx, `
+			WITH done AS (
+				UPDATE jobs SET status = 'waiting', returned = returned + 1, run_after = clock_timestamp() + random() * returned * interval '1 minute'
+				WHERE `+held+` AND returned < $4 RETURNING id, attempts)`+fmt.Sprintf(endAttempt, "'returned'", "NULL")+" SELECT FROM done", append(args, maxReturns)...)
 		if err != nil || done.RowsAffected() > 0 {
 			return err
 		}
-		_, err = q.fail(ctx, tx, held, args, q.cfg.Attempts, "It was interrupted too often.", "", by.CorrelationID)
+		_, err = q.fail(ctx, tx, held, args, q.cfg.Attempts, "failed", "It was interrupted too often.", "", by.CorrelationID)
 		return err
 	})
 	if err != nil && !errors.Is(err, ErrNotHeld) {
@@ -480,9 +500,11 @@ func (q *Queue) Stopped(ctx context.Context, h Hold, by audit.Source) (submissio
 		}
 		args := []any{h.Job, h.Holder, h.Attempt}
 		err := tx.QueryRow(ctx, `
-			UPDATE jobs SET status = CASE status WHEN 'running' THEN 'waiting' ELSE status END, returned = returned + 1, stops = stops + 1, error = 'The scanner stopped during the scan.',
-				run_after = clock_timestamp() + (0.75 + random() / 2) * CASE stops WHEN 0 THEN interval '1 minute' ELSE '5 minutes' END
-			WHERE `+held+" AND stops < $4 OR id = $1 AND holder = $2 AND attempts = $3 AND status = 'cancelled' AND stops < $4 + 1 RETURNING status = 'cancelled'", append(args, maxStops-1)...).Scan(&cancelled)
+			WITH done AS (
+				UPDATE jobs SET status = CASE status WHEN 'running' THEN 'waiting' ELSE status END, returned = returned + 1, stops = stops + 1, error = 'The scanner stopped during the scan.',
+					run_after = clock_timestamp() + (0.75 + random() / 2) * CASE stops WHEN 0 THEN interval '1 minute' ELSE '5 minutes' END
+				WHERE `+held+` AND stops < $4 OR id = $1 AND holder = $2 AND attempts = $3 AND status = 'cancelled' AND stops < $4 + 1
+				RETURNING id, attempts, status, error)`+fmt.Sprintf(endAttempt, "'returned'", "done.error")+" SELECT status = 'cancelled' FROM done", append(args, maxStops-1)...).Scan(&cancelled)
 		if err == nil {
 			return postponeOthers(ctx, tx, h.Job)
 		}
@@ -490,7 +512,7 @@ func (q *Queue) Stopped(ctx context.Context, h Hold, by audit.Source) (submissio
 			return err
 		}
 		const reason = "The scanner stopped while it scanned this file."
-		if final, err = q.fail(ctx, tx, held, args, 1, reason, reason, by.CorrelationID); err != nil {
+		if final, err = q.fail(ctx, tx, held, args, 1, "failed", reason, reason, by.CorrelationID); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "UPDATE jobs SET stops = $2, run_after = clock_timestamp() + $3::interval WHERE id = $1", h.Job, maxStops, retryPause) // see add
@@ -528,15 +550,17 @@ func postponeOthers(ctx context.Context, tx pgx.Tx, job string) error {
 }
 
 // fail needs locks on the job and its submission. The condition says which job, with up to three args. The job ends after
-// this many attempts. reason is why the submission failed then; empty: the usual one.
-func (q *Queue) fail(ctx context.Context, tx pgx.Tx, condition string, args []any, attempts int, message, reason, correlationID string) (final bool, err error) {
+// this many attempts. outcome says how this one ended. reason is why the submission failed then; empty: the usual one.
+func (q *Queue) fail(ctx context.Context, tx pgx.Tx, condition string, args []any, attempts int, outcome, message, reason, correlationID string) (final bool, err error) {
 	var submission, kind, scanner string
 	n := len(args)
 	err = tx.QueryRow(ctx, fmt.Sprintf(`
-		UPDATE jobs SET error = $%d, status = CASE WHEN attempts - returned >= $%d THEN 'failed' ELSE 'waiting' END,
-			run_after = clock_timestamp() + least($%d::interval * 4 ^ (attempts - returned - 1), '1 hour')
-		WHERE %s RETURNING submission_id, kind, coalesce(scanner, ''), status = 'failed'`, n+1, n+2, n+3, condition),
-		append(args, message, attempts, q.cfg.Pause)...).Scan(&submission, &kind, &scanner, &final)
+		WITH done AS (
+			UPDATE jobs SET error = $%[1]d, status = CASE WHEN attempts - returned >= $%[2]d THEN 'failed' ELSE 'waiting' END,
+				run_after = clock_timestamp() + least($%[3]d::interval * 4 ^ (attempts - returned - 1), '1 hour')
+			WHERE %[5]s RETURNING id, attempts, submission_id, kind, coalesce(scanner, '') AS scanner, status = 'failed' AS final
+		)`+fmt.Sprintf(endAttempt, "$%[4]d", "$%[1]d")+` SELECT submission_id, kind, scanner, final FROM done`, n+1, n+2, n+3, n+4, condition),
+		append(args, message, attempts, q.cfg.Pause, outcome)...).Scan(&submission, &kind, &scanner, &final)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, ErrNotHeld
 	}
@@ -574,7 +598,7 @@ func (q *Queue) Expire(ctx context.Context) (n int, err error) {
 			if err != nil {
 				return err
 			}
-			_, err = q.fail(ctx, tx, "id = $1", []any{job}, q.cfg.Attempts, "There was no answer in time.", "", rand.Text())
+			_, err = q.fail(ctx, tx, "id = $1", []any{job}, q.cfg.Attempts, "lost", "There was no answer in time.", "", rand.Text())
 			return err
 		})
 		if errors.Is(err, ErrEmpty) {
@@ -587,9 +611,41 @@ func (q *Queue) Expire(ctx context.Context) (n int, err error) {
 	}
 }
 
-// Run calls Expire until ctx ends.
+// Forget deletes the attempts that ended longer than KeepAttempts ago, and returns how many there were. It also deletes those that
+// look as if they still run, but whose job is over or in another attempt: a server of version 0.1 that still ran after the update
+// has ended them, and nobody knows when.
+func (q *Queue) Forget(ctx context.Context) (n int, err error) {
+	tag, err := q.db.Exec(ctx, `
+		DELETE FROM scan_attempts a USING jobs j
+		WHERE a.ended_at IS NULL AND j.id = a.job_id AND (j.status <> 'running' OR j.attempts <> a.attempt)`)
+	if err != nil {
+		return 0, fmt.Errorf("delete scan attempts without an end: %w", err)
+	}
+	n = int(tag.RowsAffected())
+	for {
+		tag, err := q.db.Exec(ctx, `
+			DELETE FROM scan_attempts WHERE (job_id, attempt) IN (
+				SELECT job_id, attempt FROM scan_attempts WHERE ended_at < clock_timestamp() - $1::interval ORDER BY ended_at LIMIT $2)`, q.cfg.KeepAttempts, maxForget)
+		if err != nil {
+			return n, fmt.Errorf("delete old scan attempts: %w", err)
+		}
+		n += int(tag.RowsAffected())
+		if tag.RowsAffected() < maxForget {
+			return n, nil
+		}
+	}
+}
+
+// Run calls Expire and Forget until ctx ends.
 func (q *Queue) Run(ctx context.Context, log *slog.Logger) {
+	var forgotten time.Time
 	for tick := time.NewTicker(expireInterval); ; {
+		if time.Since(forgotten) >= forgetInterval {
+			forgotten = time.Now()
+			if _, err := q.Forget(ctx); err != nil && ctx.Err() == nil {
+				log.Error("cannot delete old scan attempts", "error", err)
+			}
+		}
 		n, err := q.Expire(ctx)
 		if n > 0 {
 			log.Warn("jobs were not finished in time and are tried again or have failed", "jobs", n)

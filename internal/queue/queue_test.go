@@ -34,6 +34,8 @@ func setup(t *testing.T) (*Queue, *pgxpool.Pool) {
 	t.Helper()
 	db := dbtest.New(t)
 	exec(t, db, "INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 's', 'Ada')")
+	exec(t, db, "INSERT INTO components (id, kind, name, scanners, created_at) SELECT w, 'worker', w, '{clamav}', now() FROM unnest('{w,w0,w1,w2,w3,w4,w5,w6,w7,w9}'::text[]) w")
+	t.Cleanup(func() { recorded(t, db) }) // however the scans of a test end
 	return New(db, cfg), db
 }
 
@@ -635,7 +637,7 @@ func TestKilledAtEachStep(t *testing.T) {
 				if _, err := lock(t.Context(), tx, j.Job); err != nil {
 					return err
 				}
-				_, err := q.fail(t.Context(), tx, held, []any{j.Job, j.Holder, j.Attempt}, cfg.Attempts, "x", "", "c")
+				_, err := q.fail(t.Context(), tx, held, []any{j.Job, j.Holder, j.Attempt}, cfg.Attempts, "failed", "x", "", "c")
 				return err
 			})
 			return 1
@@ -669,6 +671,7 @@ func TestKilledAtEachStep(t *testing.T) {
 			if n := value[int](t, db, "SELECT count(*) FROM audit_events WHERE action = 'submission.evaluate'"); n != 1 {
 				t.Errorf("evaluated %d times", n)
 			}
+			recorded(t, db)
 		})
 	}
 }
@@ -766,6 +769,7 @@ func TestManyWorkers(t *testing.T) {
 	if n := value[int](t, db, "SELECT count(*) FROM audit_events WHERE action = 'submission.evaluate'"); n != files {
 		t.Errorf("%d evaluations, want %d", n, files)
 	}
+	recorded(t, db)
 }
 
 // Each attempt that counts is reported once, however it ends. An interrupted one does not count until there are too many.
@@ -799,6 +803,7 @@ func TestReportsFailedAttempts(t *testing.T) {
 	want("no answer", "scan clamav")
 
 	exec(t, db, "UPDATE jobs SET returned = 10, attempts = attempts + 9, run_after = now()")
+	exec(t, db, "INSERT INTO scan_attempts (job_id, attempt, worker, started_at, ended_at, outcome) SELECT id, n, 'w', now(), now(), 'returned' FROM jobs, generate_series(attempts - 8, attempts) n")
 	j = take(t, q, "w", "clamav")
 	if err := q.Return(t.Context(), j.Hold, worker("w")); err != nil {
 		t.Fatal(err)
@@ -926,7 +931,6 @@ func TestScannedAlone(t *testing.T) {
 // Both questions of a worker with two places come at the same time. One of the files has to be scanned alone.
 func TestAloneAtTheSameTime(t *testing.T) {
 	q, db := setup(t)
-	exec(t, db, "INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('w1', 'worker', 'w1', '{clamav}', now())")
 	for i := range 30 {
 		hit, normal := stored(t, db, clamav...), storedBy(t, db, person(t, db, fmt.Sprintf("usr_a%d", i)), clamav...)
 		exec(t, db, "UPDATE jobs SET stops = 1 WHERE submission_id = $1", hit)
@@ -946,6 +950,7 @@ func TestAloneAtTheSameTime(t *testing.T) {
 			t.Fatalf("round %d: both files at once, %s and %s", i, hit, normal)
 		}
 		exec(t, db, "UPDATE jobs SET status = 'cancelled'")
+		exec(t, db, "UPDATE scan_attempts SET ended_at = clock_timestamp(), outcome = 'cancelled' WHERE ended_at IS NULL") // as Move does
 	}
 }
 

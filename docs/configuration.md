@@ -278,6 +278,7 @@ Packstation scans files and copies released files in jobs. A failed job is retri
 |---|---|---|---|
 | `jobs.maxScanTime` | `PACKSTATION_JOBS_MAX_SCAN_TIME` | `45m` | Longest time for one scan, with the time to send the file to the worker. At least 5m, and more than twice the [time limit of ClamAV](clamav.md#results): after a restart of the worker, a scan can wait until the previous one has ended. Increase both if scans of large files time out. |
 | `jobs.attempts` | `PACKSTATION_JOBS_ATTEMPTS` | `3` | Attempts before a job fails, from 1 to 10 |
+| `jobs.keepAttempts` | `PACKSTATION_JOBS_KEEP_ATTEMPTS` | `720h` | How long Packstation keeps the record of each scan attempt, with its worker and error. At least `24h`. Doesn't apply to scan results and the audit trail. |
 
 ## Metrics
 

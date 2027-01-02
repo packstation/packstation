@@ -45,6 +45,7 @@ func setup(t *testing.T, scanners, rules string) env {
 	e := env{t, &inspection.Inspections{DB: db, Queue: queue.New(db, queue.Config{Hold: 5 * time.Minute, MaxScanTime: 30 * time.Minute, Attempts: 3, Pause: 0})}}
 	e.exec("INSERT INTO sources (issuer, prefix, claim) VALUES ('i', '', '')")
 	e.exec("INSERT INTO users (id, issuer, subject, name) VALUES ('usr_1', 'i', 's', 'Ada')")
+	e.exec("INSERT INTO components (id, kind, name, scanners, created_at) VALUES ('cmp_1', 'worker', 'worker-1', '{clamav}', now())")
 	e.policy(document(scanners) + rules)
 	return e
 }

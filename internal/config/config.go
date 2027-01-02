@@ -98,6 +98,8 @@ type TLS struct {
 type Jobs struct {
 	MaxScanTime time.Duration `yaml:"maxScanTime"` // for one attempt (PACKSTATION_JOBS_MAX_SCAN_TIME)
 	Attempts    int           `yaml:"attempts"`    // (PACKSTATION_JOBS_ATTEMPTS)
+	// KeepAttempts is how long the record of a scan attempt stays after its end (PACKSTATION_JOBS_KEEP_ATTEMPTS).
+	KeepAttempts time.Duration `yaml:"keepAttempts"`
 }
 
 // Auth says who can sign in.
@@ -276,7 +278,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 			OIDC:    OIDC{UserIDClaim: "sub", GroupsClaim: "groups", Scopes: defaultScopes()},
 			Session: Session{Idle: time.Hour, Max: 12 * time.Hour},
 		},
-		Jobs:    Jobs{MaxScanTime: 45 * time.Minute, Attempts: 3},
+		Jobs:    Jobs{MaxScanTime: 45 * time.Minute, Attempts: 3, KeepAttempts: 30 * 24 * time.Hour},
 		Uploads: Uploads{MaxBytes: maxFile, MaxOpen: 100, MaxRunning: 50, MaxRunningPerUser: 10, MaxUserBytes: 20_000_000_000, MinFreeBytes: 5_000_000_000, Timeout: time.Hour, KeepFinished: 7 * 24 * time.Hour, KeepWaiting: 30 * 24 * time.Hour},
 		UI:      UI{TimeZone: "UTC"},
 		Worker:  Worker{Parallel: 1},
@@ -412,6 +414,7 @@ func Load(path string, env func(string) (string, bool)) (Config, error) {
 	}
 	for name, field := range map[string]*time.Duration{
 		"PACKSTATION_TLS_HSTS_MAX_AGE":      cfg.TLS.HSTSMaxAge,
+		"PACKSTATION_JOBS_KEEP_ATTEMPTS":    &cfg.Jobs.KeepAttempts,
 		"PACKSTATION_JOBS_MAX_SCAN_TIME":    &cfg.Jobs.MaxScanTime,
 		"PACKSTATION_SESSION_IDLE":          &cfg.Auth.Session.Idle,
 		"PACKSTATION_UPLOADS_KEEP_FINISHED": &cfg.Uploads.KeepFinished,
@@ -617,6 +620,8 @@ func (c Config) CheckServe() error {
 	}
 	if j := c.Jobs; j.MaxScanTime < 5*time.Minute || j.Attempts < 1 || j.Attempts > 10 {
 		return errors.New("jobs: maxScanTime must be at least 5m, and attempts from 1 to 10")
+	} else if j.KeepAttempts < 24*time.Hour {
+		return errors.New("jobs.keepAttempts must be at least 24h")
 	}
 	if u := c.Uploads; u.MaxBytes < 1 || u.MaxBytes > maxFile || u.MaxOpen < 1 || u.MaxRunning < 1 || u.MaxRunningPerUser < 1 {
 		return fmt.Errorf("uploads: maxBytes must be from 1 to %d, and maxOpen, maxRunning and maxRunningPerUser at least 1", maxFile)
