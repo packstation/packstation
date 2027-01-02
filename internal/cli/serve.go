@@ -235,7 +235,7 @@ func serve(ctx context.Context, cfg config.Config, events io.Writer, log *slog.L
 			names[p.Issuer] = p.Name
 		}
 		options.Pages = func(api http.Handler) http.Handler {
-			o := ui.Options{Zone: zone, MaxBytes: u.MaxBytes, KeepFinished: u.KeepFinished, Workers: ca != nil, Providers: names, Log: log}
+			o := ui.Options{Version: Version, Zone: zone, MaxBytes: u.MaxBytes, KeepFinished: u.KeepFinished, Workers: ca != nil, Providers: names, Log: log}
 			if ldap != nil {
 				o.DirectoryName, o.IsDirectory = ldap.Name, ldap.sources.Has
 			}
