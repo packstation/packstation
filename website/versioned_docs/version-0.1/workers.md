@@ -60,7 +60,7 @@ A worker without containers needs no gate. Let your firewall allow only the conn
 
 ## Start a worker with Compose
 
-[deploy/compose/compose.worker.yaml](https://github.com/packstation/packstation/blob/v0.1.1/deploy/compose/compose.worker.yaml) runs a worker, ClamAV and the updates of its signatures. See [Compose](compose.md#add-a-worker) for the steps.
+[deploy/compose/compose.worker.yaml](https://github.com/packstation/packstation/blob/v0.1.2/deploy/compose/compose.worker.yaml) runs a worker, ClamAV and the updates of its signatures. See [Compose](compose.md#add-a-worker) for the steps.
 
 ## Start a worker without Compose
 

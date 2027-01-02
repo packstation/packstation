@@ -10,7 +10,7 @@ Releasers fill in a separate form, the [Approval Form](#approval-form).
 
 1. Open **Administration > Parcel Form** and select **Change the form**. If the form is empty, select **Add a question** instead.
 2. Add, change, move or remove questions. **Preview** shows them as uploaders will see them.
-3. Check **Changes**. The changes listed under **Automation has to change too** break scripts that upload files until you update them. If the page has not shown them yet, **Save** shows them first. Select it again to save.
+3. Check **Changes**. The changes listed under **Scripts that use this form have to change too** break these scripts until you update them. If the page has not shown them yet, **Save** shows them first. Select it again to save.
 4. Select **Save as form-2**.
 
 The draft only exists on this page. If you leave the page, it is lost. If another user saves the form in the meantime, your draft is not saved, and **Changes** compares it with their form. Select **Save** again to replace their form with your draft.

@@ -91,7 +91,7 @@ rules:
 
 `action` is `release`, `review` or `deny`:
 
-- **`deny`** rejects the file. It matches if any part of the audience is in the rule. Two [Packstation groups](groups.md#packstation-groups) also match if they share a member. `local:everyone` contains all users, so it matches every group, and every group matches it. Packstation doesn't know who is in a directory group, so it only matches by name. A rule for `research/admins` stops neither a file for `research` nor one for a Packstation group with the same people, unless `research/admins` itself is a member of that group. Single users aren't checked for their groups. Without `to`, it matches every audience. Packstation checks these rules first, also when a releaser releases a file.
+- **`deny`** rejects the file. It matches if any part of the audience is in the rule. Two [Packstation groups](groups.md#packstation-groups) also match if they share a member. `local:everyone` contains all users, so it matches every group, and every group matches it. Packstation doesn't know who is in a group from single sign-on or LDAP, so it only matches by name. A rule for `research/admins` stops neither a file for `research` nor one for a Packstation group with the same people, unless `research/admins` itself is a member of that group. Single users aren't checked for their groups. Without `to`, it matches every audience. Packstation checks these rules first, also when a releaser releases a file.
 - **`release`** releases the file without a releaser, and **`review`** lets a releaser decide. They match only if the rule lists the whole audience. Packstation uses the first of these rules that matches. Both need an audience and `destinations` in `to`.
 
 `release` only applies to clean files. These files always need an approval:
@@ -105,13 +105,13 @@ Packstation compares the content by its SHA-256 digest. If a single byte is diff
 
 Use the group names from the token of your identity provider, or `local:NAME` for a [Packstation group](groups.md#packstation-groups), not display names.
 
+If a `deny` rule references a group that was never added or part of a sign-in, Packstation can't check the rule. It then stops all automatic releases, and the files wait for a releaser. **Administration > Policy** and the preview show the rule and the group. Add the group, or change the rule.
+
 ### Groups of an LDAP directory
 
 For a [group of the LDAP directory](groups.md#groups-of-an-ldap-directory), use the name that starts with `ldap:`. **Administration > Groups** shows it below the display name.
 
-If a `deny` rule references a directory group that was never added or part of a sign-in, Packstation can't check the rule. It then stops all automatic releases, and the files wait for a releaser. **Administration > Policy** and the preview show the rule and the group. Add the group, or change the rule.
-
-A group of a replaced directory has the same effect, also as a member of a Packstation group. You can't add it, so remove it from the rule or from the Packstation group.
+A `deny` rule with a group of a replaced directory also stops all automatic releases, even if the group is only a member of a Packstation group. You can't add such a group, so remove it from the rule or from the Packstation group.
 
 ### Several identity providers
 
