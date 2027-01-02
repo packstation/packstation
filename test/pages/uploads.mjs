@@ -124,7 +124,7 @@ export const backAfterSignOut = async () => {
   }
 };
 
-// Whoever received a file that was not clean reads that before the download.
+// Whoever received a file that was not clean reads that before the download. A clean file has no warning.
 export const receivedFilesShowTheirScan = async () => {
   for (const [name, warning] of Object.entries({ 'field-notes.docm': 'Suspicious', 'field-photos': 'Not fully scanned', 'measurements-january.csv': '' })) {
     await open('/downloads');
@@ -133,7 +133,7 @@ export const receivedFilesShowTheirScan = async () => {
       return { says: r?.querySelector('.state')?.textContent ?? '', page: r?.querySelector('.row-link').getAttribute('href') };
     }, name);
     await open(row.page);
-    const facts = await run(() => document.querySelector('main .request .facts .state')?.textContent ?? '');
-    if (row.says !== warning || (warning && facts !== warning)) problem(`the scan of a received file: "${row.says}" in the list, "${facts}" on its page`, name);
+    const facts = await run(() => document.querySelector('main .request .facts .state:not(.t-ok)')?.textContent ?? '');
+    if (row.says !== warning || facts !== warning) problem(`the scan of a received file: "${row.says}" in the list, "${facts}" on its page`, name);
   }
 };
