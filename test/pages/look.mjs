@@ -83,9 +83,14 @@ const kindOf = (path) => {
   return pathname.replace(/\/[a-z]{3}_\w+/g, '/ID').replace(/(\/roles\/)\w+/, '$1ID') + [...searchParams.keys()].sort().map((k) => `?${k}`).join('');
 };
 
-const linksOfThePage = () => run(() => [...document.querySelectorAll('a[href]')]
-  .filter((a) => a.origin === location.origin && !a.pathname.startsWith('/sign-in') && !a.pathname.startsWith('/downloads/')) // a download is a file and not a page
-  .map((a) => a.pathname + a.search));
+const linksOfThePage = async () => {
+  const links = await run(() => [...document.querySelectorAll('a[href]')]
+    .filter((a) => a.origin === location.origin && !a.pathname.startsWith('/sign-in') && !a.pathname.startsWith('/downloads/')) // a download is a file and not a page
+    .map((a) => a.pathname + a.search));
+  // The roles of a user are in the order of a random ID. Sorted by role, walk chooses the same ones in every run.
+  const ofRoles = (link) => link.includes('?entry=');
+  return [...links.filter((link) => !ofRoles(link)), ...links.filter(ofRoles).sort()];
+};
 
 const escapeLeadsBack = async (who, path) => {
   await escape();
