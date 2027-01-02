@@ -37,7 +37,7 @@ func TestLimitWithoutEffect(t *testing.T) {
 			t.Errorf("%s: %d, sent %q", name, w.Code, f.changes())
 		}
 		has(t, name, text(w), "Not saved "+tt.want, "Already assigned without a limit Releaser (built-in, ", "Assign Anyway")
-		has(t, name, page, `<a href="#unlimited">`, `id="unlimited"`, `href="/access/roles/releaser/edit?revoke=g-1#g-1"`, `value="releaser" checked`, `value="some" checked`)
+		has(t, name, page, `<a href="#unlimited">`, `id="unlimited"`, `<a href="/access/roles/releaser/edit?revoke=g-1#g-1" target="_blank">Revoke<span class="vh"> Releaser</span> in a new tab</a>`, `value="releaser" checked`, `value="some" checked`)
 		if next := nextTry(page); next != "&unlimited=g-1" {
 			t.Errorf("%s: the form keeps %q", name, next)
 		}
