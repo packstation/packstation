@@ -432,6 +432,21 @@ export const menusFollowTheLastClick = async () => {
   await sleep(600);
   await isAt('/policy', 'Policy', 'a second click while the first page is on its way');
 
+  // What is used in the list after that also stops the page, and the bar marks the list again.
+  const inTheBar = () => run(() => [...document.querySelectorAll('.nav [aria-current]')].map((a) => a.textContent).join());
+  await openWithSlowAnswers('/queue/all');
+  for (const [what, use] of [
+    ['a filter', () => window.choose('state', 1)],
+    ['a link in the list', () => [...document.querySelectorAll('.filters a')].find((a) => a.textContent === 'Clear').click()],
+  ]) {
+    await run(() => window.enter('/access/users'));
+    must(await inTheBar() === 'Administration', 'a click in the bar does not mark the new place', what);
+    await run(use);
+    const marked = await inTheBar();
+    await sleep(600);
+    if (marked !== 'Shipments' || await inTheBar() !== marked || !await run(() => window.stays && location.pathname === '/queue/all')) problem('the bar marks a page that was stopped', `${what}: ${marked}`);
+  }
+
   // A click with a key, such as for a new tab, is left to the browser.
   await openWithSlowAnswers('/access/users');
   must(await run(() => ['ctrlKey', 'metaKey', 'shiftKey'].every((key) => {

@@ -1,7 +1,7 @@
 // What changes on a page without loading it again: the answer to a form, another list, and questions.
 
 // A click in a navigation marks the new place at once and not only on the next page. Between the two, no entry goes on and off.
-let unmark = () => {}, unmarks;
+let unmark = () => {}, unmarks, marked;
 document.addEventListener('click', (e) => {
   const link = e.target.closest('.side a, .nav a, .tabs a');
   if (!link || e.defaultPrevented || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -9,7 +9,8 @@ document.addEventListener('click', (e) => {
   const was = link.closest('nav').querySelector('[aria-current]');
   if (link === was) return;
   const value = was?.getAttribute('aria-current');
-  unmark = () => { link.removeAttribute('aria-current'); was?.setAttribute('aria-current', value); unmark = () => {}; };
+  unmark = () => { link.removeAttribute('aria-current'); was?.setAttribute('aria-current', value); marked = null; unmark = () => {}; };
+  marked = link;
   was?.removeAttribute('aria-current');
   link.setAttribute('aria-current', 'page');
   clearTimeout(unmarks);
@@ -62,7 +63,14 @@ const renew = (page, used, tells, find) => {
 
 let visiting; // the address that is on its way
 let settles, steps = false, stepped; // a state that is about to apply, one chosen with the arrow keys, and its address
-const halt = () => { clearTimeout(settles); visiting?.stop.abort(); visiting?.button.removeAttribute('aria-busy'); visiting = null; };
+// halt stops what is on its way, because something newer was used. Its entry in a navigation loses the mark, but not one that was clicked since.
+const halt = () => {
+  clearTimeout(settles);
+  const button = visiting?.button;
+  visiting?.stop.abort(); visiting = null;
+  button?.removeAttribute('aria-busy');
+  if (button && button === marked) unmark();
+};
 const said = document.createElement('p');
 said.className = 'vh'; said.setAttribute('role', 'status');
 
@@ -81,7 +89,8 @@ const load = async (to, button, wanted) => {
   } catch { /* the browser shows what is wrong */ }
   while (visiting === mine && document.querySelector('main [role=combobox][aria-expanded=true]')) await new Promise((done) => { setTimeout(done, 100); }); // somebody is choosing
   if (visiting !== mine) return null;
-  halt();
+  visiting = null; // the mark stays, also if the browser loads the page
+  button.removeAttribute('aria-busy');
   // What is around the list has to be the same: the person, their rights, the restore banner, and the version of the scripts and styles.
   const around = (d) => [...d.querySelectorAll('link[rel=stylesheet], script[src], .menu-who, .nav a, .restoring a')].map((e) => e.getAttribute('href') ?? e.getAttribute('src') ?? e.textContent).join('\n');
   if (!page?.querySelector(wanted) || around(page) !== around(document)) { location.assign(to); return null; }
@@ -191,7 +200,7 @@ document.addEventListener('click', (e) => {
   if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   if (link.matches('.row-link[aria-expanded]')) { e.preventDefault(); unfold(link); return; }
   if (link.closest('.nav, .side, .pick') && !stays()) { e.preventDefault(); go(link); return; }
-  if (!link.closest('[data-in-place]')) { halt(); if (!link.closest('nav')) unmark(); return; }
+  if (!link.closest('[data-in-place]')) { halt(); return; }
   e.preventDefault();
   visit(link.href, link);
 });
