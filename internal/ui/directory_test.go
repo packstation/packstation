@@ -119,7 +119,7 @@ func TestDirectoryGroups(t *testing.T) {
 	has(t, "list", text(w), "Add from Lab &lt;b&gt; Add a group", "Added: Lab operators and 3 more", "Lab operators ldap:2 None From Lab &lt;b&gt;", "ops Never seen in a sign-in None From single sign-on")
 	hasNot(t, "list", text(w), "ldap:2 Never seen")
 	page := text(ask(h, "GET", "/access/groups/grp_7"))
-	has(t, "group", page, "Members are managed in Lab &lt;b&gt;, not here. This list is as of the last use by each person.")
+	has(t, "group", page, "Members are managed in Lab &lt;b&gt;, not here. Changes appear within 5 minutes while the person uses Packstation.")
 	hasNot(t, "group", page, "Never seen", "typing error")
 
 	has(t, "member", ask(h, "GET", "/access/groups/grp_1").Body.String(), "<small>From Lab &lt;b&gt;</small>")

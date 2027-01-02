@@ -50,7 +50,7 @@ func TestShowForm(t *testing.T) {
 
 	page = ask(h, "GET", "/compliance/edit").Body.String()
 	has(t, "draft", page, `name="base" value="form-4"`, "None yet", "Save as form-5", `value="up.0" aria-label="Move Classification up" disabled`, `value="down.2" aria-label="Move Ticket down" disabled`, `<textarea name="choices.0" hidden>Public`+"\nInternal</textarea>")
-	hasNot(t, "draft", page, "data-unsaved", `aria-invalid`, "Automation has to change")
+	hasNot(t, "draft", page, "data-unsaved", `aria-invalid`, "Scripts that use")
 
 	answers[theForm] = `200 {"version":"form-1","saved_at":"2026-12-01T00:00:00Z","saved_by":null,"fields":[]}`
 	page = text(ask(h, "GET", "/compliance"))
@@ -84,7 +84,7 @@ func TestApprovalForm(t *testing.T) {
 	draft := url.Values{"base": {"approval-4"}, "do": {"show"}}
 	page = send(h, "/approval/edit", draft)
 	has(t, "optional", text(page), "The reason is optional", "Preview Reason, optional")
-	hasNot(t, "optional", text(page), "Automation has to change")
+	hasNot(t, "optional", text(page), "Scripts that use")
 	draft.Set("do", "save")
 	if w := send(h, "/approval/edit", draft); w.Header().Get("Location") != "/approval" || f.changes() != save+`{"fields":[],"reason_required":false}` {
 		t.Errorf("%d to %q, sent %s", w.Code, w.Header().Get("Location"), f.changes())
@@ -93,7 +93,7 @@ func TestApprovalForm(t *testing.T) {
 	answers[theApproval] = inForce("false", ticketID)
 	h, _, _ = newUI(t, answers)
 	page = send(h, "/approval/edit", aDraft("show", map[string]string{"base": "approval-4", "row": "2", "reason_required": "yes"}))
-	has(t, "required again", text(page), "Automation has to change too The reason is required")
+	has(t, "required again", text(page), "Scripts that use this form have to change too The reason is required")
 	has(t, "parcel form", text(ask(newForm(t), "GET", "/compliance/edit")), "Parcel Form")
 }
 
@@ -124,13 +124,13 @@ func TestDraft(t *testing.T) {
 		"up to first":  {"up.1", nil, []string{"Other order"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="0">`}},
 		"down to last": {"down.1", nil, []string{"Other order"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="2">`}},
 		"edit":         {"edit.0", map[string]string{"open.2": "yes"}, []string{"Question Help text, optional See &lt;b&gt; Answer"}, []string{`name="label.0" type="text" maxlength="200" autocomplete="off" value="Classification" aria-required="true" autofocus`, `<dd class="value">class</dd>`, `name="label.2" value="Ticket"`}},
-		"remove":       {"remove.1", nil, []string{"Automation has to change too Removed personal"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="1">`}},
+		"remove":       {"remove.1", nil, []string{"Scripts that use this form have to change too Removed personal"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="1">`}},
 		"remove last":  {"remove.2", nil, []string{"Removed ticket"}, []string{`<li tabindex="-1" autofocus><input type="hidden" name="row" value="1">`}},
 		"remove only":  {"remove.0", map[string]string{"row": "0"}, []string{"Removed class"}, []string{`value="add" autofocus`}},
 		"add":          {"add", nil, []string{"New question Remove Question", "None yet"}, []string{`name="new.3"`, `name="label.3" type="text" maxlength="200" autocomplete="off" value="" aria-required="true" autofocus`}},
 		"nothing":      {"up.9", nil, []string{"None yet"}, nil},
 		"no number":    {"remove.x", nil, []string{"None yet"}, nil},
-		"another kind": {"show", map[string]string{"type.0": "text", "required.2": "yes"}, []string{"Automation has to change too Another kind of answer to class Now required ticket"}, []string{`<textarea name="choices.0" hidden>Public`}},
+		"another kind": {"show", map[string]string{"type.0": "text", "required.2": "yes"}, []string{"Scripts that use this form have to change too Another kind of answer to class Now required ticket"}, []string{`<textarea name="choices.0" hidden>Public`}},
 		"choices":      {"show", map[string]string{"choices.0": "Public\n\n Restricted \nTop", "required.1": ""}, []string{`too Removed choice &#34;Internal&#34; in class New choice &#34;Restricted&#34; in class New choice &#34;Top&#34; in class Now optional personal`}, nil},
 		"their order":  {"show", map[string]string{"choices.0": "Internal\nPublic", "help.2": "CHG-1"}, []string{"Changes Other order of the choices in class Other wording of ticket"}, nil},
 		"an ID":        {"show", with(map[string]string{"label.3": "Über 18 % <Export>?"}), []string{"New required question ueber_18_export", "&lt;Export&gt;? Choose one"}, []string{`name="id.3" type="text" maxlength="63" autocomplete="off" autocapitalize="off" spellcheck="false" value="ueber_18_export"`}},
@@ -176,7 +176,7 @@ func TestHelpWithSeveralLines(t *testing.T) {
 
 // Save comes back once with what automation has to follow, if the page has not shown it yet.
 func TestSaveFormShowsWhatIsBreaking(t *testing.T) {
-	const at, warning = "/compliance/edit", "Changes Not saved yet, automation has to change too "
+	const at, warning = "/compliance/edit", "Changes Not saved yet, scripts that use this form have to change too "
 	inForce := formInForce("form-4", saved4, class, personal, ticketID)
 	answers := map[string]string{"GET /api/v1/me": anOfficer, theForm: inForce, saveForm + "?replaces=form-4": inForce, saveForm + "?replaces=form-5": inForce}
 	h, f, _ := newUI(t, answers)
@@ -205,7 +205,7 @@ func TestSaveFormShowsWhatIsBreaking(t *testing.T) {
 	saves("seen", send(h, at, filled(t, page, "save")))
 
 	page = send(h, at, aDraft("remove.1", nil)) // the page shows it with the next button
-	has(t, "shown before", text(page), "Changes Automation has to change too Removed personal")
+	has(t, "shown before", text(page), "Changes Scripts that use this form have to change too Removed personal")
 	saves("shown before", send(h, at, filled(t, page, "save")))
 	page = send(h, at, aDraft("changes", map[string]string{"required.2": "yes"})) // or in the list, by the script
 	if got, want := strings.TrimSpace(page.Body.String()), `<div class="notice t-wait">`; !strings.HasPrefix(got, want) || strings.Contains(got, "<form") {
@@ -222,7 +222,7 @@ func TestSaveFormShowsWhatIsBreaking(t *testing.T) {
 	page = comesBack("before", send(h, at, aDraft("save", map[string]string{"required.2": "yes"})), warning+"Now required ticket")
 	answers[theForm] = formInForce("form-5", saved4, class, ticketID)
 	page = send(h, at, filled(t, page, "save"))
-	has(t, "another form", text(page), "Not saved, ", "Changes Automation has to change too New required question personal Now required ticket")
+	has(t, "another form", text(page), "Not saved, ", "Changes Scripts that use this form have to change too New required question personal Now required ticket")
 	if page.Code != http.StatusConflict || f.changes() != "" {
 		t.Errorf("another form: %d, sent %s", page.Code, f.changes())
 	}
