@@ -1,5 +1,6 @@
 // @ts-check
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import versions from './versions.json';
 
@@ -60,6 +61,27 @@ function llms() {
     },
   };
 }
+
+// The search cuts a page into words only at spaces and hyphens. For names such as uploads.keepMalware and own_upload, the index also
+// gets their parts, and the rest of the name from each of them, so that "keepMalware" and "own upload" find them too.
+// This is the lunr of the search, which builds its index in this process.
+const lunr = createRequire(require.resolve('@easyops-cn/docusaurus-search-local'))('lunr');
+const words = lunr.tokenizer;
+function withParts(text, metadata) {
+  return words(text, metadata).flatMap((word) => {
+    const [at, length] = word.metadata.position;
+    const name = String(text).slice(at, at + length); // word is in lower case
+    const places = new Map([[`0 ${length}`, [0, length]]]);
+    const add = (start, end) => places.set(`${start} ${end}`, [start, end]);
+    for (const { 0: part, index } of name.matchAll(/[\p{L}\p{N}]+/gu)) {
+      add(index, length);
+      add(index, index + part.length);
+      for (const { 0: piece, index: i } of part.matchAll(/\p{Lu}*[\p{Ll}\p{N}]+|\p{Lu}+/gu)) add(index + i, index + i + piece.length);
+    }
+    return [...places.values()].map(([start, end]) => new lunr.Token(word.toString().slice(start, end), { ...word.metadata, position: [at + start, end - start] }));
+  });
+}
+lunr.tokenizer = Object.assign(withParts, words); // with its separator
 
 // One code theme for light and dark: the colours are variables in src/custom.css.
 const codeTheme = {
