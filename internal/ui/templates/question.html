@@ -8,4 +8,4 @@
 
 {{define "answer"}}class="input{{if eq .Type "date"}} short{{end}}" id="{{.Name}}" name="{{.Name}}"{{if .Required}} aria-required="true"{{end}}{{if .Error}} aria-invalid="true"{{end}}{{if or .Help .Error}} aria-describedby="{{if .Error}}{{.Name}}-error{{end}}{{if and .Help .Error}} {{end}}{{if .Help}}{{.Name}}-help{{end}}"{{end}}{{end}}
 
-{{define "preview"}}<section class="panel" aria-labelledby="preview"><h2 id="preview">Preview</h2>{{range .}}{{template "question" .}}{{else}}<p class="muted">No questions</p>{{end}}</section>{{end}}
+{{define "preview"}}<section class="panel" data-preview aria-labelledby="preview"><h2 id="preview">Preview</h2>{{range .}}{{template "question" .}}{{else}}<p class="muted">No questions</p>{{end}}</section>{{end}}

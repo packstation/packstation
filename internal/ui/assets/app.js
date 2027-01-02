@@ -714,7 +714,16 @@ function startPage(part = document) {
     document.querySelectorAll('[data-previewed]').forEach((e) => e.remove());
   });
 
-  // A tick opens what belongs to it. The list of the changes follows every other change, and the form stays as it is.
+  // The preview of a form has fields too. One that somebody is in keeps the focus and its answer.
+  const showPreview = (now) => {
+    const was = part.querySelector('[data-preview]'), at = document.activeElement;
+    if (was.isEqualNode(now)) return;
+    const before = [...was.querySelectorAll('.input')], fields = now.querySelectorAll('.input'), same = before.length === fields.length && fields[before.indexOf(at)];
+    was.replaceWith(now);
+    if (same && same.type === at.type) { same.value = at.value; same.focus({ preventScroll: true }); }
+  };
+
+  // A tick opens what belongs to it. The list of the changes and the preview follow every other change, and the form stays as it is.
   if (part.querySelector('[data-changes]')) {
     let mine = 0, held = false; // whether the space key is down on a button. In Firefox that is not :active
     for (const type of ['keydown', 'keyup', 'focusout']) draft.parentElement.addEventListener(type, (e) => { held = type === 'keydown' && e.key === ' ' && e.target.matches('button'); });
@@ -726,7 +735,11 @@ function startPage(part = document) {
       try {
         const answer = await fetch(draft.action, { method: 'POST', body, cache: 'no-store' }), list = await answer.text();
         // While a button is pressed, the list would push it away, or Save would count it as read.
-        if (answer.ok && !answer.redirected && now === mine && draft.isConnected && !draft.dataset.sent && !held && !document.querySelector('button:active')) document.querySelector('[data-changes]').innerHTML = list;
+        if (answer.ok && !answer.redirected && now === mine && draft.isConnected && !draft.dataset.sent && !held && !document.querySelector('button:active')) {
+          const all = Object.assign(document.createElement('template'), { innerHTML: list }).content, preview = all.querySelector('[data-preview]');
+          if (preview) { preview.remove(); showPreview(preview); }
+          part.querySelector('[data-changes]').replaceChildren(all);
+        }
       } catch { /* the next button shows them */ }
     };
     for (const type of ['change', 'picked']) draft.addEventListener(type, follow);

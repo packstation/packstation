@@ -411,7 +411,7 @@ func (v *visit) changeDraft(of *formOf) error {
 	}
 	if do == "changes" { // see app.js
 		d.compare(f)
-		return v.write(http.StatusOK, "compliance-edit", "changes", d)
+		return v.write(http.StatusOK, "compliance-edit", "follows", d)
 	}
 	if do != "save" {
 		if d.change(do); in.Get("base") != f.Version {

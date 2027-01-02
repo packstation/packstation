@@ -213,6 +213,10 @@ func TestSaveFormShowsWhatIsBreaking(t *testing.T) {
 	}
 	has(t, "the list", page.Body.String(), `<input type="hidden" form="draft" name="seen" value="Now required ticket">`)
 	has(t, "nothing", send(h, at, aDraft("changes", nil)).Body.String(), "None yet")
+	page = send(h, at, aDraft("changes", map[string]string{"label.2": "Number of the ticket"})) // and the preview follows too
+	if list, preview, _ := strings.Cut(page.Body.String(), "data-preview"); !strings.Contains(list, "Other wording of") || !strings.Contains(preview, ">Number of the ticket") {
+		t.Errorf("the preview: %s", page.Body)
+	}
 
 	for name, change := range map[string]map[string]string{"wording": {"help.2": "CHG-1"}, "optional": {"required.1": ""}, "nothing": nil} {
 		saves(name, send(h, at, aDraft("save", change)))
