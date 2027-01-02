@@ -19,7 +19,7 @@ import * as search from './search-boxes.mjs';
 import * as signInPages from './sign-in.mjs';
 import * as uploads from './uploads.mjs';
 
-const AT_LEAST = 60; // pages. Fewer mean that the test has lost its way.
+const AT_LEAST = 250; // pages. Fewer mean that the test has lost its way.
 
 // Lists the problems at the end, and also if an error ends the test before.
 let finished = false;
