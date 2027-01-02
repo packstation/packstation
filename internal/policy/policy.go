@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/packstation/packstation/internal/yamlline"
 )
 
 // First is the policy a new installation starts with: every clean file waits for a person.
@@ -229,7 +231,7 @@ func Readable(ctx context.Context, db Reader) (*Policy, error) {
 func Parse(document string) (*Policy, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal([]byte(document), &root); err != nil {
-		return nil, notYAML(err)
+		return nil, notYAML(yamlline.Correct([]byte(document), err))
 	}
 	var e InvalidError
 	checkValues(&root, &e)

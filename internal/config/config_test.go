@@ -183,6 +183,16 @@ func TestSeveralDocuments(t *testing.T) {
 	}
 }
 
+func TestLineOfAMistake(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "packstation.yaml")
+	if err := os.WriteFile(path, []byte("listen: :9000\nui:\n  timeZone: UTC\n publicUrl: https://packstation.example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path, func(string) (string, bool) { return "", false }); err == nil || err.Error() != path+": yaml: line 4: did not find expected key" {
+		t.Errorf("%v", err)
+	}
+}
+
 func TestClientSecretFile(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) string {
