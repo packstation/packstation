@@ -85,7 +85,7 @@ func TestShowAccounts(t *testing.T) {
 		"GET /api/v1/groups/grp_1/members": grants(`{"id":"mbr_1","user":{"id":"usr_1","name":"ci"},"group":null}`, `{"id":"mbr_2","user":null,"group":{"id":"grp_2","name":"ops"}}`),
 	})
 	w := ask(h, "GET", "/access/accounts")
-	has(t, "list", text(w), "ci Nightly &lt;b&gt; ops and Ada[U&#43;202E] Submitter (built-in) and Auditor (built-in) 28 Dec 2026, 11:05", "lab Not used for 361 days ops and Ada[U&#43;202E] None Never", "old Turned off", "None 2 Sep 2026, 12:00")
+	has(t, "list", text(w), "ci Nightly &lt;b&gt; ops and Ada[U&#43;202E] Submitter and Auditor 28 Dec 2026, 11:05", "lab Not used for 361 days ops and Ada[U&#43;202E] None Never", "old Turned off", "None 2 Sep 2026, 12:00")
 	has(t, "list", w.Body.String(), `href="/access/accounts/usr_1"`, `<a href="/access/accounts" aria-current="page">Service accounts</a>`)
 
 	h, f, _ := newUI(t, map[string]string{"GET /api/v1/me": anAdmin, listAccounts: noGrants})
