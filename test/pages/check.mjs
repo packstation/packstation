@@ -19,7 +19,14 @@ import * as search from './search-boxes.mjs';
 import * as signInPages from './sign-in.mjs';
 import * as uploads from './uploads.mjs';
 
-const AT_LEAST = 60; // pages. Fewer mean that the test has lost its way.
+const AT_LEAST = 250; // pages. Fewer mean that the test has lost its way.
+
+// Lists the problems at the end, and also if an error ends the test before.
+let finished = false;
+process.on('exit', () => {
+  for (const [what, where] of [...problems].sort()) console.log(`${what}\n  ${where.length} times, for example ${where[0]}\n`);
+  console.log(`${pages} pages, ${pages * LOOKS.length} looks, ${problems.size} problems${finished ? '' : ' until an error ended the test'}`);
+});
 
 // --- Ada, an administrator
 
@@ -144,7 +151,6 @@ await drafts.savesThePolicy();
 await drafts.savesTheParcelForm();
 await drafts.savesTheApprovalForm();
 
-for (const [what, where] of [...problems].sort()) console.log(`${what}\n  ${where.length} times, for example ${where[0]}\n`);
-console.log(`${pages} pages, ${pages * LOOKS.length} looks, ${problems.size} problems`);
+finished = true;
 if (pages < AT_LEAST) console.log(`Expected at least ${AT_LEAST} pages`);
 process.exit(problems.size || pages < AT_LEAST ? 1 : 0);
