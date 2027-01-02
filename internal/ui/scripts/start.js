@@ -3,6 +3,8 @@
 // What belongs to one page. It runs again when a form has put another page in its place, and for a question that was put on the page.
 function startPage(part = document) {
   startCopyButtons(part);
+  startCharts(part);
+  startLists();
   startQuestion(part);
   startLive(part);
   startSignIn(part);

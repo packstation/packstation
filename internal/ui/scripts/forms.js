@@ -124,6 +124,6 @@ const startLongForms = (part) => {
     const say = (working) => { name.hidden = working; busy.hidden = !working; form.querySelector('[role=status]').textContent = working ? busy.textContent : ''; };
     form.addEventListener('submit', () => say(true));
     form.addEventListener('answered', () => say(false));
-    addEventListener('pageshow', () => say(false));
+    addEventListener('pageshow', () => say(false), { signal: pageEnds.signal });
   }
 };

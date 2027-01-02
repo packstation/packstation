@@ -27,7 +27,7 @@ const startRelease = (part) => {
       if (no && !no.dataset.blocks.split('\n').some((name) => now.includes(name))) no.remove();
     };
     for (const type of ['change', 'picked']) release.addEventListener(type, changed);
-    addEventListener('pageshow', say); // the browser may have filled in the form again
+    addEventListener('pageshow', say, { signal: pageEnds.signal }); // the browser may have filled in the form again
     sum.hidden = false;
     say();
   }
