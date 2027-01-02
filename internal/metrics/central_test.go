@@ -33,7 +33,7 @@ func lines(t *testing.T, m *Central) string {
 	var p Page
 	m.Write(t.Context(), &p)
 	s := regexp.MustCompile(`(?m)^#.*\n`).ReplaceAllString(p.text.String(), "")
-	return regexp.MustCompile(`(?m)^(packstation_database_bytes) [\d.]+e\+0[789]$`).ReplaceAllString(s, "$1 MILLIONS") // the size of an empty one depends on PostgreSQL
+	return regexp.MustCompile(`(?m)^(packstation_database_bytes) [\d.]+e\+0[6789]$`).ReplaceAllString(s, "$1 MILLIONS") // the size of an empty one depends on PostgreSQL
 }
 
 var inSeconds = regexp.MustCompile(`(?m)^(packstation_\w+_seconds(?:\{.*\})?) (-?\d+)$`)
