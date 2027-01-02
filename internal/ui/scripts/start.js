@@ -4,6 +4,7 @@
 function startPage(part = document) {
   startCopyButtons(part);
   startCharts(part);
+  startLists();
   startQuestion(part);
   startLive(part);
   startSignIn(part);

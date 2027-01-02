@@ -65,7 +65,6 @@ let settles, steps = false, stepped; // a state that is about to apply, one chos
 const halt = () => { clearTimeout(settles); visiting?.stop.abort(); visiting?.button.removeAttribute('aria-busy'); visiting = null; };
 const said = document.createElement('p');
 said.className = 'vh'; said.setAttribute('role', 'status');
-if (document.querySelector('[data-in-place]')) document.body.append(said);
 
 // load returns the page with an address, or nothing if something else was clicked in the meantime. If the answer does not have what is
 // wanted, such as the sign-in page, an error or a page of another version, the browser loads the address as a whole.
@@ -73,11 +72,12 @@ const load = async (to, button, wanted) => {
   if (visiting?.to === to.href) return null;
   halt();
   const mine = visiting = { to: to.href, button, stop: new AbortController() };
-  let page;
+  let page, at = to;
   button.setAttribute('aria-busy', 'true');
   try {
     const answer = await fetch(to, { headers: { Accept: 'text/html' }, signal: mine.stop.signal });
-    if (!answer.redirected) page = new DOMParser().parseFromString(await answer.text(), 'text/html'); // also if a list takes too long. Another error has no list, see below
+    if (answer.redirected) at = answer.url;
+    page = new DOMParser().parseFromString(await answer.text(), 'text/html'); // also if a list takes too long. Another error has no list, see below
   } catch { /* the browser shows what is wrong */ }
   while (visiting === mine && document.querySelector('main [role=combobox][aria-expanded=true]')) await new Promise((done) => { setTimeout(done, 100); }); // somebody is choosing
   if (visiting !== mine) return null;
@@ -85,6 +85,7 @@ const load = async (to, button, wanted) => {
   // What is around the list has to be the same: the person, their rights, the restore banner, and the version of the scripts and styles.
   const around = (d) => [...d.querySelectorAll('link[rel=stylesheet], script[src], .menu-who, .nav a, .restoring a')].map((e) => e.getAttribute('href') ?? e.getAttribute('src') ?? e.textContent).join('\n');
   if (!page?.querySelector(wanted) || around(page) !== around(document)) { location.assign(to); return null; }
+  to.href = at; // My Parcels opens one of two lists
   return page;
 };
 
@@ -136,6 +137,32 @@ const visit = async (address, button) => {
   said.textContent = rows ? `${rows} ${what}${rows === 1 ? '' : 's'}${main.querySelector('.foot a:not(.older)') ? ' on this page' : ''}${main.querySelector('.foot .older') ? ', more below' : ''}` : main.querySelector('.blank h2')?.textContent ?? '';
 };
 
+// go shows the page of an entry in the menus in the place of this one. The menu at the side comes with it, and the bar at the top stays.
+// A page of a file, a draft and anything that was typed or sent are left to the browser.
+const stays = () => touched || /^\/(files\/sub|received\/)/.test(location.pathname) || document.querySelector('#draft, form[data-sent]');
+const go = async (link) => {
+  const to = new URL(link.href), content = (d) => d.querySelector('.admin') ?? d.querySelector('main');
+  asked++; // a question that is on its way belongs to this page
+  const page = await load(to, link, 'main h1:not(.blank h1)');
+  if (!page) return;
+  if (stays()) { location.assign(to); return; } // in the meantime
+  if (to.href !== location.href.split('#')[0]) { history.replaceState({ loads: true, y: scrollY }, ''); history.pushState({ loads: true }, '', to); } // Back loads the page before
+  document.title = page.title;
+  renewed = performance.now(); last = 'visit'; asking = false; opener = null; stepped = null;
+  pageEnds.abort(); pageEnds = new AbortController();
+  document.querySelector('.nav').replaceChildren(...page.querySelector('.nav').childNodes);
+  content(document).replaceWith(content(page));
+  unmark(); // the new entries have their own mark
+  scrollTo(0, 0);
+  startBack();
+  startSide();
+  startPage();
+  fresh();
+  const heading = document.querySelector('main h1');
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true }); // a screen reader says it
+};
+
 // unfold opens or closes a row of Audit. Nothing else on the page changes, so other events stay open. The address names the last one.
 const unfold = async (link) => {
   const to = new URL(link.href), next = new URL(to), row = link.closest('tr'), opens = link.getAttribute('aria-expanded') === 'false';
@@ -163,7 +190,8 @@ document.addEventListener('click', (e) => {
   const link = e.target.closest?.('a[href]');
   if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   if (link.matches('.row-link[aria-expanded]')) { e.preventDefault(); unfold(link); return; }
-  if (!link.closest('[data-in-place]')) { halt(); return; }
+  if (link.closest('.nav, .side, .pick') && !stays()) { e.preventDefault(); go(link); return; }
+  if (!link.closest('[data-in-place]')) { halt(); if (!link.closest('nav')) unmark(); return; }
   e.preventDefault();
   visit(link.href, link);
 });
@@ -215,6 +243,11 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document
 
 let asking = !!document.getElementById('question'); // the address is that of a question
 let pageEnds = new AbortController(); // ends what listens for a page that is gone
+
+const startLists = () => {
+  said.textContent = '';
+  if (!said.isConnected && document.querySelector('[data-in-place]')) document.body.append(said);
+};
 
 const startQuestion = (part) => {
   // A question that the server has put on the page becomes a dialog over it.

@@ -75,12 +75,14 @@ await navigation.backToTheSamePlace(
   { path: '/access/groups', link: 'td a.row-link', question: '#rename' },
 );
 await navigation.barAndNavigationStayInView();
-await navigation.navigationMarksAClick();
+await navigation.menusLeadToTheSamePages();
+await navigation.menusFollowTheLastClick();
+await navigation.menusLoadThePage();
 await navigation.listsChangeInTheirPlace();
 await navigation.stateAppliesAtOnce();
 await navigation.otherAnswersLoadThePage();
 await navigation.eventsOpenInTheirPlace();
-await navigation.backAfterAListInItsPlace();
+await navigation.backAfterAChangeInItsPlace();
 await uploads.copyButtons();
 await navigation.backFromAuditAndFromNowhere(eventsOfAFile);
 await navigation.backFromAssignRole();

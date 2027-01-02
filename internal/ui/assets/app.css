@@ -142,6 +142,7 @@ h2 { font-size: var(--text-md); line-height: 1.5; }
 button, input, select, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+h1:focus, .transfer h2:focus { outline: none; } /* they get the focus only so that they are read */
 html { -webkit-tap-highlight-color: transparent; } /* the own pressed colors instead */
 /* Browsers do not scroll to a link that is partly visible. With this, only one that is whole counts as visible. */
 html { scroll-padding-block: calc(var(--fixed) + 2.5rem) 2.5rem; }
@@ -218,10 +219,10 @@ main { display: block; padding-block: var(--space-xl) var(--space-2xl); }
 .nav a:active, .tabs a:active, .side a:active, .back:active { color: var(--color-ink); background: var(--color-paper-3); }
 .between { justify-content: space-between; }
 /* The button of a form or a question that is on its way. It only says so if the answer takes a moment. The word keeps its place. */
-:is(.btn, .tabs a)[aria-busy='true']:not(:has(.busy)) { position: relative; animation: fade-word 0s 300ms forwards; }
-:is(.btn, .tabs a)[aria-busy='true']:not(:has(.busy))::after { content: ''; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border: 1.5px solid; border-color: var(--color-ink) transparent transparent; border-radius: 50%; visibility: hidden; animation: late 0s 300ms forwards; }
+:is(.btn, .tabs a, .nav a, .side a, .pick a)[aria-busy='true']:not(:has(.busy)) { position: relative; animation: fade-word 0s 300ms forwards; }
+:is(.btn, .tabs a, .nav a, .side a, .pick a)[aria-busy='true']:not(:has(.busy))::after { content: ''; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border: 1.5px solid; border-color: var(--color-ink) transparent transparent; border-radius: 50%; visibility: hidden; animation: late 0s 300ms forwards; }
 .btn-primary[aria-busy='true']:not(:has(.busy))::after { border-top-color: var(--color-on-accent); }
-@media (prefers-reduced-motion: no-preference) { :is(.btn, .tabs a)[aria-busy='true']:not(:has(.busy))::after { animation: turn 1.2s linear infinite, late 0s 300ms forwards; } }
+@media (prefers-reduced-motion: no-preference) { :is(.btn, .tabs a, .nav a, .side a, .pick a)[aria-busy='true']:not(:has(.busy))::after { animation: turn 1.2s linear infinite, late 0s 300ms forwards; } }
 @keyframes fade-word { to { color: transparent; } }
 /* Nothing can be typed while the answer is on its way. */
 form[inert] { animation: locked 0s 300ms forwards; }
@@ -721,7 +722,6 @@ td > .error { margin-block-start: var(--space-sm); text-align: start; }
 .drop:has([aria-invalid='true']) { border-color: var(--color-stop); }
 .transfer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-sm) var(--space-lg); padding: var(--space-lg); border: 1px solid var(--color-rule); border-radius: var(--radius); }
 .transfer h2 { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.transfer h2:focus { outline: none; } /* it gets the focus only so that it is read */
 .transfer > .value, .transfer > .row { justify-self: end; }
 .transfer progress { grid-column: 1 / -1; margin-bottom: var(--space-2xs); }
 .transfer p { margin: 0; }
