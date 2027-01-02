@@ -161,7 +161,7 @@ After a [restore from a backup](backup.md#restore), all active releases are paus
 
 1. Open **Shipments > Paused**. The tab only appears while a release is paused.
 2. Select a file and check the audience, the releaser and the reason of the release.
-3. Select **Confirm Release**. If you are not sure, select **Revoke**.
+3. Select **Confirm Release**, and again in the question that opens. If you are not sure, select **Revoke**.
 
 With the API:
 
@@ -180,6 +180,8 @@ curl -s -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
 ### Confirm all releases
 
 An admin can confirm all paused releases at once: revoke those that must not be active again, then select **Confirm All** in **Shipments > Paused**. A reason is required, and the audit event of each release contains it.
+
+Releases that only another releaser can confirm, such as those of your own uploads, stay paused. The list says so next to each of them.
 
 > [!WARNING]
 > Releases that were revoked after the backup are paused too, and this makes them active again. Revoke these first: see [how to find them](backup.md#optional-repeat-changes-made-after-the-backup).

@@ -28,12 +28,12 @@ The gate between the worker and Central is not shown.
 
 | Step | What happens | State | Code |
 |---|---|---|---|
-| Upload | Central writes the bytes to quarantine and calculates the SHA-256. Then it creates one job for each scanner that the policy requires. | `RECEIVING`, then `QUARANTINED` | [submission](https://github.com/packstation/packstation/blob/v0.1.1/internal/submission), [queue](https://github.com/packstation/packstation/blob/v0.1.1/internal/queue) |
-| Scan | A worker takes a job, streams the file from Central to its scanner, and returns the result | `INSPECTING` | [worker](https://github.com/packstation/packstation/blob/v0.1.1/internal/worker) |
-| Policy | When all results are there, `Evaluate` applies the policy: reject, release, or wait for an approval | `EVALUATING`, then `REJECTED`, `RELEASING` or `PENDING_RELEASE` | [inspection.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/inspection/inspection.go) |
-| Approval, if the policy requires one | A releaser decides. For a release, `Release` checks the permission of the releaser and the policy again. | `RELEASING` or `REJECTED` | [release.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/release/release.go) |
-| Release | A job in Central copies the file from quarantine to the release store | `RELEASED` | [copy.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/release/copy.go) |
-| Download | Users in the audience get the file from the release store. There is no way to download from quarantine. | `RELEASED` | [download.go](https://github.com/packstation/packstation/blob/v0.1.1/internal/release/download.go) |
+| Upload | Central writes the bytes to quarantine and calculates the SHA-256. Then it creates one job for each scanner that the policy requires. | `RECEIVING`, then `QUARANTINED` | [submission](https://github.com/packstation/packstation/blob/v0.1.2/internal/submission), [queue](https://github.com/packstation/packstation/blob/v0.1.2/internal/queue) |
+| Scan | A worker takes a job, streams the file from Central to its scanner, and returns the result | `INSPECTING` | [worker](https://github.com/packstation/packstation/blob/v0.1.2/internal/worker) |
+| Policy | When all results are there, `Evaluate` applies the policy: reject, release, or wait for an approval | `EVALUATING`, then `REJECTED`, `RELEASING` or `PENDING_RELEASE` | [inspection.go](https://github.com/packstation/packstation/blob/v0.1.2/internal/inspection/inspection.go) |
+| Approval, if the policy requires one | A releaser decides. For a release, `Release` checks the permission of the releaser and the policy again. | `RELEASING` or `REJECTED` | [release.go](https://github.com/packstation/packstation/blob/v0.1.2/internal/release/release.go) |
+| Release | A job in Central copies the file from quarantine to the release store | `RELEASED` | [copy.go](https://github.com/packstation/packstation/blob/v0.1.2/internal/release/copy.go) |
+| Download | Users in the audience get the file from the release store. There is no way to download from quarantine. | `RELEASED` | [download.go](https://github.com/packstation/packstation/blob/v0.1.2/internal/release/download.go) |
 
 For the other states, for example after a failed scan, see [States](my-parcels.md#states).
 
