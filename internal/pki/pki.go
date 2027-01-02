@@ -265,11 +265,16 @@ func ReplacePrivate(path string, content []byte) error { return writePrivate(pat
 func CreatePrivate(path string, content []byte) error { return writePrivate(path, content, os.Link) }
 
 // CheckUser refuses if the file belongs to another user than one that is written now. That user could not read the new one.
-// A file that is missing is fine. Two files are compared, because some network drives have one owner for all files.
+// A file that is missing or that this user can't read is fine: a new one repairs that. Two files are compared, because some
+// network drives have one owner for all files.
 func CheckUser(path string) error {
-	there, err := os.Stat(path)
+	old, err := os.Open(path) //nolint:gosec // from the settings
 	if err != nil {
 		return nil //nolint:nilerr // reading or writing it shows the reason
+	}
+	there, err := old.Stat()
+	if err = errors.Join(err, old.Close()); err != nil {
+		return err
 	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".new-*")
 	if err != nil {

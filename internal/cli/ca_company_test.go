@@ -9,7 +9,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
+	"io/fs"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -522,17 +524,14 @@ func TestOneCommandChangesTheCA(t *testing.T) {
 	}
 }
 
-// As root, the new file would belong to root, and the user that runs Packstation could not read it.
-func TestCAOfAnotherUser(t *testing.T) {
-	const foreign = "/etc/passwd"
-	if os.Getuid() == 0 {
-		t.Skip("the file has to belong to another user")
-	}
+// caOfAnotherUser puts a link to a file of another user in the place of ca.pem. The second file is for ca import.
+func caOfAnotherUser(t *testing.T, foreign string) (path, file string) {
+	t.Helper()
 	server, owner := dbtest.Empty(t)
 	t.Setenv("PACKSTATION_DATABASE_URL", server)
 	t.Setenv("PACKSTATION_DATABASE_MIGRATION_URL", owner)
 	dir := t.TempDir()
-	path, file := filepath.Join(dir, pki.File), filepath.Join(t.TempDir(), "signed.crt")
+	path, file = filepath.Join(dir, pki.File), filepath.Join(t.TempDir(), "signed.crt")
 	t.Setenv("PACKSTATION_KEYS_DIR", dir)
 	if _, err := run(t, "migrate"); err != nil {
 		t.Fatal(err)
@@ -543,6 +542,16 @@ func TestCAOfAnotherUser(t *testing.T) {
 	if err := os.Symlink(foreign, path); err != nil {
 		t.Fatal(err)
 	}
+	return path, file
+}
+
+// As root, the new file would belong to root, and the user that runs Packstation could not read it.
+func TestCAOfAnotherUser(t *testing.T) {
+	const foreign = "/etc/passwd"
+	if os.Getuid() == 0 {
+		t.Skip("the file has to belong to another user")
+	}
+	path, file := caOfAnotherUser(t, foreign)
 	for _, args := range [][]string{{"import", file}, {"renew"}, {"replace"}} {
 		if _, err := run(t, append([]string{"ca"}, args...)...); err == nil || !strings.Contains(err.Error(), "belongs to the user 0 (root), but this command runs as "+strconv.Itoa(os.Getuid())) || !strings.HasSuffix(err.Error(), "Run the command as 0 (root)") {
 			t.Errorf("%v: %v", args, err)
@@ -551,7 +560,31 @@ func TestCAOfAnotherUser(t *testing.T) {
 	if to, err := os.Readlink(path); err != nil || to != foreign {
 		t.Errorf("the file was replaced: %s, %v", to, err)
 	}
-	if files, _ := os.ReadDir(dir); len(files) != 1 {
+	if files, _ := os.ReadDir(filepath.Dir(path)); len(files) != 1 {
 		t.Errorf("files left behind: %v", files)
+	}
+}
+
+// An earlier command as root has left a file that Packstation can't read. Only a new CA helps, or the right owner.
+func TestCAThatCannotBeRead(t *testing.T) {
+	const foreign = "/etc/shadow"
+	if f, err := os.Open(foreign); !errors.Is(err, fs.ErrPermission) {
+		_ = f.Close()
+		t.Skipf("%s has to be a file that this user can't read: %v", foreign, err)
+	}
+	path, file := caOfAnotherUser(t, foreign)
+	for _, args := range [][]string{{"request"}, {"import", file}, {"renew"}} {
+		if _, err := run(t, append([]string{"ca"}, args...)...); !errors.Is(err, fs.ErrPermission) || strings.Contains(err.Error(), "Run the command as") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if to, err := os.Readlink(path); err != nil || to != foreign {
+		t.Errorf("the file was replaced: %s, %v", to, err)
+	}
+	if out, err := run(t, "ca", "replace"); err != nil {
+		t.Fatalf("replace: %v\n%s", err, out)
+	}
+	if out, err := run(t, "ca", "request"); err != nil {
+		t.Errorf("request with the new CA: %v\n%s", err, out)
 	}
 }

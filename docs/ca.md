@@ -101,4 +101,5 @@ Repeat these steps before the certificate ends. For a certificate that is valid 
 | `the certificate does not work for workers` | A limit doesn't fit. Compare the certificate with the table above. |
 | `certificate has expired or is not yet valid` | Compare the start and the end of the certificate with the clock of the host. If the certificate starts later, import it then. |
 | `ca.pem belongs to the user ...` | You ran the command as another user, for example as root. Run it as the user in the error. |
+| `ca.pem: permission denied` | `ca.pem` belongs to another user, for example `root` after a copy from a backup. Change its owner to the user that runs Packstation. In the container, that is `65532`. |
 | `the file contains no certificate in PEM or DER` | Convert the file. For PKCS #7 (`.p7b`): `openssl pkcs7 -print_certs -in chain.p7b -out packstation.crt` |
